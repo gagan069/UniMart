@@ -168,7 +168,7 @@ export default function AdminPreviewModal({
 
   return (
     <div
-      className="unimart-sell-modal-overlay unimart-preview-modal-overlay"
+      className="unimart-admin-modal-overlay unimart-preview-modal-overlay"
       onClick={onClose}
       role="dialog"
       aria-modal="true"
@@ -179,14 +179,14 @@ export default function AdminPreviewModal({
         onClick={(e) => e.stopPropagation()}
       >
         {/* Modal Top Header */}
-        <div className="unimart-preview-modal-header d-flex align-items-center justify-content-between">
-          <div className="d-flex align-items-center gap-3">
+        <div className="unimart-preview-modal-header d-flex align-items-start align-items-sm-center justify-content-between gap-2">
+          <div className="d-flex align-items-center gap-2 gap-sm-3 flex-grow-1" style={{ minWidth: 0 }}>
             <div className={`unimart-preview-header-badge ${isEdit ? 'badge-edit' : 'badge-new'}`}>
               <span className="material-symbols-outlined" style={{ fontSize: '24px' }}>
                 {isEdit ? 'compare' : 'storefront'}
               </span>
             </div>
-            <div>
+            <div style={{ minWidth: 0, flex: 1 }}>
               <div className="d-flex align-items-center gap-2 flex-wrap">
                 <h5 id="admin-preview-title" className="fw-bold mb-0 unimart-preview-modal-title">
                   {isEdit ? 'Review Proposed Changes' : 'Admin Preview — New Listing'}
@@ -195,7 +195,7 @@ export default function AdminPreviewModal({
                   {isEdit ? 'Edit Pending Review' : 'New Submission'}
                 </span>
               </div>
-              <p className="text-muted small mb-0 mt-0.5">
+              <p className="text-muted small mb-0 mt-0.5 text-break">
                 {isEdit
                   ? `Comparing live catalog listing #${item.id} with student's submitted updates`
                   : `Previewing listing #${item.id} exactly as buyers will see it once approved`}
@@ -205,7 +205,7 @@ export default function AdminPreviewModal({
 
           <button
             type="button"
-            className="unimart-close-btn"
+            className="unimart-close-btn flex-shrink-0"
             onClick={onClose}
             aria-label="Close preview"
             title="Close (Esc)"

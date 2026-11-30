@@ -151,7 +151,7 @@ export default function ListingCard({
               </div>
             ) : null}
 
-            <div className="d-flex justify-content-between align-items-center mb-1" style={{ minWidth: 0, gap: '0.5rem' }}>
+            <div className="d-flex justify-content-between align-items-center flex-wrap mb-1 unimart-card-meta-row" style={{ minWidth: 0, gap: '0.35rem' }}>
               <span
                 className="unimart-card-category"
                 title={subcategoryName ? `${item.category} • ${subcategoryName}` : item.category}
@@ -167,15 +167,15 @@ export default function ListingCard({
               {item.title}
             </h6>
 
-            <div className="d-flex justify-content-between align-items-center mb-1">
-              <div className="unimart-seller-info">
-                <span className="material-symbols-outlined" style={{ fontSize: '15px' }}>person</span>
-                <span>{getDisplaySellerName(item, user)}</span>
+            <div className="d-flex justify-content-between align-items-center gap-2 mb-1" style={{ minWidth: 0 }}>
+              <div className="unimart-seller-info" style={{ minWidth: 0 }}>
+                <span className="material-symbols-outlined flex-shrink-0" style={{ fontSize: '15px' }}>person</span>
+                <span className="text-truncate">{getDisplaySellerName(item, user)}</span>
               </div>
               {!isUserListingOwner(item, user) && (
                 <button
                   type="button"
-                  className="unimart-card-quick-chat-btn"
+                  className="unimart-card-quick-chat-btn flex-shrink-0"
                   onClick={(e) => onChatClick && onChatClick(e, item)}
                   title={`Chat with ${getDisplaySellerName(item, user)}`}
                   aria-label={`Chat with seller ${getDisplaySellerName(item, user)}`}

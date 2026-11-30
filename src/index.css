@@ -17,7 +17,6 @@
 html {
   -webkit-text-size-adjust: 100%;
   text-size-adjust: 100%;
-  overflow-x: clip;
 }
 
 body {
@@ -26,7 +25,6 @@ body {
   width: 100%;
   min-height: 100vh;
   min-height: 100dvh;
-  overflow-x: clip;
   -webkit-tap-highlight-color: rgba(112, 24, 44, 0.12);
 }
 

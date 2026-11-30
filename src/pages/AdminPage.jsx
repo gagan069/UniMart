@@ -322,7 +322,7 @@ export default function AdminPage() {
                 </span>
               </div>
               <div>
-                <div className="d-flex align-items-center flex-wrap gap-2">
+                <div className="d-flex align-items-center flex-wrap gap-2 mb-1">
                   <h5 className="fw-bold mb-0">Pending Approvals Queue</h5>
                   <span className="badge rounded-pill bg-warning text-dark fw-bold px-2.5 py-1" style={{ fontSize: '0.75rem' }}>
                     {pendingQueue.length} {pendingQueue.length === 1 ? 'Request' : 'Requests'}
@@ -431,7 +431,7 @@ export default function AdminPage() {
                             )}
                           </td>
                           <td>
-                            <div className="d-flex align-items-center flex-wrap gap-2">
+                            <div className="d-flex align-items-center flex-wrap gap-2 mb-1">
                               <div className="unimart-seller-avatar">
                                 {item.seller ? item.seller.charAt(0).toUpperCase() : 'S'}
                               </div>
@@ -632,7 +632,7 @@ export default function AdminPage() {
 
                       {/* Seller */}
                       <td>
-                        <div className="d-flex align-items-center flex-wrap gap-2">
+                        <div className="d-flex align-items-center flex-wrap gap-2 mb-1">
                           <div className="unimart-seller-avatar">
                             {item.seller ? item.seller.charAt(0).toUpperCase() : 'S'}
                           </div>

@@ -79,14 +79,14 @@ export default function AdminConfirmModal({
 
   return (
     <div
-      className="unimart-sell-modal-overlay"
+      className="unimart-admin-modal-overlay"
       onClick={onCancel}
       role="dialog"
       aria-modal="true"
       aria-labelledby="admin-confirm-title"
     >
       <div
-        className="unimart-sell-modal-box"
+        className="unimart-admin-modal-box"
         style={{ maxWidth: '440px', padding: '2rem 1.85rem' }}
         onClick={(e) => e.stopPropagation()}
       >

@@ -149,7 +149,7 @@ export default function ChatModal() {
               </div>
               <button
                 type="button"
-                className="unimart-chat-menu-btn"
+                className="unimart-chat-menu-btn d-none d-md-flex"
                 onClick={() => setIsFullScreen((prev) => !prev)}
                 title={isFullScreen ? "Back to floating window" : "Full screen chatting"}
                 aria-label={isFullScreen ? "Exit full screen" : "Full screen"}

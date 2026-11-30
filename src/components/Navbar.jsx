@@ -95,9 +95,9 @@ export default function Navbar({
   return (
     <>
     <nav className="unimart-dash-nav">
-      <div className="d-flex align-items-center justify-content-between gap-3">
+      <div className="d-flex align-items-center justify-content-between gap-2 gap-lg-3" style={{ minWidth: 0 }}>
         {/* Brand Logo */}
-        <div className="d-flex align-items-center gap-3">
+        <div className="d-flex align-items-center gap-2 gap-xl-3 flex-shrink-0">
           <div
             className="unimart-logo-group"
             onClick={handleGoToLogin}
@@ -114,7 +114,7 @@ export default function Navbar({
 
           <button
             type="button"
-            className="btn btn-sm btn-light border rounded-pill d-none d-lg-inline-flex align-items-center gap-1 text-muted"
+            className="btn btn-sm btn-light border rounded-pill d-none d-xl-inline-flex align-items-center gap-1 text-muted text-nowrap flex-shrink-0"
             onClick={handleGoToLogin}
             title="Return to Landing Page"
           >
@@ -200,7 +200,7 @@ export default function Navbar({
         </form>
 
         {/* Right Actions: Sell Item, Theme, Notifications, Cart, Profile */}
-        <div className="d-flex align-items-center gap-2 gap-md-3 position-relative unimart-nav-actions" ref={navActionsRef}>
+        <div className="d-flex align-items-center gap-2 gap-lg-3 position-relative unimart-nav-actions flex-shrink-0" ref={navActionsRef}>
           {/* Sell Item Button (Tablet & Desktop; Mobile uses center bottom nav) */}
           <button
             type="button"

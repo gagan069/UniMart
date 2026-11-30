@@ -27,7 +27,6 @@ html, body {
   font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
   background-color: #ffffff;
   color: var(--unimart-text-dark);
-  overflow-x: hidden;
 }
 
 /* Material Symbols */
