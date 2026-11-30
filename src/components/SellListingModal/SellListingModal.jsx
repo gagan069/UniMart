@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import Step1Details from './Step1Details.jsx';
 import Step2Photos from './Step2Photos.jsx';
 
@@ -36,6 +36,21 @@ export default function SellListingModal({
   handleRemovePhoto,
   handlePublishListing
 }) {
+  useEffect(() => {
+    if (!isOpen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+
+    const handleKeyDown = (e) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [isOpen, onClose]);
+
   if (!isOpen) return null;
 
   return (
@@ -44,13 +59,17 @@ export default function SellListingModal({
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
+      role="dialog"
+      aria-modal="true"
+      aria-label={isEditing ? 'Edit Listing' : 'List an Item on UNIMART'}
     >
       <div className="unimart-sell-modal-box">
         <button 
           type="button" 
           className="unimart-close-btn" 
-          style={{ position: 'absolute', top: '1.25rem', right: '1.25rem' }}
+          style={{ position: 'absolute', top: '1rem', right: '1rem', minWidth: '40px', minHeight: '40px' }}
           onClick={onClose}
+          aria-label="Close listing modal"
         >
           <span className="material-symbols-outlined" style={{ fontSize: '20px' }}>close</span>
         </button>

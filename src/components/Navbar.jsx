@@ -1,5 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { isAdmin as checkIsAdmin } from '../lib/permissions.js';
+import { useChat } from '../context/ChatContext.jsx';
 
 export default function Navbar({
   handleGoToLogin,
@@ -17,6 +18,9 @@ export default function Navbar({
   onMarkNotificationRead,
   handleSellClick,
   onSearchSubmit,
+  onSavedClick,
+  catalogTab = 'all',
+  setCatalogTab,
   theme,
   toggleTheme,
   user,
@@ -27,13 +31,19 @@ export default function Navbar({
   const [isUserMenuOpen, setIsUserMenuOpen] = useState(false);
   const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
   const [isCartOpen, setIsCartOpen] = useState(false);
+  const [mobileActiveTab, setMobileActiveTab] = useState('explore');
+
+  const { isOpen: isChatOpen, unreadTotal = 0, toggleChat } = useChat() || {};
 
   const navActionsRef = useRef(null);
+  const mobileProfileSheetRef = useRef(null);
 
   // Close all open popovers when clicking outside or pressing Escape
   useEffect(() => {
     function handleClickOutside(event) {
-      if (navActionsRef.current && !navActionsRef.current.contains(event.target)) {
+      const inNav = navActionsRef.current && navActionsRef.current.contains(event.target);
+      const inMobileSheet = mobileProfileSheetRef.current && mobileProfileSheetRef.current.contains(event.target);
+      if (!inNav && !inMobileSheet) {
         setIsUserMenuOpen(false);
         setIsNotificationsOpen(false);
         setIsCartOpen(false);
@@ -83,6 +93,7 @@ export default function Navbar({
   const cartSubtotal = cartItems.reduce((acc, item) => acc + (item.price || 0) * (item.qty || 1), 0);
 
   return (
+    <>
     <nav className="unimart-dash-nav">
       <div className="d-flex align-items-center justify-content-between gap-3">
         {/* Brand Logo */}
@@ -189,16 +200,17 @@ export default function Navbar({
         </form>
 
         {/* Right Actions: Sell Item, Theme, Notifications, Cart, Profile */}
-        <div className="d-flex align-items-center gap-3 position-relative" ref={navActionsRef}>
-          {/* Sell Item Button */}
+        <div className="d-flex align-items-center gap-2 gap-md-3 position-relative unimart-nav-actions" ref={navActionsRef}>
+          {/* Sell Item Button (Tablet & Desktop; Mobile uses center bottom nav) */}
           <button
             type="button"
-            className="unimart-sell-btn"
+            className="unimart-sell-btn d-none d-md-inline-flex"
             onClick={handleSellClick}
             title="List an item for sale"
           >
             <span className="material-symbols-outlined" style={{ fontSize: '19px' }}>add_circle</span>
-            <span>Sell an Item</span>
+            <span className="d-none d-lg-inline">Sell an Item</span>
+            <span className="d-lg-none">Sell</span>
           </button>
 
           {/* Dark/Light Theme Toggle Button */}
@@ -428,8 +440,8 @@ export default function Navbar({
             )}
           </div>
 
-          {/* Consolidated Profile Chip with 3 Lines + Dropdown */}
-          <div className="position-relative">
+          {/* Consolidated Profile Chip with 3 Lines + Dropdown (Tablet & Desktop; Mobile uses bottom nav) */}
+          <div className="position-relative d-none d-md-block">
             <div
               className={`unimart-user-chip ${!user ? 'cursor-pointer' : ''} ${isUserMenuOpen ? 'active' : ''}`}
               onClick={toggleUserMenu}
@@ -531,5 +543,210 @@ export default function Navbar({
         </div>
       </div>
     </nav>
+
+    {/* Mobile Profile Bottom Sheet (Logged-in users) */}
+    {isUserMenuOpen && user && (
+      <div
+        className="unimart-mobile-sheet-backdrop d-md-none"
+        onClick={() => setIsUserMenuOpen(false)}
+        role="presentation"
+      >
+        <div
+          ref={mobileProfileSheetRef}
+          className="unimart-mobile-profile-sheet"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Account Menu"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <div className="unimart-mobile-sheet-handle" aria-hidden="true" />
+          <div className="d-flex align-items-center justify-content-between mb-3">
+            <div className="d-flex align-items-center gap-3 min-w-0">
+              <div className={`unimart-avatar ${checkIsAdmin(user) ? 'admin-avatar' : ''}`} style={{ width: '42px', height: '42px', fontSize: '1rem' }}>
+                {user.name ? user.name.charAt(0).toUpperCase() : 'U'}
+              </div>
+              <div className="min-w-0">
+                <div className="fw-bold text-truncate" style={{ fontSize: '0.96rem', color: 'var(--unimart-text-dark)' }}>
+                  {user.name}
+                </div>
+                <div className="text-muted text-truncate" style={{ fontSize: '0.76rem' }}>
+                  {user.student_id || user.studentId || (checkIsAdmin(user) ? 'ADMIN-001' : 'Student Account')} • {checkIsAdmin(user) ? 'Admin' : 'Student'}
+                </div>
+                <div className="text-muted text-truncate" style={{ fontSize: '0.72rem' }}>
+                  {user.email}
+                </div>
+              </div>
+            </div>
+            <button
+              type="button"
+              className="unimart-close-btn"
+              onClick={() => setIsUserMenuOpen(false)}
+              aria-label="Close account menu"
+            >
+              <span className="material-symbols-outlined" style={{ fontSize: '20px' }}>close</span>
+            </button>
+          </div>
+
+          <div className="d-flex flex-column gap-2">
+            {setCatalogTab && (
+              <button
+                type="button"
+                className="btn btn-light border rounded-pill py-2 px-3 d-flex align-items-center justify-content-center gap-2 fw-semibold"
+                onClick={() => {
+                  setCatalogTab(catalogTab === 'my' ? 'all' : 'my');
+                  setIsUserMenuOpen(false);
+                  document.getElementById('marketplace-catalog')?.scrollIntoView({ behavior: 'smooth' });
+                }}
+              >
+                <span className="material-symbols-outlined" style={{ fontSize: '18px' }}>inventory_2</span>
+                <span>{catalogTab === 'my' ? 'View All Listings' : 'My Listings'}</span>
+              </button>
+            )}
+
+            {checkIsAdmin(user) && (
+              <button
+                type="button"
+                className="btn btn-light border rounded-pill py-2 px-3 d-flex align-items-center justify-content-center gap-2 text-danger fw-semibold"
+                onClick={() => {
+                  setIsUserMenuOpen(false);
+                  navigate('/admin');
+                }}
+              >
+                <span className="material-symbols-outlined" style={{ fontSize: '18px' }}>admin_panel_settings</span>
+                <span>Admin Dashboard</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              className="btn btn-outline-secondary rounded-pill py-2 px-3 d-flex align-items-center justify-content-center gap-2 fw-semibold"
+              onClick={() => {
+                setIsUserMenuOpen(false);
+                handleGoToLogin();
+              }}
+            >
+              <span className="material-symbols-outlined" style={{ fontSize: '18px' }}>home</span>
+              <span>Landing Page</span>
+            </button>
+
+            <button
+              type="button"
+              className="btn btn-outline-danger rounded-pill py-2 px-3 d-flex align-items-center justify-content-center gap-2 fw-semibold"
+              onClick={() => {
+                if (closeChat) closeChat();
+                logout();
+                setIsUserMenuOpen(false);
+              }}
+            >
+              <span className="material-symbols-outlined" style={{ fontSize: '18px' }}>logout</span>
+              <span>Sign Out</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    )}
+
+    {/* Mobile App-Like Bottom Navigation (< 768px) */}
+    <nav className="unimart-mobile-bottom-nav d-md-none" aria-label="Mobile Navigation">
+      <button
+        type="button"
+        className={`unimart-mobile-nav-item ${!isChatOpen && !isUserMenuOpen && mobileActiveTab === 'explore' ? 'active' : ''}`}
+        onClick={() => {
+          setMobileActiveTab('explore');
+          setIsUserMenuOpen(false);
+          setIsNotificationsOpen(false);
+          setIsCartOpen(false);
+          if (isChatOpen && closeChat) closeChat();
+          if (setCatalogTab) setCatalogTab('all');
+          const el = document.getElementById('marketplace-catalog');
+          if (el) {
+            el.scrollIntoView({ behavior: 'smooth' });
+          } else {
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          }
+        }}
+        aria-label="Explore Marketplace"
+        aria-current={!isChatOpen && !isUserMenuOpen && mobileActiveTab === 'explore' ? 'page' : undefined}
+      >
+        <span className="material-symbols-outlined">explore</span>
+        <span className="unimart-mobile-nav-label">Explore</span>
+      </button>
+
+      <button
+        type="button"
+        className={`unimart-mobile-nav-item ${!isChatOpen && !isUserMenuOpen && mobileActiveTab === 'saved' ? 'active' : ''}`}
+        onClick={() => {
+          setMobileActiveTab('saved');
+          setIsUserMenuOpen(false);
+          setIsNotificationsOpen(false);
+          setIsCartOpen(false);
+          if (onSavedClick) onSavedClick();
+        }}
+        aria-label="Saved Items"
+      >
+        <span className="material-symbols-outlined">favorite</span>
+        <span className="unimart-mobile-nav-label">Saved</span>
+      </button>
+
+      <button
+        type="button"
+        className="unimart-mobile-nav-sell"
+        onClick={() => {
+          setIsUserMenuOpen(false);
+          setIsNotificationsOpen(false);
+          setIsCartOpen(false);
+          if (handleSellClick) handleSellClick();
+        }}
+        aria-label="Sell an Item"
+      >
+        <span className="unimart-mobile-sell-circle">
+          <span className="material-symbols-outlined">add</span>
+        </span>
+        <span className="unimart-mobile-nav-label">Sell</span>
+      </button>
+
+      <button
+        type="button"
+        className={`unimart-mobile-nav-item ${isChatOpen ? 'active' : ''}`}
+        onClick={() => {
+          setMobileActiveTab('chats');
+          setIsUserMenuOpen(false);
+          setIsNotificationsOpen(false);
+          setIsCartOpen(false);
+          if (toggleChat) toggleChat();
+        }}
+        aria-label={`Chats${unreadTotal > 0 ? `, ${unreadTotal} unread` : ''}`}
+        aria-pressed={Boolean(isChatOpen)}
+      >
+        <span className="unimart-mobile-nav-icon-wrap">
+          <span className="material-symbols-outlined">chat_bubble</span>
+          {unreadTotal > 0 && (
+            <span className="unimart-mobile-nav-badge">{unreadTotal > 9 ? '9+' : unreadTotal}</span>
+          )}
+        </span>
+        <span className="unimart-mobile-nav-label">Chats</span>
+      </button>
+
+      <button
+        type="button"
+        className={`unimart-mobile-nav-item ${isUserMenuOpen ? 'active' : ''}`}
+        onClick={() => {
+          setMobileActiveTab('profile');
+          setIsNotificationsOpen(false);
+          setIsCartOpen(false);
+          if (!user) {
+            handleGoToLogin();
+          } else {
+            setIsUserMenuOpen((prev) => !prev);
+          }
+        }}
+        aria-label={user ? 'Account Profile' : 'Sign In'}
+        aria-expanded={user ? isUserMenuOpen : undefined}
+      >
+        <span className="material-symbols-outlined">{user ? 'person' : 'login'}</span>
+        <span className="unimart-mobile-nav-label">{user ? 'Profile' : 'Sign In'}</span>
+      </button>
+    </nav>
+    </>
   );
 }

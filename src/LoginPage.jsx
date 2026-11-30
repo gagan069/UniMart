@@ -62,6 +62,16 @@ export default function LoginPage({
   const otpInputRefs = useRef([]);
   // ─────────────────────────────────────────────────────────────────────────────
 
+  // Lock background scroll when auth or forgot-password modal is open
+  useEffect(() => {
+    if (!isModalOpen && !forgotOpen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [isModalOpen, forgotOpen]);
+
   // Keyboard navigation: Left/Right arrows glide between pages, Escape closes modal
   useEffect(() => {
     const handleKeyDown = (e) => {
@@ -661,7 +671,7 @@ export default function LoginPage({
         <div>
           <span>© {new Date().getFullYear()} UNIMART — Campus E-Commerce Platform.</span>
         </div>
-        <div className="d-flex gap-4">
+        <div className="d-flex flex-wrap justify-content-center gap-3 gap-md-4">
           <button
             type="button"
             className="btn btn-link p-0 text-muted small text-decoration-none"
@@ -792,12 +802,12 @@ export default function LoginPage({
 
               {/* Email */}
               <div className="mb-3">
-                <div className="d-flex justify-content-between align-items-center mb-1">
+                <div className="d-flex justify-content-between align-items-center flex-wrap gap-1 mb-1">
                   <label className="form-label small fw-semibold text-dark mb-0">
                     College Email <span className="text-danger">*</span>
                   </label>
                   {modalMode === 'login' && (
-                    <div className="d-flex gap-1">
+                    <div className="d-flex flex-wrap gap-1">
                       <button
                         type="button"
                         className="unimart-demo-btn"

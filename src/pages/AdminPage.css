@@ -1121,27 +1121,141 @@
   color: #fbbf24;
 }
 
+.unimart-admin-desc-preview {
+  max-width: 380px;
+}
+
 /* Mobile & Phone Width Responsiveness */
-@media (max-width: 768px) {
+@media (max-width: 767px) {
+  .unimart-admin-page {
+    padding-top: 1rem !important;
+    padding-bottom: 2rem !important;
+  }
+
+  .unimart-admin-header-panel {
+    padding: 1.15rem 1rem;
+  }
+
+  .unimart-admin-stats-grid {
+    display: grid !important;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.65rem !important;
+  }
+
+  .unimart-admin-stats-grid .unimart-stat-card {
+    min-width: 0 !important;
+    padding: 0.75rem 0.65rem;
+  }
+
+  .unimart-admin-stats-grid .unimart-stat-card:last-child {
+    grid-column: 1 / -1;
+  }
+
+  .unimart-admin-search-wrap {
+    width: 100%;
+    max-width: 100%;
+  }
+
+  .unimart-admin-top-btn {
+    padding: 0.45rem 0.85rem;
+    font-size: 0.78rem;
+    min-height: 40px;
+  }
+
+  .unimart-admin-desc-preview {
+    max-width: 100%;
+  }
+
+  /* Convert wide admin tables into responsive cards on mobile */
+  .unimart-admin-table-responsive {
+    overflow-x: visible;
+  }
+
+  .unimart-admin-table,
+  .unimart-admin-table tbody {
+    display: block;
+    width: 100%;
+  }
+
+  .unimart-admin-table thead {
+    display: none;
+  }
+
+  .unimart-admin-table tbody {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    padding: 0.75rem;
+  }
+
+  .unimart-admin-table tbody tr:not(.unimart-diff-row) {
+    display: grid;
+    grid-template-columns: 64px minmax(0, 1fr);
+    gap: 0.5rem 0.75rem;
+    padding: 0.85rem;
+    border: 1px solid #e2e8f0;
+    border-radius: 14px;
+    background: #ffffff;
+    align-items: start;
+  }
+
+  [data-theme="dark"] .unimart-admin-table tbody tr:not(.unimart-diff-row) {
+    background: #101622 !important;
+    border-color: rgba(255, 255, 255, 0.1) !important;
+  }
+
+  .unimart-admin-table tbody td {
+    display: block;
+    padding: 0 !important;
+    border: none !important;
+    text-align: left !important;
+    min-width: 0;
+  }
+
+  .unimart-admin-table tbody tr:not(.unimart-diff-row) td:nth-child(1) {
+    grid-column: 1;
+    grid-row: 1;
+  }
+
+  .unimart-admin-table tbody tr:not(.unimart-diff-row) td:nth-child(2) {
+    grid-column: 2;
+    grid-row: 1;
+  }
+
+  .unimart-admin-table tbody tr:not(.unimart-diff-row) td:nth-child(n+3) {
+    grid-column: 1 / -1;
+  }
+
+  .unimart-admin-table tbody tr.unimart-diff-row {
+    display: block;
+    border-radius: 14px;
+    overflow: hidden;
+  }
+
+  .unimart-admin-table tbody tr.unimart-diff-row td {
+    padding: 0.5rem !important;
+  }
+
   .unimart-preview-modal-overlay {
-    padding: 0.5rem;
+    padding: 0;
   }
 
   .unimart-preview-modal-box {
-    max-height: 94vh;
-    border-radius: 18px;
+    height: 100dvh;
+    max-height: 100dvh;
+    border-radius: 0;
   }
 
   .unimart-preview-modal-header {
-    padding: 1rem 1.15rem;
+    padding: 0.9rem 1rem;
   }
 
   .unimart-preview-modal-body {
-    padding: 1rem 1.15rem;
+    padding: 1rem;
   }
 
   .unimart-preview-modal-footer {
-    padding: 0.85rem 1.15rem;
+    padding: 0.85rem 1rem calc(0.85rem + var(--unimart-safe-bottom, 0px));
   }
 
   .unimart-preview-card-stage {
@@ -1149,5 +1263,6 @@
   }
 
   .unimart-comparison-col {
-    margin-bottom: 1.5rem;
+    margin-bottom: 1.25rem;
   }
+}

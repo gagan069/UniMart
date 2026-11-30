@@ -25,21 +25,17 @@ export default function ChatModal() {
   const [isExitingListing, setIsExitingListing] = useState(false);
   const [selectedReactionMessageId, setSelectedReactionMessageId] = useState(null);
   const [isFullScreen, setIsFullScreen] = useState(false);
+  const [mobileView, setMobileView] = useState(() => (activeConversation ? 'chat' : 'list'));
+  const [prevConvId, setPrevConvId] = useState(() => activeConversation?.id || null);
 
   const messagesEndRef = useRef(null);
 
-  const toggleListingDetails = () => {
-    if (showListingDetails) {
-      setIsExitingListing(true);
-      setTimeout(() => {
-        setShowListingDetails(false);
-        setIsExitingListing(false);
-      }, 260);
-    } else {
-      setIsExitingListing(false);
-      setShowListingDetails(true);
-    }
-  };
+  // Sync mobile view during render when activeConversation changes
+  const currentConvId = activeConversation?.id || null;
+  if (currentConvId !== prevConvId) {
+    setPrevConvId(currentConvId);
+    setMobileView(currentConvId ? 'chat' : 'list');
+  }
 
   const closeListingDetails = () => {
     setIsExitingListing(true);
@@ -47,6 +43,37 @@ export default function ChatModal() {
       setShowListingDetails(false);
       setIsExitingListing(false);
     }, 260);
+  };
+
+  // Lock background body scroll and handle Escape key when chat modal is open
+  useEffect(() => {
+    if (!isOpen || isMinimized) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        if (showListingDetails) {
+          closeListingDetails();
+        } else {
+          closeChat();
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [isOpen, isMinimized, showListingDetails, closeChat]);
+
+  const toggleListingDetails = () => {
+    if (showListingDetails) {
+      closeListingDetails();
+    } else {
+      setIsExitingListing(false);
+      setShowListingDetails(true);
+    }
   };
 
   // Auto scroll to bottom of chat when new message arrives or conversation changes
@@ -147,7 +174,7 @@ export default function ChatModal() {
         </header>
 
         {/* ================= MAIN SPLIT CONTENT ================= */}
-        <div className="unimart-chat-split-body">
+        <div className={`unimart-chat-split-body mobile-view-${mobileView}`}>
           {/* ----------------- LEFT SIDEBAR: PAST CONVERSATIONS ----------------- */}
           <aside className="unimart-chat-sidebar">
             <div className="unimart-chat-sidebar-header">
@@ -239,11 +266,17 @@ export default function ChatModal() {
                     <div
                       key={item.id}
                       className={`unimart-chat-sidebar-item ${isActive ? 'active' : ''}`}
-                      onClick={() => openConversation(item.id)}
+                      onClick={() => {
+                        openConversation(item.id);
+                        setMobileView('chat');
+                      }}
                       role="button"
                       tabIndex={0}
                       onKeyDown={(e) => {
-                        if (e.key === 'Enter') openConversation(item.id);
+                        if (e.key === 'Enter') {
+                          openConversation(item.id);
+                          setMobileView('chat');
+                        }
                       }}
                     >
                       {/* Thumbnail / Avatar */}
@@ -303,6 +336,18 @@ export default function ChatModal() {
                 {/* Conversation Top Header: PRODUCT NAME ON MAIN, SELLER NAME ON LIGHT TEXT */}
                 <div className="unimart-chat-panel-header">
                   <div className="unimart-chat-panel-header-left">
+                    {/* Mobile Back to Conversations List */}
+                    <button
+                      type="button"
+                      className="unimart-chat-back-arrow-btn d-md-none flex-shrink-0"
+                      onClick={() => setMobileView('list')}
+                      title="Back to conversations"
+                      aria-label="Back to conversations"
+                    >
+                      <span className="material-symbols-outlined" style={{ fontSize: '20px' }}>
+                        arrow_back
+                      </span>
+                    </button>
                     {/* Thumbnail Avatar with badge */}
                     <div className="unimart-chat-avatar-badge-wrap">
                       {conv.listing?.image ? (

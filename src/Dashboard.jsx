@@ -432,6 +432,21 @@ export default function Dashboard({ onGoToLogin }) {
         onMarkNotificationRead={handleMarkNotificationRead}
         handleSellClick={listingForm.openSellModal}
         onSearchSubmit={handleSearchSubmit}
+        onSavedClick={() => {
+          if (!user) {
+            setAdminAlert({
+              type: 'danger',
+              text: 'Please sign in to add items to your wishlist.'
+            });
+            return;
+          }
+          setAdminAlert({
+            type: 'success',
+            text: 'Wishlist feature will be available in Phase 6.'
+          });
+        }}
+        catalogTab={catalogTab}
+        setCatalogTab={setCatalogTab}
         theme={theme}
         toggleTheme={toggleTheme}
         user={user}

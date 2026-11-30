@@ -234,7 +234,7 @@ export default function AdminPage() {
             </span>
           </div>
 
-          <div className="d-flex align-items-center gap-2">
+          <div className="d-flex align-items-center flex-wrap gap-2">
             <button
               type="button"
               className="unimart-admin-top-btn unimart-admin-btn-outline"
@@ -286,7 +286,7 @@ export default function AdminPage() {
               </p>
             </div>
             <div className="col-lg-7">
-              <div className="d-flex align-items-center justify-content-lg-end gap-2.5 flex-wrap">
+              <div className="unimart-admin-stats-grid d-flex align-items-center justify-content-lg-end gap-2.5 flex-wrap">
                 <div className="unimart-stat-card stat-danger flex-grow-1" style={{ minWidth: '110px' }}>
                   <div className="unimart-stat-card-label">TOTAL</div>
                   <div className="fs-5 fw-bold text-danger">{totalCount}</div>
@@ -322,7 +322,7 @@ export default function AdminPage() {
                 </span>
               </div>
               <div>
-                <div className="d-flex align-items-center gap-2">
+                <div className="d-flex align-items-center flex-wrap gap-2">
                   <h5 className="fw-bold mb-0">Pending Approvals Queue</h5>
                   <span className="badge rounded-pill bg-warning text-dark fw-bold px-2.5 py-1" style={{ fontSize: '0.75rem' }}>
                     {pendingQueue.length} {pendingQueue.length === 1 ? 'Request' : 'Requests'}
@@ -394,7 +394,7 @@ export default function AdminPage() {
                               )}
                             </div>
                             {item.description && (
-                              <div className="text-muted small mt-1 text-truncate" style={{ maxWidth: '380px', fontSize: '0.78rem' }}>
+                              <div className="text-muted small mt-1 text-truncate unimart-admin-desc-preview" style={{ fontSize: '0.78rem' }}>
                                 {item.description}
                               </div>
                             )}
@@ -431,7 +431,7 @@ export default function AdminPage() {
                             )}
                           </td>
                           <td>
-                            <div className="d-flex align-items-center gap-2">
+                            <div className="d-flex align-items-center flex-wrap gap-2">
                               <div className="unimart-seller-avatar">
                                 {item.seller ? item.seller.charAt(0).toUpperCase() : 'S'}
                               </div>
@@ -526,7 +526,7 @@ export default function AdminPage() {
             </div>
             
             {/* Live Search Filter */}
-            <div className="d-flex align-items-center gap-2">
+            <div className="d-flex align-items-center flex-wrap gap-2">
               <div className="input-group input-group-sm unimart-admin-search-wrap">
                 <span className="input-group-text border-end-0">
                   <span className="material-symbols-outlined" style={{ fontSize: '18px' }}>search</span>
@@ -632,7 +632,7 @@ export default function AdminPage() {
 
                       {/* Seller */}
                       <td>
-                        <div className="d-flex align-items-center gap-2">
+                        <div className="d-flex align-items-center flex-wrap gap-2">
                           <div className="unimart-seller-avatar">
                             {item.seller ? item.seller.charAt(0).toUpperCase() : 'S'}
                           </div>

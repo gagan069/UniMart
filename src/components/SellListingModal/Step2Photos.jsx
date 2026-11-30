@@ -24,12 +24,12 @@ export default function Step2Photos({
       {/* Step 2 Form */}
       <form onSubmit={handlePublishListing} noValidate>
         {/* Summary Review Strip */}
-        <div className="unimart-review-summary-card d-flex justify-content-between align-items-center mb-3">
-          <div>
-            <div className="fw-bold text-truncate" style={{ maxWidth: '320px', fontSize: '0.92rem' }}>
+        <div className="unimart-review-summary-card d-flex justify-content-between align-items-center mb-3 gap-2">
+          <div style={{ minWidth: 0, flex: 1 }}>
+            <div className="fw-bold text-truncate" style={{ fontSize: '0.92rem' }}>
               {formData.title || 'Untitled Item'}
             </div>
-            <div className="small text-muted d-flex align-items-center gap-2 mt-1">
+            <div className="small text-muted d-flex align-items-center flex-wrap gap-1 mt-1">
               <span className="badge bg-light text-dark border rounded-pill px-2 py-0.5">
                 {selectedCategoryObj?.name || 'Category'}
               </span>
@@ -38,12 +38,12 @@ export default function Step2Photos({
               <span>•</span>
               <span>{formData.condition}</span>
               <span>•</span>
-              <span>📍 {formData.meetupSpot === 'Other' ? formData.customMeetupSpot : formData.meetupSpot}</span>
+              <span className="text-break">📍 {formData.meetupSpot === 'Other' ? formData.customMeetupSpot : formData.meetupSpot}</span>
             </div>
           </div>
           <button
             type="button"
-            className="btn btn-sm btn-link text-decoration-none fw-semibold p-0 text-muted"
+            className="btn btn-sm btn-link text-decoration-none fw-semibold p-0 text-muted flex-shrink-0"
             onClick={() => setCurrentStep(1)}
             title="Edit item details"
           >
@@ -212,10 +212,10 @@ export default function Step2Photos({
         )}
 
         {/* Action Buttons: Back & Publish / Save Changes */}
-        <div className="d-flex align-items-center justify-content-between gap-3 pt-2">
+        <div className="d-flex flex-column-reverse flex-sm-row align-items-stretch align-items-sm-center justify-content-between gap-2 gap-sm-3 pt-2">
           <button
             type="button"
-            className="btn btn-outline-secondary rounded-pill px-4 py-2"
+            className="btn btn-outline-secondary rounded-pill px-4 py-2 d-inline-flex align-items-center justify-content-center"
             onClick={() => setCurrentStep(1)}
           >
             <span className="d-flex align-items-center gap-1">

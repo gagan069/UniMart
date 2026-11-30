@@ -30,7 +30,7 @@ export default function CategoryBar({
   return (
     <>
       {/* Responsive Mobile Search Bar */}
-      <div className="unimart-mobile-search-bar d-md-none px-3 py-2 bg-white border-bottom">
+      <div className="unimart-mobile-search-bar d-md-none px-3 py-2 border-bottom">
         <div className="unimart-search-bar w-100">
           <span className="material-symbols-outlined text-muted me-2" style={{ fontSize: '20px' }}>
             search

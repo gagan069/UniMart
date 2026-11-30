@@ -1518,6 +1518,7 @@
     gap: 12px;
     overflow-y: auto;
     max-height: 95vh;
+    max-height: 95dvh;
   }
   .unimart-airbnb-chat-window-card.with-companion {
     width: 95vw;
@@ -1533,31 +1534,99 @@
   }
 }
 
-@media (max-width: 768px) {
+@media (max-width: 767px) {
   .unimart-airbnb-chat-backdrop {
-    padding: 10px;
+    padding: 0;
   }
-  .unimart-airbnb-chat-window-card {
+  .unimart-chat-floating-cluster {
     width: 100%;
-    height: 94vh;
+    height: 100dvh;
+    max-height: 100dvh;
+    gap: 0;
+  }
+  .unimart-airbnb-chat-window-card,
+  .unimart-airbnb-chat-window-card.with-companion {
+    width: 100%;
+    max-width: 100%;
+    height: 100vh;
+    height: 100dvh;
+    max-height: 100dvh;
+    border-radius: 0;
+    border: none;
+    animation: none;
+    transform: none !important;
+  }
+  .unimart-chat-top-nav {
+    padding: var(--unimart-safe-top, 0px) 14px 0;
+    height: calc(54px + var(--unimart-safe-top, 0px));
   }
   .unimart-chat-split-body {
     flex-direction: column;
+    height: calc(100% - 54px - var(--unimart-safe-top, 0px));
+    min-height: 0;
   }
-  .unimart-chat-sidebar {
+
+  /* Adaptive single-pane mobile navigation */
+  .unimart-chat-split-body.mobile-view-list .unimart-chat-sidebar {
     width: 100%;
     max-width: 100%;
-    height: 38%;
+    height: 100%;
     border-right: none;
-    border-bottom: 1px solid #ebebeb;
+    border-bottom: none;
+    flex: 1;
+    min-height: 0;
   }
+  .unimart-chat-split-body.mobile-view-list .unimart-chat-main-panel {
+    display: none;
+  }
+
+  .unimart-chat-split-body.mobile-view-chat .unimart-chat-sidebar {
+    display: none;
+  }
+  .unimart-chat-split-body.mobile-view-chat .unimart-chat-main-panel {
+    display: flex;
+    flex: 1;
+    height: 100%;
+    min-height: 0;
+  }
+
   .unimart-chat-stream {
-    padding: 14px;
+    padding: 12px 14px;
+    min-height: 0;
+  }
+  .unimart-chat-airbnb-msg-wrap {
+    max-width: 86%;
+  }
+  .unimart-chat-bubble-text {
+    overflow-wrap: anywhere;
+    word-break: break-word;
   }
   .unimart-chat-airbnb-input-box {
-    margin: 0 14px 14px 14px;
+    margin: 0 12px calc(10px + var(--unimart-safe-bottom, 0px)) 12px;
+    padding: 8px 12px;
+    flex-shrink: 0;
   }
   .unimart-chat-panel-header {
-    padding: 10px 14px;
+    padding: 10px 12px;
+    gap: 8px;
+  }
+  .unimart-chat-show-reservation-btn {
+    padding: 5px 10px;
+    font-size: 0.74rem;
+  }
+
+  /* Mobile companion listing panel as clean bottom sheet overlay */
+  .unimart-chat-companion-window {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    width: 100%;
+    max-width: 100%;
+    height: auto;
+    max-height: 78dvh;
+    border-radius: 20px 20px 0 0;
+    z-index: 1070;
+    padding-bottom: var(--unimart-safe-bottom, 0px);
   }
 }

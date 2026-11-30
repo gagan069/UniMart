@@ -15,9 +15,12 @@ export default function AdminPreviewModal({
   const [photoIdxProposed, setPhotoIdxProposed] = useState(0);
   const [enlargedPhoto, setEnlargedPhoto] = useState(null);
 
-  // Close on Escape key
+  // Close on Escape key and lock background scroll
   useEffect(() => {
     if (!isOpen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+
     const handleKeyDown = (e) => {
       if (e.key === 'Escape') {
         if (enlargedPhoto) {
@@ -28,7 +31,10 @@ export default function AdminPreviewModal({
       }
     };
     window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', handleKeyDown);
+    };
   }, [isOpen, onClose, enlargedPhoto]);
 
   if (!isOpen || !item) return null;
