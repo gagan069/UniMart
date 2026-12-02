@@ -1,7 +1,10 @@
 /* ================= UNIMART ADMIN DASHBOARD ================= */
 .unimart-admin-page {
-  background-color: #f8fafc;
-  color: #1e293b;
+  background-color: #faf8f6;
+  background-image:
+    radial-gradient(ellipse 78% 42% at 12% 0%, rgba(112, 24, 44, 0.05) 0%, transparent 65%),
+    radial-gradient(ellipse 60% 35% at 92% 4%, rgba(217, 119, 6, 0.035) 0%, transparent 60%);
+  color: #17181c;
   min-height: 100vh;
   width: 100%;
   transition: background-color 0.25s ease, color 0.25s ease;
@@ -19,14 +22,15 @@
   text-align: left !important;
   margin: 0 0 1.5rem 0 !important;
   background: #ffffff;
-  border: 1px solid #e2e8f0;
-  border-radius: 16px;
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.03);
-  transition: background-color 0.25s ease, border-color 0.25s ease;
+  border: 1px solid #e6dfd8;
+  border-radius: 20px;
+  box-shadow: 0 8px 24px rgba(24, 27, 32, 0.04);
+  transition: background-color 0.25s ease, border-color 0.25s ease, box-shadow 0.25s ease;
 }
 
 .unimart-admin-header-panel {
   padding: 1.75rem 2rem;
+  border-top: 3px solid #70182c;
 }
 
 .unimart-admin-table-panel {
@@ -35,47 +39,54 @@
 
 /* Stat Cards */
 .unimart-stat-card {
-  padding: 0.9rem 1.15rem;
-  border-radius: 12px;
+  padding: 0.95rem 1.2rem;
+  border-radius: 15px;
   text-align: center;
-  min-width: 108px;
-  border: 1px solid #f1f5f9;
+  min-width: 112px;
+  border: 1px solid #e8e1da;
+  border-top-width: 3px;
   background: #ffffff;
-  transition: transform 0.18s ease, box-shadow 0.18s ease, border-color 0.18s ease;
+  font-variant-numeric: tabular-nums;
+  box-shadow: 0 4px 12px rgba(24, 27, 32, 0.03);
+  transition: transform 0.2s ease, box-shadow 0.2s ease, border-color 0.2s ease;
 }
 
 .unimart-stat-card:hover {
-  transform: translateY(-1px);
-  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.06);
+  transform: translateY(-2px);
+  box-shadow: 0 8px 20px rgba(24, 27, 32, 0.07);
 }
 
 .unimart-stat-card-label {
   font-size: 0.68rem;
-  letter-spacing: 0.5px;
+  letter-spacing: 0.55px;
   font-weight: 700;
-  color: #64748b;
+  color: #646b79;
   text-transform: uppercase;
   margin-bottom: 0.25rem;
 }
 
 .unimart-stat-card.stat-danger {
-  background: rgba(220, 38, 38, 0.05);
-  border-color: rgba(220, 38, 38, 0.2);
+  background: linear-gradient(180deg, rgba(220, 38, 38, 0.07) 0%, rgba(220, 38, 38, 0.025) 100%);
+  border-color: rgba(220, 38, 38, 0.22);
+  border-top-color: #dc2626;
 }
 
 .unimart-stat-card.stat-warning {
-  background: rgba(245, 158, 11, 0.08);
-  border-color: rgba(245, 158, 11, 0.3);
+  background: linear-gradient(180deg, rgba(245, 158, 11, 0.1) 0%, rgba(245, 158, 11, 0.03) 100%);
+  border-color: rgba(245, 158, 11, 0.28);
+  border-top-color: #d97706;
 }
 
 .unimart-stat-card.stat-success {
-  background: rgba(16, 185, 129, 0.05);
-  border-color: rgba(16, 185, 129, 0.2);
+  background: linear-gradient(180deg, rgba(16, 185, 129, 0.08) 0%, rgba(16, 185, 129, 0.025) 100%);
+  border-color: rgba(16, 185, 129, 0.24);
+  border-top-color: #059669;
 }
 
 .unimart-stat-card.stat-info {
-  background: rgba(14, 165, 233, 0.06);
-  border-color: rgba(14, 165, 233, 0.25);
+  background: linear-gradient(180deg, rgba(14, 165, 233, 0.08) 0%, rgba(14, 165, 233, 0.025) 100%);
+  border-color: rgba(14, 165, 233, 0.24);
+  border-top-color: #0284c7;
 }
 
 /* Pending Queue Bubble */
@@ -161,10 +172,10 @@
 }
 
 .unimart-admin-filter-pill.active {
-  background: #0f172a;
+  background: linear-gradient(135deg, #8e233b 0%, #5c1223 100%);
   color: #ffffff;
-  border-color: #0f172a;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.12);
+  border-color: #70182c;
+  box-shadow: 0 4px 12px rgba(112, 24, 44, 0.22);
 }
 
 /* Search Box Group */
@@ -371,7 +382,10 @@
 
 /* ================= DARK THEME SUPPORT ================= */
 [data-theme="dark"] .unimart-admin-page {
-  background-color: #0b0f17;
+  background-color: #090c12;
+  background-image:
+    radial-gradient(ellipse 78% 42% at 12% 0%, rgba(225, 29, 72, 0.09) 0%, transparent 65%),
+    radial-gradient(ellipse 60% 35% at 92% 4%, rgba(56, 189, 248, 0.05) 0%, transparent 60%);
   color: #f1f5f9;
 }
 
@@ -446,23 +460,27 @@
 }
 
 [data-theme="dark"] .unimart-stat-card.stat-danger {
-  background: rgba(220, 38, 38, 0.12) !important;
-  border-color: rgba(220, 38, 38, 0.3) !important;
+  background: rgba(220, 38, 38, 0.14) !important;
+  border-color: rgba(248, 113, 113, 0.28) !important;
+  border-top-color: #f87171 !important;
 }
 
 [data-theme="dark"] .unimart-stat-card.stat-warning {
-  background: rgba(245, 158, 11, 0.12) !important;
-  border-color: rgba(245, 158, 11, 0.3) !important;
+  background: rgba(245, 158, 11, 0.14) !important;
+  border-color: rgba(251, 191, 36, 0.3) !important;
+  border-top-color: #fbbf24 !important;
 }
 
 [data-theme="dark"] .unimart-stat-card.stat-success {
-  background: rgba(16, 185, 129, 0.12) !important;
-  border-color: rgba(16, 185, 129, 0.3) !important;
+  background: rgba(16, 185, 129, 0.14) !important;
+  border-color: rgba(52, 211, 153, 0.28) !important;
+  border-top-color: #34d399 !important;
 }
 
 [data-theme="dark"] .unimart-stat-card.stat-info {
-  background: rgba(14, 165, 233, 0.12) !important;
-  border-color: rgba(14, 165, 233, 0.3) !important;
+  background: rgba(14, 165, 233, 0.14) !important;
+  border-color: rgba(56, 189, 248, 0.28) !important;
+  border-top-color: #38bdf8 !important;
 }
 
 /* Filter Pills in Dark Mode */

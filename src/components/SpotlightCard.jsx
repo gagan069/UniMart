@@ -34,7 +34,8 @@ export default function SpotlightCard({
       onKeyDown={handleKeyDown}
       title={`Filter by ${tagName}`}
     >
-      <div>
+      <span className="unimart-spotlight-mesh" aria-hidden="true" />
+      <div className="unimart-spotlight-content">
         <div className="unimart-card-tag">
           <span className="material-symbols-outlined" style={{ fontSize: '15px' }}>{icon}</span>
           <span>{tagName}</span>
@@ -48,13 +49,16 @@ export default function SpotlightCard({
       </div>
 
       <div className="unimart-view-all-pill">
-        <span>{isSelected ? 'Active Filter • Click to Reset' : collectionLabel}</span>
-        <span className="material-symbols-outlined" style={{ fontSize: '18px' }}>
+        <span>{isSelected ? 'Active Filter • Reset' : collectionLabel}</span>
+        <span className="material-symbols-outlined unimart-view-all-arrow" style={{ fontSize: '17px' }}>
           {isSelected ? 'close' : 'arrow_forward'}
         </span>
       </div>
 
-      <span className="unimart-card-art-icon">{artIcon}</span>
+      <div className="unimart-card-art-stage" aria-hidden="true">
+        <span className="unimart-card-art-pedestal" />
+        <span className="unimart-card-art-icon">{artIcon}</span>
+      </div>
     </div>
   );
 }

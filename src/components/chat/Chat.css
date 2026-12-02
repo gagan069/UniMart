@@ -169,9 +169,10 @@
   height: 640px;
   max-height: 90vh;
   background: #ffffff;
-  border-radius: 20px;
-  border: 1px solid rgba(0, 0, 0, 0.08);
-  box-shadow: 0 24px 64px -12px rgba(0, 0, 0, 0.38), 0 8px 24px rgba(0, 0, 0, 0.08);
+  border-radius: 22px;
+  border: 1px solid rgba(112, 24, 44, 0.12);
+  border-top: 3px solid #70182c;
+  box-shadow: 0 28px 70px -12px rgba(24, 27, 32, 0.34), 0 8px 24px rgba(0, 0, 0, 0.08);
   display: flex;
   flex-direction: column;
   font-family: 'Plus Jakarta Sans', sans-serif;
@@ -248,19 +249,19 @@
 
 /* ----------------- Top Navigation Bar (Floating Header) ----------------- */
 .unimart-chat-top-nav {
-  height: 56px;
+  height: 58px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   padding: 0 20px;
-  border-bottom: 1px solid #ebebeb;
-  background: #ffffff;
+  border-bottom: 1px solid rgba(112, 24, 44, 0.09);
+  background: rgba(255, 253, 251, 0.96);
   flex-shrink: 0;
   transition: border-color 0.2s ease;
 }
 
 [data-theme='dark'] .unimart-chat-top-nav {
-  background: #181c24;
+  background: #141923;
   border-bottom-color: rgba(255, 255, 255, 0.08);
 }
 
@@ -272,14 +273,15 @@
 }
 
 .unimart-chat-logo-icon {
-  width: 30px;
-  height: 30px;
-  border-radius: 8px;
-  background: #70182c;
+  width: 31px;
+  height: 31px;
+  border-radius: 9px;
+  background: linear-gradient(135deg, #8e233b 0%, #5c1223 100%);
   color: #ffffff;
   display: flex;
   align-items: center;
   justify-content: center;
+  box-shadow: 0 3px 10px rgba(112, 24, 44, 0.25);
 }
 
 .unimart-chat-logo-text {
@@ -370,16 +372,16 @@
 .unimart-chat-sidebar {
   width: 320px;
   max-width: 40%;
-  border-right: 1px solid #ebebeb;
+  border-right: 1px solid #ebe4de;
   display: flex;
   flex-direction: column;
-  background: #ffffff;
+  background: #fcfaf8;
   flex-shrink: 0;
   transition: border-color 0.2s ease;
 }
 
 [data-theme='dark'] .unimart-chat-sidebar {
-  background: #181c24;
+  background: #11151d;
   border-right-color: rgba(255, 255, 255, 0.08);
 }
 
@@ -507,32 +509,39 @@
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 10px 12px;
-  margin: 3px 6px;
-  border-radius: 12px;
+  padding: 11px 12px;
+  margin: 4px 6px;
+  border-radius: 14px;
+  border: 1px solid transparent;
   border-left: 3px solid transparent;
   cursor: pointer;
-  transition: background 0.18s cubic-bezier(0.16, 1, 0.3, 1), transform 0.18s ease, border-color 0.18s ease;
+  transition: background 0.18s cubic-bezier(0.16, 1, 0.3, 1), transform 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease;
   user-select: none;
 }
 
 .unimart-chat-sidebar-item:hover {
-  background: #fafafa;
+  background: #ffffff;
+  border-color: #ece4dd;
   transform: translateX(2px);
 }
 
 [data-theme='dark'] .unimart-chat-sidebar-item:hover {
-  background: #222730;
+  background: #1a202b;
+  border-color: rgba(255, 255, 255, 0.08);
 }
 
 .unimart-chat-sidebar-item.active {
-  background: rgba(112, 24, 44, 0.06);
-  border-left-color: #70182c;
+  background: #ffffff;
+  border-color: rgba(112, 24, 44, 0.16);
+  border-left: 3px solid #70182c;
+  box-shadow: 0 6px 18px rgba(112, 24, 44, 0.08);
 }
 
 [data-theme='dark'] .unimart-chat-sidebar-item.active {
-  background: rgba(225, 29, 72, 0.14);
-  border-left-color: #fb7185;
+  background: rgba(225, 29, 72, 0.13);
+  border-color: rgba(251, 113, 133, 0.22);
+  border-left: 3px solid #fb7185;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.3);
 }
 
 .unimart-chat-item-thumb-wrap {
@@ -540,11 +549,12 @@
 }
 
 .unimart-chat-item-thumb {
-  width: 44px;
-  height: 44px;
-  border-radius: 8px;
+  width: 46px;
+  height: 46px;
+  border-radius: 10px;
   object-fit: cover;
   background: #e2e8f0;
+  border: 1px solid rgba(24, 27, 32, 0.08);
 }
 
 .unimart-chat-item-fallback-thumb {
@@ -683,18 +693,24 @@
   flex-direction: column;
   height: 100%;
   position: relative;
-  background: #ffffff;
+  background-color: #faf8f6;
+  background-image: radial-gradient(rgba(112, 24, 44, 0.055) 1px, transparent 1px);
+  background-size: 18px 18px;
   min-width: 0;
 }
 
 [data-theme='dark'] .unimart-chat-main-panel {
-  background: #14171d;
+  background-color: #0e121a;
+  background-image: radial-gradient(rgba(255, 255, 255, 0.04) 1px, transparent 1px);
+  background-size: 18px 18px;
 }
 
 /* Panel Header (NO OVERFLOW CLIPPING) */
 .unimart-chat-panel-header {
-  padding: 12px 20px;
-  border-bottom: 1px solid #ebebeb;
+  padding: 13px 22px;
+  background: rgba(255, 255, 255, 0.94);
+  backdrop-filter: blur(8px);
+  border-bottom: 1px solid #ebe4de;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -705,6 +721,7 @@
 }
 
 [data-theme='dark'] .unimart-chat-panel-header {
+  background: rgba(20, 25, 35, 0.94);
   border-bottom-color: rgba(255, 255, 255, 0.08);
 }
 
@@ -897,13 +914,20 @@
 }
 
 .unimart-chat-airbnb-date-divider span {
-  font-size: 0.74rem;
-  font-weight: 600;
-  color: #717171;
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: #656c7a;
+  background: rgba(255, 255, 255, 0.9);
+  border: 1px solid #e7ded7;
+  padding: 3px 12px;
+  border-radius: 999px;
+  box-shadow: 0 2px 6px rgba(24, 27, 32, 0.04);
 }
 
 [data-theme='dark'] .unimart-chat-airbnb-date-divider span {
-  color: #94a3b8;
+  color: #cbd5e1;
+  background: rgba(26, 32, 43, 0.92);
+  border-color: rgba(255, 255, 255, 0.1);
 }
 
 /* Start notice when a conversation is opened for the first time */
@@ -913,17 +937,25 @@
   align-items: center;
   justify-content: center;
   text-align: center;
-  padding: 28px 18px;
-  background: rgba(112, 24, 44, 0.03);
-  border: 1px dashed rgba(112, 24, 44, 0.18);
-  border-radius: 14px;
-  margin: 12px 0;
+  padding: 30px 24px;
+  max-width: 420px;
+  width: 100%;
+  margin: auto;
+  background:
+    radial-gradient(ellipse 80% 50% at 50% 0%, rgba(112, 24, 44, 0.065) 0%, transparent 70%),
+    #ffffff;
+  border: 1px solid #e7ded7;
+  border-radius: 20px;
+  box-shadow: 0 12px 32px rgba(24, 27, 32, 0.06), inset 0 1px 0 rgba(255, 255, 255, 0.9);
   animation: fadeIn 0.3s ease;
 }
 
 [data-theme='dark'] .unimart-chat-start-notice {
-  background: rgba(244, 114, 182, 0.05);
-  border-color: rgba(244, 114, 182, 0.2);
+  background:
+    radial-gradient(ellipse 80% 50% at 50% 0%, rgba(225, 29, 72, 0.14) 0%, transparent 70%),
+    #181e29;
+  border-color: rgba(255, 255, 255, 0.12);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.38);
   color: #f1f5f9;
 }
 
@@ -985,20 +1017,24 @@
 }
 
 .unimart-chat-airbnb-bubble.bubble-host {
-  background: #f2f2f2;
-  color: #222222;
-  border-bottom-left-radius: 4px;
+  background: #ffffff;
+  color: #1e2229;
+  border: 1px solid #e7ded7;
+  box-shadow: 0 3px 10px rgba(24, 27, 32, 0.04);
+  border-bottom-left-radius: 5px;
 }
 
 [data-theme='dark'] .unimart-chat-airbnb-bubble.bubble-host {
-  background: #232832;
+  background: #1d232f;
   color: #f1f5f9;
+  border-color: rgba(255, 255, 255, 0.1);
 }
 
 .unimart-chat-airbnb-bubble.bubble-user {
-  background: #70182c;
+  background: linear-gradient(135deg, #8e233b 0%, #70182c 100%);
   color: #ffffff;
-  border-bottom-right-radius: 4px;
+  box-shadow: 0 5px 14px rgba(112, 24, 44, 0.22);
+  border-bottom-right-radius: 5px;
 }
 
 /* Emoji Reaction Badge with Pop Animation */
@@ -1098,19 +1134,21 @@
 /* ----------------- Message Input Box (Airbnb Rounded Container) ----------------- */
 .unimart-chat-airbnb-input-box {
   margin: 0 24px 18px 24px;
-  border: 1px solid #b0b0b0;
-  border-radius: 14px;
-  padding: 10px 16px;
+  border: 1px solid #dfd6ce;
+  border-radius: 18px;
+  padding: 12px 16px;
   background: #ffffff;
+  box-shadow: 0 8px 24px rgba(24, 27, 32, 0.06);
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
   transition: all 0.22s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 [data-theme='dark'] .unimart-chat-airbnb-input-box {
-  background: #1e2229;
-  border-color: rgba(255, 255, 255, 0.18);
+  background: #1a202c;
+  border-color: rgba(255, 255, 255, 0.14);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.32);
 }
 
 .unimart-chat-airbnb-input-box:focus-within {
@@ -1165,24 +1203,25 @@
 }
 
 .unimart-chat-airbnb-send-btn {
-  width: 32px;
-  height: 32px;
+  width: 34px;
+  height: 34px;
   border-radius: 50%;
   border: none;
-  background: #222222;
+  background: linear-gradient(135deg, #8e233b 0%, #70182c 100%);
   color: #ffffff;
   display: flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
+  box-shadow: 0 4px 12px rgba(112, 24, 44, 0.24);
   transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
   margin-left: auto;
 }
 
 .unimart-chat-airbnb-send-btn:hover:not(:disabled) {
-  background: #000000;
-  transform: scale(1.1);
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.2);
+  filter: brightness(1.08);
+  transform: scale(1.08);
+  box-shadow: 0 6px 16px rgba(112, 24, 44, 0.34);
 }
 
 .unimart-chat-airbnb-send-btn:active:not(:disabled) {
@@ -1486,20 +1525,20 @@
   align-items: center;
   gap: 4px;
   font-size: 0.72rem;
-  font-weight: 600;
+  font-weight: 700;
   color: #70182c;
-  background: #faf7f8;
-  border: 1px solid #edd2d7;
-  padding: 3px 8px;
-  border-radius: 6px;
+  background: #fdf6f7;
+  border: 1px solid #efd5db;
+  padding: 3.5px 9px;
+  border-radius: 999px;
   cursor: pointer;
   transition: all 0.2s ease;
 }
 
 [data-theme='dark'] .unimart-card-quick-chat-btn {
-  background: rgba(244, 114, 182, 0.1);
-  border-color: rgba(244, 114, 182, 0.25);
-  color: #f472b6;
+  background: rgba(225, 29, 72, 0.14);
+  border-color: rgba(251, 113, 133, 0.28);
+  color: #fda4af;
 }
 
 .unimart-card-quick-chat-btn:hover {
@@ -1507,11 +1546,13 @@
   color: #ffffff;
   border-color: #70182c;
   transform: translateY(-1px);
+  box-shadow: 0 3px 10px rgba(112, 24, 44, 0.2);
 }
 
 [data-theme='dark'] .unimart-card-quick-chat-btn:hover {
-  background: #f472b6;
-  color: #181b20;
+  background: #e11d48;
+  border-color: #e11d48;
+  color: #ffffff;
 }
 
 /* Responsive adjustments */

@@ -469,27 +469,35 @@ export default function Dashboard({ onGoToLogin }) {
       />
 
       {/* Main Dashboard Body */}
-      <main className="container-fluid px-lg-5 py-4">
+      <main className="container-fluid px-lg-5 py-4 unimart-main-shell">
         {/* Welcome Banner */}
-        <div className="d-flex justify-content-between align-items-end mb-4 flex-wrap gap-2">
-          <div>
-            <div className="d-inline-flex align-items-center gap-1 text-muted small fw-semibold mb-1">
-              <span className="material-symbols-outlined" style={{ fontSize: '16px', color: 'var(--unimart-maroon)' }}>verified</span>
+        <section className="unimart-hero-header" aria-label="Campus Exchange Introduction">
+          <div className="unimart-hero-copy">
+            <div className="unimart-hero-eyebrow">
+              <span className="unimart-hero-eyebrow-icon">
+                <span className="material-symbols-outlined" style={{ fontSize: '14px' }}>verified</span>
+              </span>
               <span>Chitkara Campus Student Exchange</span>
             </div>
-            <h2 className="fw-bolder mb-1" style={{ letterSpacing: '-0.025em' }}>
-              {user ? `Hi ${user.name ? user.name.split(' ')[0] : 'there'}!` : 'Hi Guest!'} What are you looking for today?
+            <h2 className="unimart-hero-title">
+              <span>{user ? `Hi ${user.name ? user.name.split(' ')[0] : 'there'}!` : 'Hi Guest!'} </span>
+              <span className="unimart-hero-title-serif">What are you looking for today?</span>
             </h2>
-            <p className="text-muted mb-0">
-              Explore pre-owned textbooks, handmade crafts, campus tech tools, and student-crafted products.
+            <p className="unimart-hero-subtitle">
+              Curated pre-owned textbooks, student crafts, lab engineering gear, and everyday campus essentials from verified peers.
             </p>
           </div>
-          <div className="d-flex align-items-center gap-2">
-            <span className="badge bg-light text-dark border px-3 py-2 rounded-pill fw-semibold">
-              Verified Campus Exchange
-            </span>
+          <div className="unimart-hero-meta">
+            <div className="unimart-hero-trust-card">
+              <span className="unimart-hero-pulse-dot" aria-hidden="true" />
+              <div className="unimart-hero-trust-text">
+                <span className="unimart-hero-trust-kicker">Verified Peers</span>
+                <span className="unimart-hero-trust-label">Safe On-Campus Meetups</span>
+              </div>
+              <span className="material-symbols-outlined unimart-hero-trust-shield">shield_person</span>
+            </div>
           </div>
-        </div>
+        </section>
 
         {/* Hero Spotlight Cards */}
         <div className="unimart-hero-grid">
@@ -566,19 +574,22 @@ export default function Dashboard({ onGoToLogin }) {
         />
 
         {/* Sell CTA Banner */}
-        <div className="rounded-4 p-4 p-lg-5 mb-5 text-white position-relative overflow-hidden" style={{ background: 'linear-gradient(135deg, var(--unimart-maroon) 0%, var(--unimart-maroon-dark) 100%)' }}>
-          <div className="row align-items-center">
+        <section className="unimart-sell-banner mb-5 text-white position-relative overflow-hidden">
+          <div className="row align-items-center position-relative" style={{ zIndex: 2 }}>
             <div className="col-12 col-lg-8">
-              <span className="badge bg-white text-dark mb-2 px-3 py-1 fw-bold rounded-pill">
-                Earn Extra Cash on Campus • Direct UPI / Cash 💸
+              <span className="unimart-sell-banner-pill mb-3">
+                <span className="material-symbols-outlined" style={{ fontSize: '15px' }}>payments</span>
+                <span>Earn Extra Cash on Campus • Direct UPI / Cash</span>
               </span>
-              <h2 className="fw-bold mb-2">Have Finished Textbooks or Create Handmade Crafts?</h2>
-              <p className="mb-4 text-white-50" style={{ maxWidth: '640px' }}>
+              <h2 className="unimart-sell-banner-title mb-2">
+                Have Finished Textbooks or <span className="unimart-hero-title-serif text-white">Create Handmade Crafts?</span>
+              </h2>
+              <p className="mb-4 unimart-sell-banner-desc">
                 Listing an item takes under 120 seconds. Connect directly with students from Chitkara for safe on-campus meetups at the library or square 1.
               </p>
               <button 
                 type="button" 
-                className="btn btn-light rounded-pill px-4 py-2 fw-bold text-dark d-inline-flex align-items-center gap-2"
+                className="unimart-sell-banner-cta d-inline-flex align-items-center gap-2"
                 onClick={listingForm.openSellModal}
               >
                 <span className="material-symbols-outlined">add_circle</span>
@@ -586,10 +597,13 @@ export default function Dashboard({ onGoToLogin }) {
               </button>
             </div>
             <div className="col-12 col-lg-4 text-center mt-4 mt-lg-0">
-              <span style={{ fontSize: '6.5rem', opacity: '0.9' }}>✨🎓</span>
+              <div className="unimart-sell-banner-art" aria-hidden="true">
+                <span className="unimart-sell-banner-pedestal" />
+                <span className="unimart-sell-banner-emoji">✨🎓</span>
+              </div>
             </div>
           </div>
-        </div>
+        </section>
       </main>
 
       {/* Sell Item Modal */}
