@@ -12,14 +12,14 @@
   --unimart-brand: #70182c;
   --unimart-brand-hover: #5c1223;
   --unimart-brand-pressed: #4e0f1e;
-  --unimart-bg-page: #faf8f6;
+  --unimart-bg-page: #fafbfc;
   --unimart-bg-surface: #ffffff;
-  --unimart-bg-subtle: #f4f1ee;
-  --unimart-border-subtle: #e7e1dc;
-  --unimart-border-strong: #d4cbc4;
-  --unimart-text-primary: #17181c;
-  --unimart-text-secondary: #47505f;
-  --unimart-text-muted: #656c7a;
+  --unimart-bg-subtle: #f3f5f8;
+  --unimart-border-subtle: #e3e7ee;
+  --unimart-border-strong: #cbd5e1;
+  --unimart-text-primary: #181b20;
+  --unimart-text-secondary: #475569;
+  --unimart-text-muted: #646b79;
   --unimart-focus-ring: rgba(112, 24, 44, 0.22);
 
   /* Status tokens */

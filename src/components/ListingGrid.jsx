@@ -56,7 +56,7 @@ export default function ListingGrid({
             <div className="d-flex align-items-center gap-3 flex-wrap">
               <h3 className="unimart-section-title mb-0">
                 <span>Marketplace Catalog</span>
-                <span className="unimart-catalog-count-pill">
+                <span className="badge rounded-pill bg-light text-muted border fs-6 fw-semibold">
                   {filteredProducts.length} {filteredProducts.length === 1 ? 'Item' : 'Items'} Available
                 </span>
               </h3>
