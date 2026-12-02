@@ -191,11 +191,11 @@ export default function AdminPreviewModal({
                 <h5 id="admin-preview-title" className="fw-bold mb-0 unimart-preview-modal-title">
                   {isEdit ? 'Review Proposed Changes' : 'Admin Preview — New Listing'}
                 </h5>
-                <span className={`badge rounded-pill px-2.5 py-1 fw-semibold ${isEdit ? 'bg-warning text-dark' : 'bg-primary text-white'}`} style={{ fontSize: '0.72rem' }}>
+                <span className={`badge rounded-pill px-3 py-1 fw-semibold ${isEdit ? 'bg-warning text-dark' : 'bg-primary text-white'}`} style={{ fontSize: '0.72rem' }}>
                   {isEdit ? 'Edit Pending Review' : 'New Submission'}
                 </span>
               </div>
-              <p className="text-muted small mb-0 mt-0.5 text-break">
+              <p className="text-muted small mb-0 mt-1 text-break">
                 {isEdit
                   ? `Comparing live catalog listing #${item.id} with student's submitted updates`
                   : `Previewing listing #${item.id} exactly as buyers will see it once approved`}
@@ -276,7 +276,7 @@ export default function AdminPreviewModal({
                       <span>Item Specifications</span>
                     </div>
 
-                    <div className="row g-2.5">
+                    <div className="row g-2">
                       <div className="col-sm-6 col-12">
                         <div className="unimart-preview-spec-item">
                           <span className="spec-label">Category & Subcategory</span>
@@ -291,7 +291,7 @@ export default function AdminPreviewModal({
                         <div className="unimart-preview-spec-item">
                           <span className="spec-label">Condition</span>
                           <span className="spec-value">
-                            <span className="badge bg-light text-dark border px-2 py-0.5 rounded-pill">
+                            <span className="badge bg-light text-dark border px-2 py-1 rounded-pill">
                               {item.condition || 'Good'}
                             </span>
                           </span>
@@ -313,7 +313,7 @@ export default function AdminPreviewModal({
                           <span className="spec-value">
                             {isBooksCategory(item.category_id, currentCategoryStr) ? (
                               item.hasNotes || item.has_notes ? (
-                                <span className="badge bg-warning bg-opacity-20 text-warning border border-warning px-2 py-0.5 rounded-pill fw-semibold">
+                                <span className="badge bg-warning bg-opacity-20 text-warning border border-warning px-2 py-1 rounded-pill fw-semibold">
                                   ✏️ Notes Included
                                 </span>
                               ) : (
@@ -330,7 +330,7 @@ export default function AdminPreviewModal({
 
                   {/* Photo Thumbnails Strip */}
                   <div className="unimart-preview-section mb-3">
-                    <div className="d-flex align-items-center justify-content-between mb-1.5">
+                    <div className="d-flex align-items-center justify-content-between mb-2">
                       <div className="unimart-preview-section-title mb-0">
                         <span className="material-symbols-outlined" style={{ fontSize: '18px' }}>photo_library</span>
                         <span>Product Photos ({currentPhotos.length})</span>
@@ -662,7 +662,7 @@ export default function AdminPreviewModal({
         <div className="unimart-preview-modal-footer d-flex align-items-center justify-content-between flex-wrap gap-2">
           <button
             type="button"
-            className="btn btn-sm btn-outline-secondary rounded-pill px-3.5 py-1.5 d-inline-flex align-items-center gap-1"
+            className="btn btn-sm btn-outline-secondary rounded-pill px-3 py-1 d-inline-flex align-items-center gap-1"
             onClick={onClose}
           >
             <span className="material-symbols-outlined" style={{ fontSize: '17px' }}>arrow_back</span>
@@ -672,7 +672,7 @@ export default function AdminPreviewModal({
           <div className="d-flex align-items-center gap-2">
             <button
               type="button"
-              className="btn btn-sm btn-outline-danger rounded-pill px-3.5 py-1.5 d-inline-flex align-items-center gap-1.5 shadow-sm fw-semibold"
+              className="btn btn-sm btn-outline-danger rounded-pill px-3 py-1 d-inline-flex align-items-center gap-1 shadow-sm fw-semibold"
               onClick={() => onReject(item)}
               title={isEdit ? 'Reject proposed edits' : 'Reject new listing'}
               id="admin-preview-reject-btn"
@@ -683,7 +683,7 @@ export default function AdminPreviewModal({
 
             <button
               type="button"
-              className="btn btn-sm btn-success rounded-pill px-4 py-1.5 d-inline-flex align-items-center gap-1.5 shadow-sm fw-semibold"
+              className="btn btn-sm btn-success rounded-pill px-4 py-1 d-inline-flex align-items-center gap-1 shadow-sm fw-semibold"
               onClick={() => onApprove(item)}
               title={isEdit ? 'Apply proposed edits to live catalog' : 'Approve and publish to marketplace'}
               id="admin-preview-approve-btn"

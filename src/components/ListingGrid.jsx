@@ -4,6 +4,9 @@ import Pagination from './Pagination.jsx';
 
 export default function ListingGrid({
   filteredProducts,
+  listingsStatus = 'succeeded',
+  listingsError = null,
+  onRetryLoad,
   catalogTab,
   setCatalogTab,
   myListingsCount,
@@ -139,8 +142,47 @@ export default function ListingGrid({
         </div>
       </div>
 
-      {/* Product Cards Grid or Empty State */}
-      {filteredProducts.length === 0 ? (
+      {/* Product Cards Grid, Loading Skeleton, Error, or Empty State */}
+      {listingsStatus === 'loading' && filteredProducts.length === 0 ? (
+        <div className="unimart-products-grid" aria-busy="true" aria-label="Loading marketplace listings">
+          {Array.from({ length: 8 }).map((_, idx) => (
+            <div key={idx} className="unimart-skeleton-card" aria-hidden="true">
+              <div className="unimart-skeleton-block unimart-skeleton-img" />
+              <div className="p-3 d-flex flex-column gap-2">
+                <div className="unimart-skeleton-block" style={{ height: '12px', width: '55%' }} />
+                <div className="unimart-skeleton-block" style={{ height: '18px', width: '88%' }} />
+                <div className="unimart-skeleton-block" style={{ height: '12px', width: '48%' }} />
+                <div className="d-flex justify-content-between align-items-center mt-2">
+                  <div className="unimart-skeleton-block" style={{ height: '22px', width: '36%' }} />
+                  <div className="unimart-skeleton-block rounded-circle" style={{ height: '36px', width: '36px' }} />
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
+      ) : listingsStatus === 'failed' && filteredProducts.length === 0 ? (
+        <div className="unimart-empty-state" role="alert">
+          <div className="unimart-empty-icon-box">
+            <span className="material-symbols-outlined" style={{ fontSize: '36px', color: 'var(--unimart-danger)' }}>
+              error_outline
+            </span>
+          </div>
+          <h4 className="fw-bold mb-1">Unable to Load Listings</h4>
+          <p className="text-muted small mb-3 text-center" style={{ maxWidth: '420px' }}>
+            {listingsError || 'Something went wrong while fetching campus listings.'}
+          </p>
+          {onRetryLoad && (
+            <button
+              type="button"
+              className="btn btn-dark rounded-pill px-4 py-2 fw-semibold btn-sm d-inline-flex align-items-center gap-2"
+              onClick={onRetryLoad}
+            >
+              <span className="material-symbols-outlined" style={{ fontSize: '18px' }}>refresh</span>
+              <span>Try Again</span>
+            </button>
+          )}
+        </div>
+      ) : filteredProducts.length === 0 ? (
         catalogTab === 'my' && myListingsCount === 0 ? (
           <div className="unimart-empty-state">
             <div className="unimart-empty-icon-box">

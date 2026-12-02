@@ -202,6 +202,8 @@ export default function Dashboard({ onGoToLogin }) {
   const visibleListings = useSelector(selectVisibleListings(user));
   const myListings = useSelector(selectMyListings(user?.id));
   const rawListings = useSelector((state) => state.listings.items) || [];
+  const listingsStatus = useSelector((state) => state.listings.status);
+  const listingsError = useSelector((state) => state.listings.error);
 
   // Form management via custom hook
   const listingForm = useListingForm({
@@ -537,6 +539,9 @@ export default function Dashboard({ onGoToLogin }) {
         {/* Catalog & Product Grid */}
         <ListingGrid
           filteredProducts={filteredProducts}
+          listingsStatus={listingsStatus}
+          listingsError={listingsError}
+          onRetryLoad={() => dispatch(fetchListings({ currentUser: user }))}
           catalogTab={catalogTab}
           setCatalogTab={setCatalogTab}
           myListingsCount={myListingsCount}

@@ -229,7 +229,7 @@ export default function AdminPage() {
               </div>
               <span className="fw-bold fs-5">UNIMART Admin</span>
             </div>
-            <span className="badge bg-danger bg-opacity-10 text-danger border border-danger border-opacity-25 px-2.5 py-1 rounded-pill small fw-semibold">
+            <span className="badge bg-danger bg-opacity-10 text-danger border border-danger border-opacity-25 px-3 py-1 rounded-pill small fw-semibold">
               Admin Portal
             </span>
           </div>
@@ -276,7 +276,7 @@ export default function AdminPage() {
         <div className="unimart-admin-panel unimart-admin-header-panel">
           <div className="row align-items-center g-3">
             <div className="col-lg-5">
-              <div className="d-inline-flex align-items-center gap-1.5 text-danger small fw-bold mb-1">
+              <div className="d-inline-flex align-items-center gap-2 text-danger small fw-bold mb-1">
                 <span className="material-symbols-outlined" style={{ fontSize: '18px' }}>verified_user</span>
                 <span>Campus Marketplace Administration</span>
               </div>
@@ -286,7 +286,7 @@ export default function AdminPage() {
               </p>
             </div>
             <div className="col-lg-7">
-              <div className="unimart-admin-stats-grid d-flex align-items-center justify-content-lg-end gap-2.5 flex-wrap">
+              <div className="unimart-admin-stats-grid d-flex align-items-center justify-content-lg-end gap-2 flex-wrap">
                 <div className="unimart-stat-card stat-danger flex-grow-1" style={{ minWidth: '110px' }}>
                   <div className="unimart-stat-card-label">TOTAL</div>
                   <div className="fs-5 fw-bold text-danger">{totalCount}</div>
@@ -315,7 +315,7 @@ export default function AdminPage() {
         {/* ================= PENDING APPROVALS SECTION ================= */}
         <div className="unimart-admin-panel unimart-admin-pending-panel" id="admin-pending-approvals-section">
           <div className="p-3 px-4 border-bottom d-flex align-items-center justify-content-between flex-wrap gap-2">
-            <div className="d-flex align-items-center gap-2.5">
+            <div className="d-flex align-items-center gap-3">
               <div className="unimart-pending-icon-bubble">
                 <span className="material-symbols-outlined unimart-timer-pulse" style={{ fontSize: '20px', color: '#d97706' }}>
                   schedule
@@ -324,7 +324,7 @@ export default function AdminPage() {
               <div>
                 <div className="d-flex align-items-center flex-wrap gap-2 mb-1">
                   <h5 className="fw-bold mb-0">Pending Approvals Queue</h5>
-                  <span className="badge rounded-pill bg-warning text-dark fw-bold px-2.5 py-1" style={{ fontSize: '0.75rem' }}>
+                  <span className="badge rounded-pill bg-warning text-dark fw-bold px-3 py-1" style={{ fontSize: '0.75rem' }}>
                     {pendingQueue.length} {pendingQueue.length === 1 ? 'Request' : 'Requests'}
                   </span>
                 </div>
@@ -371,24 +371,24 @@ export default function AdminPage() {
                           <td className="ps-4 py-3 position-relative">
                             <img src={item.image} alt={item.title} className="unimart-admin-thumb" />
                             {item.photos && item.photos.length > 1 && (
-                              <span className="badge bg-dark position-absolute bottom-0 start-0 ms-4 mb-2 rounded-pill px-1.5 py-0.5" style={{ fontSize: '0.62rem' }}>
+                              <span className="badge bg-dark position-absolute bottom-0 start-0 ms-4 mb-2 rounded-pill px-2 py-1" style={{ fontSize: '0.62rem' }}>
                                 {item.photos.length} 📷
                               </span>
                             )}
                           </td>
                           <td>
-                            <div className="fw-bold text-dark mb-0.5" style={{ fontSize: '0.92rem' }}>
+                            <div className="fw-bold text-dark mb-1" style={{ fontSize: '0.92rem' }}>
                               {item.title}
                             </div>
-                            <div className="d-flex align-items-center gap-1.5 flex-wrap">
-                              <span className="badge bg-light text-dark border rounded-pill px-2 py-0.5" style={{ fontSize: '0.72rem' }}>
+                            <div className="d-flex align-items-center gap-1 flex-wrap">
+                              <span className="badge bg-light text-dark border rounded-pill px-2 py-1" style={{ fontSize: '0.72rem' }}>
                                 {item.category}
                               </span>
-                              <span className="badge bg-light text-muted border rounded-pill px-2 py-0.5" style={{ fontSize: '0.72rem' }}>
+                              <span className="badge bg-light text-muted border rounded-pill px-2 py-1" style={{ fontSize: '0.72rem' }}>
                                 {item.condition}
                               </span>
                               {item.notes && (
-                                <span className="badge bg-light text-muted border rounded-pill px-2 py-0.5" style={{ fontSize: '0.7rem' }}>
+                                <span className="badge bg-light text-muted border rounded-pill px-2 py-1" style={{ fontSize: '0.7rem' }}>
                                   📍 {item.notes}
                                 </span>
                               )}
@@ -401,14 +401,14 @@ export default function AdminPage() {
                           </td>
                           <td>
                             {isEdit ? (
-                              <div className="d-inline-flex align-items-center gap-1.5 flex-wrap">
-                                <span className="badge bg-warning bg-opacity-15 text-dark border border-warning rounded-pill px-2.5 py-1 small fw-semibold d-inline-flex align-items-center gap-1">
+                              <div className="d-inline-flex align-items-center gap-2 flex-wrap">
+                                <span className="badge bg-warning bg-opacity-15 text-dark border border-warning rounded-pill px-2 py-1 small fw-semibold d-inline-flex align-items-center gap-1">
                                   <span className="material-symbols-outlined" style={{ fontSize: '13px' }}>edit</span>
                                   <span>Edit</span>
                                 </span>
                                 <button
                                   type="button"
-                                  className="btn btn-sm btn-outline-secondary rounded-pill px-2 py-0.5 d-inline-flex align-items-center gap-1"
+                                  className="btn btn-sm btn-outline-secondary rounded-pill px-2 py-1 d-inline-flex align-items-center gap-1"
                                   style={{ fontSize: '0.72rem' }}
                                   onClick={(e) => {
                                     e.stopPropagation();
@@ -424,7 +424,7 @@ export default function AdminPage() {
                                 </button>
                               </div>
                             ) : (
-                              <span className="badge bg-info bg-opacity-15 text-primary border border-info rounded-pill px-2.5 py-1 small fw-semibold d-inline-flex align-items-center gap-1">
+                              <span className="badge bg-info bg-opacity-15 text-primary border border-info rounded-pill px-2 py-1 small fw-semibold d-inline-flex align-items-center gap-1">
                                 <span className="material-symbols-outlined" style={{ fontSize: '13px' }}>add_circle</span>
                                 <span>New listing</span>
                               </span>
@@ -455,7 +455,7 @@ export default function AdminPage() {
                             <div className="d-inline-flex align-items-center gap-2">
                               <button
                                 type="button"
-                                className="btn btn-sm btn-success rounded-pill px-3 py-1.5 d-inline-flex align-items-center gap-1 shadow-sm"
+                                className="btn btn-sm btn-success rounded-pill px-3 py-1 d-inline-flex align-items-center gap-1 shadow-sm"
                                 style={{ fontSize: '0.78rem', fontWeight: 600 }}
                                 onClick={(e) => {
                                   e.stopPropagation();
@@ -469,7 +469,7 @@ export default function AdminPage() {
                               </button>
                               <button
                                 type="button"
-                                className="btn btn-sm btn-outline-danger rounded-pill px-2.5 py-1.5 d-inline-flex align-items-center gap-1"
+                                className="btn btn-sm btn-outline-danger rounded-pill px-3 py-1 d-inline-flex align-items-center gap-1"
                                 style={{ fontSize: '0.78rem' }}
                                 onClick={(e) => {
                                   e.stopPropagation();
@@ -511,7 +511,7 @@ export default function AdminPage() {
             </div>
 
             {/* Status Filter Tabs (All / Approved / Pending / Rejected / Sold) */}
-            <div className="d-flex align-items-center gap-1.5 flex-wrap" role="tablist">
+            <div className="d-flex align-items-center gap-2 flex-wrap" role="tablist">
               {['All', 'Approved', 'Pending', 'Rejected', 'Sold'].map((statusKey) => (
                 <button
                   key={statusKey}
@@ -591,39 +591,39 @@ export default function AdminPage() {
 
                       {/* Title & Category & Badges */}
                       <td>
-                        <div className="fw-bold text-dark mb-0.5" style={{ fontSize: '0.92rem' }}>
+                        <div className="fw-bold text-dark mb-1" style={{ fontSize: '0.92rem' }}>
                           {item.title}
                         </div>
-                        <div className="d-flex align-items-center gap-1.5 flex-wrap">
-                          <span className="badge bg-light text-dark border rounded-pill px-2 py-0.5" style={{ fontSize: '0.72rem' }}>
+                        <div className="d-flex align-items-center gap-1 flex-wrap">
+                          <span className="badge bg-light text-dark border rounded-pill px-2 py-1" style={{ fontSize: '0.72rem' }}>
                             {item.category}
                           </span>
-                          <span className="badge bg-light text-muted border rounded-pill px-2 py-0.5" style={{ fontSize: '0.72rem' }}>
+                          <span className="badge bg-light text-muted border rounded-pill px-2 py-1" style={{ fontSize: '0.72rem' }}>
                             {item.condition}
                           </span>
                           
                           {/* Status Indicators */}
                           {item.status === 'pending' ? (
-                            <span className="badge bg-warning bg-opacity-15 text-dark border border-warning rounded-pill px-2 py-0.5" style={{ fontSize: '0.7rem' }}>
+                            <span className="badge bg-warning bg-opacity-15 text-dark border border-warning rounded-pill px-2 py-1" style={{ fontSize: '0.7rem' }}>
                               ⏳ Pending Approval
                             </span>
                           ) : item.status === 'rejected' ? (
-                            <span className="badge bg-danger bg-opacity-15 text-danger border border-danger border-opacity-25 rounded-pill px-2 py-0.5" style={{ fontSize: '0.7rem' }}>
+                            <span className="badge bg-danger bg-opacity-15 text-danger border border-danger border-opacity-25 rounded-pill px-2 py-1" style={{ fontSize: '0.7rem' }}>
                               ❌ Rejected
                             </span>
                           ) : item.status === 'sold' ? (
-                            <span className="badge bg-secondary text-white rounded-pill px-2 py-0.5" style={{ fontSize: '0.7rem' }}>
+                            <span className="badge bg-secondary text-white rounded-pill px-2 py-1" style={{ fontSize: '0.7rem' }}>
                               🏷️ Sold
                             </span>
                           ) : item.hasPendingEdit ? (
-                            <span className="badge bg-warning bg-opacity-15 text-dark border border-warning rounded-pill px-2 py-0.5" style={{ fontSize: '0.7rem' }}>
+                            <span className="badge bg-warning bg-opacity-15 text-dark border border-warning rounded-pill px-2 py-1" style={{ fontSize: '0.7rem' }}>
                               ✏️ Edit Pending
                             </span>
                           ) : null}
 
                           {/* Existing Badge */}
                           {item.badge && item.status !== 'pending' && item.status !== 'rejected' && item.status !== 'sold' && (
-                            <span className="badge bg-danger bg-opacity-10 text-danger rounded-pill px-2 py-0.5" style={{ fontSize: '0.7rem' }}>
+                            <span className="badge bg-danger bg-opacity-10 text-danger rounded-pill px-2 py-1" style={{ fontSize: '0.7rem' }}>
                               {item.badge}
                             </span>
                           )}
@@ -657,11 +657,11 @@ export default function AdminPage() {
 
                       {/* Actions */}
                       <td className="text-end pe-4">
-                        <div className="d-inline-flex align-items-center gap-1.5">
+                        <div className="d-inline-flex align-items-center gap-2">
                           {(item.status === 'pending' || item.hasPendingEdit) && (
                             <button
                               type="button"
-                              className="btn btn-sm btn-success rounded-pill px-2.5 py-1.5 d-inline-flex align-items-center gap-1 shadow-sm"
+                              className="btn btn-sm btn-success rounded-pill px-3 py-1 d-inline-flex align-items-center gap-1 shadow-sm"
                               style={{ fontSize: '0.75rem' }}
                               onClick={() => requestApprove(item)}
                               title={`Approve ${item.title}`}
@@ -673,7 +673,7 @@ export default function AdminPage() {
                           )}
                           <button
                             type="button"
-                            className="btn btn-sm btn-outline-danger rounded-pill px-3 py-1.5 d-inline-flex align-items-center gap-1.5 shadow-sm"
+                            className="btn btn-sm btn-outline-danger rounded-pill px-3 py-1 d-inline-flex align-items-center gap-1 shadow-sm"
                             style={{ fontSize: '0.78rem' }}
                             onClick={() => requestRemove(item)}
                             title={`Remove ${item.title}`}

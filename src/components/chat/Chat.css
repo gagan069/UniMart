@@ -510,8 +510,9 @@
   padding: 10px 12px;
   margin: 3px 6px;
   border-radius: 12px;
+  border-left: 3px solid transparent;
   cursor: pointer;
-  transition: background 0.18s cubic-bezier(0.16, 1, 0.3, 1), transform 0.18s ease;
+  transition: background 0.18s cubic-bezier(0.16, 1, 0.3, 1), transform 0.18s ease, border-color 0.18s ease;
   user-select: none;
 }
 
@@ -525,11 +526,13 @@
 }
 
 .unimart-chat-sidebar-item.active {
-  background: #f7f7f7;
+  background: rgba(112, 24, 44, 0.06);
+  border-left-color: #70182c;
 }
 
 [data-theme='dark'] .unimart-chat-sidebar-item.active {
-  background: #252b36;
+  background: rgba(225, 29, 72, 0.14);
+  border-left-color: #fb7185;
 }
 
 .unimart-chat-item-thumb-wrap {
@@ -1111,13 +1114,13 @@
 }
 
 .unimart-chat-airbnb-input-box:focus-within {
-  border-color: #222222;
-  box-shadow: 0 0 0 3px rgba(34, 34, 34, 0.08);
+  border-color: #70182c;
+  box-shadow: 0 0 0 3px rgba(112, 24, 44, 0.12);
 }
 
 [data-theme='dark'] .unimart-chat-airbnb-input-box:focus-within {
-  border-color: #ffffff;
-  box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.1);
+  border-color: #fb7185;
+  box-shadow: 0 0 0 3px rgba(225, 29, 72, 0.22);
 }
 
 .unimart-chat-airbnb-textarea {

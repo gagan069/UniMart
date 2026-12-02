@@ -207,7 +207,7 @@ export default function ListingCard({
 
               {/* Only inside "My Listings" tab, show Mark as Sold, Edit, and Delete */}
               {catalogTab === 'my' && canManageListing(user, item) && !checkIsAdmin(user) ? (
-                <div className="d-flex align-items-center gap-1.5 unimart-my-card-actions">
+                <div className="d-flex align-items-center gap-1 unimart-my-card-actions">
                   <button
                     type="button"
                     className={`unimart-card-icon-btn ${item.status === 'sold' ? 'unimart-btn-available' : 'unimart-btn-sold'}`}

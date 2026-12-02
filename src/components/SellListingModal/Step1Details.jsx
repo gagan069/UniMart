@@ -115,7 +115,7 @@ export default function Step1Details({
       )}
 
       {/* Price & Original Price Row */}
-      <div className="row g-3 mb-3">
+      <div className="row g-3 mb-3 align-items-end">
         <div className="col-md-6">
           <label className="form-label small fw-semibold" htmlFor="listing-price">
             Selling Price (₹ INR) <span className="unimart-req-asterisk">*</span>
@@ -143,7 +143,7 @@ export default function Step1Details({
 
         <div className="col-md-6">
           <label className="form-label small fw-semibold" htmlFor="listing-orig-price">
-            Original MRP / Retail Price (₹) <span className="text-muted fw-normal">(Optional)</span>
+            Original MRP (₹) <span className="text-muted fw-normal">(Optional)</span>
           </label>
           <div className="input-group">
             <span className="input-group-text bg-light text-muted fw-bold">₹</span>
@@ -170,7 +170,7 @@ export default function Step1Details({
           <button
             type="button"
             id="listing-condition-trigger"
-            className={`form-select text-start rounded-3 py-2 d-flex justify-content-between align-items-center ${
+            className={`form-control unimart-condition-trigger text-start rounded-3 py-2 d-flex justify-content-between align-items-center ${
               formErrors.condition ? 'is-invalid border-danger' : ''
             }`}
             onClick={() => setIsConditionOpen(!isConditionOpen)}
@@ -178,8 +178,7 @@ export default function Step1Details({
             aria-expanded={isConditionOpen}
             style={{
               cursor: 'pointer',
-              background: '#fff',
-              borderColor: formErrors.condition ? '#dc3545' : isConditionOpen ? 'var(--unimart-maroon)' : '#dee2e6'
+              borderColor: formErrors.condition ? '#dc3545' : isConditionOpen ? 'var(--unimart-maroon)' : undefined
             }}
           >
             <span className={formData.condition ? 'text-dark text-truncate' : 'text-muted'}>

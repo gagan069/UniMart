@@ -79,14 +79,14 @@ export default function AdminEditDiffViewer({ item }) {
         borderColor: 'rgba(245, 158, 11, 0.25)'
       }}
     >
-      <div className="d-flex align-items-center justify-content-between mb-2">
-        <div className="d-flex align-items-center gap-1.5 fw-bold unimart-diff-title" style={{ fontSize: '0.84rem' }}>
+      <div className="d-flex align-items-center justify-content-between flex-wrap gap-2 mb-2">
+        <div className="d-flex align-items-center gap-2 fw-bold unimart-diff-title" style={{ fontSize: '0.84rem' }}>
           <span className="material-symbols-outlined text-warning" style={{ fontSize: '18px' }}>
             compare_arrows
           </span>
           <span>Proposed Changes Comparison (Current vs Proposed)</span>
         </div>
-        <span className="badge bg-warning bg-opacity-20 text-dark border border-warning rounded-pill px-2.5 py-0.5" style={{ fontSize: '0.7rem' }}>
+        <span className="badge bg-warning bg-opacity-20 text-dark border border-warning rounded-pill px-3 py-1" style={{ fontSize: '0.7rem' }}>
           {diffFields.filter((f) => f.isChanged).length + (isPhotosChanged ? 1 : 0)} Field(s) Modified
         </span>
       </div>

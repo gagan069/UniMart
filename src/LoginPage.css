@@ -944,12 +944,22 @@ html, body {
   color: #94a3b8;
 }
 
-[data-theme="dark"] .unimart-page-footer a {
-  color: #94a3b8;
+[data-theme="dark"] .unimart-page-footer a,
+[data-theme="dark"] .unimart-page-footer .btn-link,
+[data-theme="dark"] .unimart-page-footer .text-muted {
+  color: #94a3b8 !important;
 }
 
-[data-theme="dark"] .unimart-page-footer a:hover {
-  color: #fb7185;
+[data-theme="dark"] .unimart-page-footer a:hover,
+[data-theme="dark"] .unimart-page-footer .btn-link:hover {
+  color: #fb7185 !important;
+}
+
+.unimart-login-pill-btn:active,
+.unimart-register-pill-btn:active,
+.unimart-btn-continue:active,
+.unimart-signin-pill:active {
+  transform: translateY(0) scale(0.98);
 }
 
 /* Dark Theme Artwork Enhancements */

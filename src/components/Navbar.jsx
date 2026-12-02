@@ -142,7 +142,7 @@ export default function Navbar({
           </span>
           <input
             type="text"
-            placeholder="Search textbooks, handmade crafts, lab tech, perfumes..."
+            placeholder="Search books, crafts, lab gear..."
             className="unimart-search-input"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
@@ -482,7 +482,7 @@ export default function Navbar({
             {isUserMenuOpen && user && (
               <div className="unimart-profile-dropdown shadow-lg">
                 <div className="unimart-dropdown-user-header p-3 border-bottom">
-                  <div className="d-flex align-items-center gap-2.5 mb-1.5">
+                  <div className="d-flex align-items-center gap-2 mb-2">
                     <div className={`unimart-avatar ${checkIsAdmin(user) ? 'admin-avatar' : ''}`}>
                       {user.name ? user.name.charAt(0).toUpperCase() : 'U'}
                     </div>

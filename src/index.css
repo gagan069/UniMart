@@ -1,11 +1,72 @@
-/* Global responsive foundations, tokens, and root styles for UniMart */
+/* Global responsive foundations, semantic design tokens, and root styles for UniMart */
 :root {
+  /* Safe-area & touch targets */
   --unimart-safe-top: env(safe-area-inset-top, 0px);
   --unimart-safe-right: env(safe-area-inset-right, 0px);
   --unimart-safe-bottom: env(safe-area-inset-bottom, 0px);
   --unimart-safe-left: env(safe-area-inset-left, 0px);
   --unimart-mobile-nav-height: 68px;
   --unimart-touch-min: 44px;
+
+  /* Brand & semantic palette (light mode) */
+  --unimart-brand: #70182c;
+  --unimart-brand-hover: #5c1223;
+  --unimart-brand-pressed: #4e0f1e;
+  --unimart-bg-page: #fafbfc;
+  --unimart-bg-surface: #ffffff;
+  --unimart-bg-subtle: #f3f5f8;
+  --unimart-border-subtle: #e3e7ee;
+  --unimart-border-strong: #cbd5e1;
+  --unimart-text-primary: #181b20;
+  --unimart-text-secondary: #475569;
+  --unimart-text-muted: #646b79;
+  --unimart-focus-ring: rgba(112, 24, 44, 0.22);
+
+  /* Status tokens */
+  --unimart-success: #15803d;
+  --unimart-success-bg: #dcfce7;
+  --unimart-warning: #b45309;
+  --unimart-warning-bg: #fef3c7;
+  --unimart-danger: #dc2626;
+  --unimart-danger-bg: #fee2e2;
+
+  /* Radius, shadow & motion scale */
+  --unimart-radius-sm: 8px;
+  --unimart-radius-md: 12px;
+  --unimart-radius-lg: 18px;
+  --unimart-radius-xl: 22px;
+  --unimart-shadow-sm: 0 2px 8px rgba(15, 23, 42, 0.05);
+  --unimart-shadow-md: 0 10px 28px rgba(15, 23, 42, 0.08);
+  --unimart-shadow-lg: 0 20px 48px rgba(15, 23, 42, 0.14);
+  --unimart-dur-fast: 150ms;
+  --unimart-dur-base: 220ms;
+  --unimart-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+[data-theme="dark"] {
+  --unimart-brand: #e11d48;
+  --unimart-brand-hover: #f43f5e;
+  --unimart-brand-pressed: #be123c;
+  --unimart-bg-page: #0b0e14;
+  --unimart-bg-surface: #14171d;
+  --unimart-bg-subtle: rgba(255, 255, 255, 0.06);
+  --unimart-border-subtle: rgba(255, 255, 255, 0.1);
+  --unimart-border-strong: rgba(255, 255, 255, 0.2);
+  --unimart-text-primary: #f8fafc;
+  --unimart-text-secondary: #cbd5e1;
+  --unimart-text-muted: #94a3b8;
+  --unimart-focus-ring: rgba(225, 29, 72, 0.32);
+
+  --unimart-success: #4ade80;
+  --unimart-success-bg: rgba(34, 197, 94, 0.16);
+  --unimart-warning: #fbbf24;
+  --unimart-warning-bg: rgba(245, 158, 11, 0.16);
+  --unimart-danger: #f87171;
+  --unimart-danger-bg: rgba(239, 68, 68, 0.16);
+
+  --unimart-shadow-sm: 0 4px 12px rgba(0, 0, 0, 0.3);
+  --unimart-shadow-md: 0 12px 32px rgba(0, 0, 0, 0.45);
+  --unimart-shadow-lg: 0 24px 56px rgba(0, 0, 0, 0.65);
 }
 
 *,
@@ -36,8 +97,56 @@ video {
 
 /* Accessible focus indicator */
 :focus-visible {
-  outline: 2px solid var(--unimart-maroon, #70182c);
+  outline: 2px solid var(--unimart-brand, #70182c);
   outline-offset: 2px;
+}
+
+/* Shared toast entrance & skeleton loading shimmer */
+@keyframes unimartToastIn {
+  from {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.unimart-admin-toast {
+  animation: unimartToastIn var(--unimart-dur-base) var(--unimart-ease-out);
+}
+
+@keyframes unimartShimmer {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+
+.unimart-skeleton-card {
+  background: var(--unimart-bg-surface);
+  border: 1px solid var(--unimart-border-subtle);
+  border-radius: 20px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.unimart-skeleton-block {
+  background: linear-gradient(90deg, rgba(148, 163, 184, 0.14) 25%, rgba(148, 163, 184, 0.26) 50%, rgba(148, 163, 184, 0.14) 75%);
+  background-size: 200% 100%;
+  animation: unimartShimmer 1.4s infinite linear;
+  border-radius: 8px;
+}
+
+.unimart-skeleton-img {
+  height: 175px;
+  border-radius: 0;
+}
+
+@media (max-width: 767px) {
+  .unimart-skeleton-img {
+    height: 140px;
+  }
 }
 
 html, body, .unimart-dashboard-wrap, .unimart-dash-nav, .unimart-subnav, .unimart-spotlight-card, .unimart-card-resting, .unimart-app-shell, .unimart-navbar {
