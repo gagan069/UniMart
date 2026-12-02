@@ -1,9 +1,10 @@
-import React, { useState, useEffect } from 'react';
-import { useLocation, useNavigate } from 'react-router-dom';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { useSelector, useDispatch } from 'react-redux';
 import { useTheme } from './context/ThemeContext.jsx';
 import { useAuth } from './context/AuthContext.jsx';
 import { useChat } from './context/ChatContext.jsx';
+import { useCart } from './context/cartContextState.js';
 import { canManageListing } from './lib/permissions.js';
 import { categories } from './lib/categories.js';
 import {
@@ -16,7 +17,6 @@ import {
   selectMyListings
 } from './store/selectors.js';
 import { useListingForm } from './hooks/useListingForm.js';
-import { useToast } from './hooks/useToast.js';
 import ToastAlert from './components/ToastAlert.jsx';
 
 import {
@@ -27,6 +27,14 @@ import {
   getDisplaySellerName,
   isUserListingOwner
 } from './lib/constants.js';
+import {
+  parseBrowseParams,
+  serializeBrowseParams,
+  filterListings,
+  sortListings,
+  getAvailableConditions,
+  getAvailableMeetupSpots
+} from './lib/listingUtils.js';
 
 import Navbar from './components/Navbar.jsx';
 import CategoryBar from './components/CategoryBar.jsx';
@@ -53,143 +61,107 @@ export default function Dashboard({ onGoToLogin }) {
   const dispatch = useDispatch();
   const location = useLocation();
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const { openChatWithItem, closeChat } = useChat();
+  const {
+    cartItems,
+    notifications,
+    adminAlert,
+    setAdminAlert,
+    hideAdminAlert,
+    handleAddToCart,
+    handleUpdateCartQty,
+    handleRemoveFromCart,
+    handleCheckout,
+    handleMarkAllNotificationsRead,
+    handleMarkNotificationRead
+  } = useCart();
 
-  const { toast: adminAlert, showToast: setAdminAlert, hideToast: hideAdminAlert } = useToast(3500);
-  const [selectedCategory, setSelectedCategory] = useState('All');
-  const [searchQuery, setSearchQuery] = useState(() => {
-    try {
-      if (typeof window !== 'undefined' && window.location.search) {
-        const q = new URLSearchParams(window.location.search).get('q');
-        if (q) return q;
-      }
-    } catch {
-      // ignore
-    }
-    return '';
-  });
   const [cardPhotoIndex, setCardPhotoIndex] = useState({});
 
-  // Interactive notifications state
-  const [notifications, setNotifications] = useState([
-    {
-      id: 1,
-      title: 'Swap Offer Accepted',
-      desc: 'Priya K. accepted your Calculus notes exchange. Meet at Central Library 2F.',
-      time: '12m ago',
-      read: false,
-      icon: 'verified'
-    },
-    {
-      id: 2,
-      title: 'Price Drop Alert',
-      desc: 'TI-84 Plus Color Graphing Calculator dropped to ₹2,499 in Engineering Club.',
-      time: '1h ago',
-      read: false,
-      icon: 'trending_down'
-    },
-    {
-      id: 3,
-      title: 'New Student Artisan Listing',
-      desc: 'Aishwarya N. listed a Hand-Embroidered Canvas Botanical Tote Bag.',
-      time: '3h ago',
-      read: false,
-      icon: 'palette'
-    }
-  ]);
+  const browseState = useMemo(
+    () => parseBrowseParams(searchParams.toString()),
+    [searchParams]
+  );
 
-  // Interactive cart state
-  const [cartItems, setCartItems] = useState([
-    {
-      id: 'init-1',
-      title: 'Calculus: Early Transcendentals (8th Ed)',
-      price: 450,
-      qty: 1,
-      icon: 'menu_book'
-    },
-    {
-      id: 'init-2',
-      title: 'Handcrafted Ceramic Matcha Mug & Saucer',
-      price: 350,
-      qty: 1,
-      icon: 'palette'
-    }
-  ]);
+  const selectedCategory = browseState.category;
+  const searchQuery = browseState.q;
+  const minPrice = browseState.minPrice;
+  const maxPrice = browseState.maxPrice;
+  const selectedConditions = browseState.conditions;
+  const meetupSpot = browseState.meetupSpot;
+  const sortBy = browseState.sort;
+  const currentPage = browseState.page;
+  const catalogTab = user && browseState.tab === 'my' ? 'my' : 'all';
 
-  const handleAddToCart = (product) => {
-    setCartItems((prevItems) => {
-      const existing = prevItems.find((i) => i.id === product.id);
-      if (existing) {
-        return prevItems.map((i) =>
-          i.id === product.id ? { ...i, qty: (i.qty || 1) + 1 } : i
-        );
-      }
-      return [
-        ...prevItems,
+  const updateBrowseState = useCallback(
+    (patch, { resetPage = true, replace = false } = {}) => {
+      const current = parseBrowseParams(searchParams.toString());
+      const merged = {
+        ...current,
+        ...patch,
+        page: resetPage ? 1 : (patch.page ?? current.page)
+      };
+      const nextParams = serializeBrowseParams(merged);
+      setSearchParams(nextParams, { replace });
+    },
+    [searchParams, setSearchParams]
+  );
+
+  const setSelectedCategory = useCallback(
+    (category) => updateBrowseState({ category }, { resetPage: true }),
+    [updateBrowseState]
+  );
+
+  const setSearchQuery = useCallback(
+    (q) => updateBrowseState({ q }, { resetPage: true, replace: true }),
+    [updateBrowseState]
+  );
+
+  const setCatalogTab = useCallback(
+    (tab) => updateBrowseState({ tab }, { resetPage: true }),
+    [updateBrowseState]
+  );
+
+  const handleApplyFilters = useCallback(
+    (nextFilters) => {
+      updateBrowseState(
         {
-          id: product.id,
-          title: product.title,
-          category: product.category,
-          price: product.price,
-          qty: 1,
-          icon: product.icon || 'shopping_bag'
-        }
-      ];
-    });
-    setAdminAlert({
-      type: 'success',
-      text: `Added "${product.title}" to campus cart!`
-    });
-    setTimeout(() => setAdminAlert(null), 3000);
-  };
+          category: nextFilters.category,
+          minPrice: nextFilters.minPrice,
+          maxPrice: nextFilters.maxPrice,
+          conditions: nextFilters.conditions,
+          meetupSpot: nextFilters.meetupSpot
+        },
+        { resetPage: true }
+      );
+    },
+    [updateBrowseState]
+  );
 
-  const handleUpdateCartQty = (id, delta) => {
-    setCartItems((prev) =>
-      prev
-        .map((item) => {
-          if (item.id === id) {
-            const newQty = (item.qty || 1) + delta;
-            return newQty > 0 ? { ...item, qty: newQty } : null;
-          }
-          return item;
-        })
-        .filter(Boolean)
+  const handleResetAllFilters = useCallback(() => {
+    updateBrowseState(
+      {
+        category: 'All',
+        q: '',
+        minPrice: '',
+        maxPrice: '',
+        conditions: [],
+        meetupSpot: ''
+      },
+      { resetPage: true }
     );
-  };
+  }, [updateBrowseState]);
 
-  const handleRemoveFromCart = (id) => {
-    setCartItems((prev) => prev.filter((item) => item.id !== id));
-    setAdminAlert({
-      type: 'info',
-      text: 'Item removed from cart.'
-    });
-    setTimeout(() => setAdminAlert(null), 2500);
-  };
+  const handleSortChange = useCallback(
+    (nextSort) => updateBrowseState({ sort: nextSort }, { resetPage: true }),
+    [updateBrowseState]
+  );
 
-  const handleCheckout = () => {
-    if (cartItems.length === 0) return;
-    setCartItems([]);
-    setAdminAlert({
-      type: 'success',
-      text: 'Campus meetup order confirmed! Meetup details sent to sellers.'
-    });
-    setTimeout(() => setAdminAlert(null), 4000);
-  };
-
-  const handleMarkAllNotificationsRead = () => {
-    setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
-    setAdminAlert({
-      type: 'info',
-      text: 'All notifications marked as read.'
-    });
-    setTimeout(() => setAdminAlert(null), 2500);
-  };
-
-  const handleMarkNotificationRead = (id) => {
-    setNotifications((prev) =>
-      prev.map((n) => (n.id === id ? { ...n, read: true } : n))
-    );
-  };
+  const handlePageChange = useCallback(
+    (nextPage) => updateBrowseState({ page: nextPage }, { resetPage: false }),
+    [updateBrowseState]
+  );
 
   const handleSearchSubmit = () => {
     const catalogEl = document.querySelector('.unimart-subnav') || document.querySelector('.unimart-hero-grid');
@@ -218,6 +190,40 @@ export default function Dashboard({ onGoToLogin }) {
     if (onGoToLogin) onGoToLogin();
   };
 
+  const handleOpenListing = useCallback(
+    (item) => {
+      if (!item) return;
+      try {
+        sessionStorage.setItem('unimart_restore_scroll_y', String(window.scrollY || 0));
+      } catch {
+        // ignore storage errors
+      }
+      navigate(`/listing/${item.id}`, {
+        state: { from: `${location.pathname}${location.search}` }
+      });
+    },
+    [navigate, location.pathname, location.search]
+  );
+
+  // Restore browsing scroll position when returning from a product details page
+  useEffect(() => {
+    if (listingsStatus !== 'succeeded') return;
+    try {
+      const savedY = sessionStorage.getItem('unimart_restore_scroll_y');
+      if (savedY !== null) {
+        sessionStorage.removeItem('unimart_restore_scroll_y');
+        const y = Number(savedY);
+        if (Number.isFinite(y) && y > 0) {
+          requestAnimationFrame(() => {
+            window.scrollTo({ top: y, behavior: 'auto' });
+          });
+        }
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, [listingsStatus]);
+
   // Fetch listings on mount and user change
   useEffect(() => {
     dispatch(fetchListings({ currentUser: user }));
@@ -232,39 +238,7 @@ export default function Dashboard({ onGoToLogin }) {
       });
       window.history.replaceState({}, document.title);
     }
-  }, [location.state]);
-
-  // Sync search query when navigating with URL params (?q=)
-  useEffect(() => {
-    try {
-      const params = new URLSearchParams(location.search);
-      const q = params.get('q');
-      if (q !== null && q !== undefined) {
-        setSearchQuery((prev) => (prev !== q ? q : prev));
-      }
-    } catch {
-      // ignore
-    }
-  }, [location.search]);
-
-  const [catalogTab, setCatalogTab] = useState(() => {
-    try {
-      if (typeof window !== 'undefined' && window.location.search) {
-        const t = new URLSearchParams(window.location.search).get('tab');
-        if (t === 'my' || t === 'all') return t;
-      }
-    } catch {
-      // ignore
-    }
-    return 'all';
-  });
-
-  // Revert to 'all' if user logs out while on 'my' tab
-  useEffect(() => {
-    if (!user && catalogTab === 'my') {
-      setCatalogTab('all');
-    }
-  }, [user, catalogTab]);
+  }, [location.state, setAdminAlert]);
 
   // Photo carousel navigation on individual cards
   const handlePrevPhoto = (e, itemId, totalPhotos) => {
@@ -298,6 +272,16 @@ export default function Dashboard({ onGoToLogin }) {
   const myListingsCount = myListings.length;
   const pendingCount = activeScopedProducts.filter((item) => item.status === 'pending').length;
 
+  const availableConditions = useMemo(
+    () => getAvailableConditions(activeScopedProducts),
+    [activeScopedProducts]
+  );
+
+  const availableMeetupSpots = useMemo(
+    () => getAvailableMeetupSpots(activeScopedProducts),
+    [activeScopedProducts]
+  );
+
   const getCategoryCount = (key) => {
     if (key === 'All') return `${activeScopedProducts.length} items`;
     if (key === 'Pending') return `${pendingCount} items`;
@@ -309,34 +293,27 @@ export default function Dashboard({ onGoToLogin }) {
     return `${count} items`;
   };
 
-  // Dynamic product filtering by category and live search query
-  const filteredProducts = activeScopedProducts.filter((item) => {
-    const itemCatId = resolveCategoryId(item);
-    const catObj = categories.find((c) => c.id === selectedCategory);
-    const matchesCategory =
-      selectedCategory === 'All'
-        ? true
-        : selectedCategory === 'Pending'
-        ? item.status === 'pending'
-        : itemCatId === selectedCategory ||
-          item.category === selectedCategory ||
-          (catObj && item.category === catObj.name);
-
-    const q = searchQuery.trim().toLowerCase();
-    if (!q) return matchesCategory;
-
-    const matchesSearch =
-      (item.title || '').toLowerCase().includes(q) ||
-      (item.category || '').toLowerCase().includes(q) ||
-      (item.seller || '').toLowerCase().includes(q) ||
-      (item.notes && item.notes.toLowerCase().includes(q)) ||
-      (item.badge && item.badge.toLowerCase().includes(q)) ||
-      (item.condition && item.condition.toLowerCase().includes(q)) ||
-      (item.description && item.description.toLowerCase().includes(q)) ||
-      (item.status && item.status.toLowerCase().includes(q));
-
-    return matchesCategory && matchesSearch;
-  });
+  // Dynamic filtering & deterministic sorting over complete visible pool before pagination
+  const filteredProducts = useMemo(() => {
+    const filtered = filterListings(activeScopedProducts, {
+      category: selectedCategory,
+      searchQuery,
+      minPrice,
+      maxPrice,
+      conditions: selectedConditions,
+      meetupSpot
+    });
+    return sortListings(filtered, sortBy);
+  }, [
+    activeScopedProducts,
+    selectedCategory,
+    searchQuery,
+    minPrice,
+    maxPrice,
+    selectedConditions,
+    meetupSpot,
+    sortBy
+  ]);
 
   const handleDeleteListingClick = (e, item) => {
     if (e) e.stopPropagation();
@@ -425,6 +402,8 @@ export default function Dashboard({ onGoToLogin }) {
         categories={categories}
         selectedCategory={selectedCategory}
         setSelectedCategory={setSelectedCategory}
+        visibleListings={activeScopedProducts}
+        onNavigateToListing={handleOpenListing}
         cartItems={cartItems}
         onUpdateCartQty={handleUpdateCartQty}
         onRemoveFromCart={handleRemoveFromCart}
@@ -466,6 +445,9 @@ export default function Dashboard({ onGoToLogin }) {
         setSelectedCategory={setSelectedCategory}
         getCategoryCount={getCategoryCount}
         pendingCount={pendingCount}
+        visibleListings={activeScopedProducts}
+        onNavigateToListing={handleOpenListing}
+        onSearchSubmit={handleSearchSubmit}
       />
 
       {/* Main Dashboard Body */}
@@ -539,6 +521,7 @@ export default function Dashboard({ onGoToLogin }) {
         {/* Catalog & Product Grid */}
         <ListingGrid
           filteredProducts={filteredProducts}
+          totalAvailableCount={activeScopedProducts.length}
           listingsStatus={listingsStatus}
           listingsError={listingsError}
           onRetryLoad={() => dispatch(fetchListings({ currentUser: user }))}
@@ -549,6 +532,26 @@ export default function Dashboard({ onGoToLogin }) {
           setSelectedCategory={setSelectedCategory}
           searchQuery={searchQuery}
           setSearchQuery={setSearchQuery}
+          minPrice={minPrice}
+          maxPrice={maxPrice}
+          selectedConditions={selectedConditions}
+          meetupSpot={meetupSpot}
+          sortBy={sortBy}
+          onSortChange={handleSortChange}
+          availableConditions={availableConditions}
+          availableMeetupSpots={availableMeetupSpots}
+          onApplyFilters={handleApplyFilters}
+          onResetAllFilters={handleResetAllFilters}
+          onClearPriceFilter={() => updateBrowseState({ minPrice: '', maxPrice: '' }, { resetPage: true })}
+          onRemoveConditionFilter={(cond) =>
+            updateBrowseState(
+              { conditions: selectedConditions.filter((c) => c !== cond) },
+              { resetPage: true }
+            )
+          }
+          onClearMeetupSpot={() => updateBrowseState({ meetupSpot: '' }, { resetPage: true })}
+          currentPage={currentPage}
+          onPageChange={handlePageChange}
           categories={categories}
           user={user}
           handleGoToLogin={handleGoToLogin}
@@ -563,6 +566,7 @@ export default function Dashboard({ onGoToLogin }) {
           handleEditListingClick={listingForm.handleEditListingClick}
           handleDeleteListingClick={handleDeleteListingClick}
           onToggleSoldClick={handleToggleSoldClick}
+          onOpenListing={handleOpenListing}
         />
 
         {/* Sell CTA Banner */}

@@ -3,6 +3,7 @@ import { Routes, Route, Navigate, useNavigate } from "react-router-dom";
 import LoginPage from "./LoginPage.jsx";
 import Dashboard from "./Dashboard.jsx";
 import AdminPage from "./pages/AdminPage.jsx";
+import ListingDetailsPage from "./pages/ListingDetailsPage.jsx";
 import Layout from "./layouts/Layout.jsx";
 import NotFound from "./pages/NotFound.jsx";
 import { useAuth } from "./context/AuthContext.jsx";
@@ -44,6 +45,7 @@ function App() {
       />
       <Route path="/" element={<Layout />}>
         <Route index element={<Dashboard onGoToLogin={() => navigate("/login")} />} />
+        <Route path="listing/:id" element={<ListingDetailsPage />} />
         <Route
           path="admin"
           element={

@@ -1,4 +1,5 @@
 import React from 'react';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { canManageListing, isAdmin as checkIsAdmin } from '../lib/permissions.js';
 import { categories } from '../lib/categories.js';
 import { CATEGORY_THEME_MAP, resolveCategoryId, getDisplaySellerName, isUserListingOwner } from '../lib/constants.js';
@@ -16,8 +17,11 @@ export default function ListingCard({
   onBuyClick,
   onEditListingClick,
   onDeleteListingClick,
-  onToggleSoldClick
+  onToggleSoldClick,
+  onOpenListing
 }) {
+  const navigate = useNavigate();
+  const location = useLocation();
   const hasDiscount = typeof item.origPrice === 'number' && !isNaN(item.origPrice) && item.origPrice > item.price;
   const discountPct = hasDiscount ? Math.round(((item.origPrice - item.price) / item.origPrice) * 100) : 0;
   const photosList = item.photos && item.photos.length > 0 ? item.photos : (item.image ? [item.image] : []);
@@ -31,9 +35,27 @@ export default function ListingCard({
     categories.find((c) => c.id === itemCatId)?.subcategories?.find((s) => s.id === item.subcategory_id)?.name
   );
 
+  const detailUrl = `/listing/${item.id}`;
+  const currentBrowseRoute = `${location.pathname}${location.search}`;
+
+  const handleNavigateDetail = () => {
+    if (onOpenListing) {
+      onOpenListing(item);
+      return;
+    }
+    navigate(detailUrl, { state: { from: currentBrowseRoute } });
+  };
+
+  const handleCardSurfaceClick = (e) => {
+    if (e.target.closest('button, a, .unimart-card-photo-dot')) {
+      return;
+    }
+    handleNavigateDetail();
+  };
+
   return (
     <div className={`unimart-product-card ${themeClass}`}>
-      <div className="unimart-card-inner">
+      <div className="unimart-card-inner" onClick={handleCardSurfaceClick}>
         <div className="unimart-card-top-content">
           {/* Image and placeholder banner with category theme */}
           <div className={`unimart-card-placeholder-wrap ${themeClass}`}>
@@ -164,7 +186,19 @@ export default function ListingCard({
             </div>
 
             <h6 className="unimart-card-title" title={item.title}>
-              {item.title}
+              <Link
+                to={detailUrl}
+                state={{ from: currentBrowseRoute }}
+                className="unimart-card-title-link"
+                onClick={(e) => {
+                  if (onOpenListing) {
+                    e.preventDefault();
+                    onOpenListing(item);
+                  }
+                }}
+              >
+                {item.title}
+              </Link>
             </h6>
 
             <div className="d-flex justify-content-between align-items-center gap-2 mb-1" style={{ minWidth: 0 }}>
@@ -255,7 +289,19 @@ export default function ListingCard({
         {/* Expanded Details Section */}
         <div className="unimart-expanded-details" style={{ '--card-img': `url(${currentImg})` }}>
           <h6 className="unimart-expanded-title" title={item.title}>
-            {item.title}
+            <Link
+              to={detailUrl}
+              state={{ from: currentBrowseRoute }}
+              className="unimart-card-title-link"
+              onClick={(e) => {
+                if (onOpenListing) {
+                  e.preventDefault();
+                  onOpenListing(item);
+                }
+              }}
+            >
+              {item.title}
+            </Link>
           </h6>
           <div className="unimart-expanded-meta">
             <span className="material-symbols-outlined" style={{ fontSize: '15px' }}>badge</span>

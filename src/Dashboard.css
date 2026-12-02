@@ -3571,3 +3571,355 @@
     gap: 0.5rem;
   }
 }
+
+/* ================= PHASE 3: SEARCH SUGGESTIONS, FILTERS, SORT & CARD LINKS ================= */
+.unimart-search-shell {
+  flex: 1 1 0%;
+  min-width: 0;
+  max-width: 520px;
+}
+
+.unimart-search-shell .unimart-search-bar {
+  width: 100%;
+  max-width: none;
+}
+
+.unimart-search-suggestions-panel {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  right: 0;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 16px;
+  z-index: 1045;
+  overflow: hidden;
+  max-height: 360px;
+  overflow-y: auto;
+}
+
+.unimart-sug-section + .unimart-sug-section {
+  border-top: 1px solid #f1f5f9;
+}
+
+.unimart-sug-section-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.45rem 0.9rem 0.2rem;
+  font-size: 0.68rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  color: #64748b;
+}
+
+.unimart-sug-item {
+  width: 100%;
+  border: none;
+  background: transparent;
+  padding: 0.55rem 0.9rem;
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  color: var(--unimart-text-dark, #181b20);
+  cursor: pointer;
+  transition: background-color 0.14s ease;
+}
+
+.unimart-sug-item:hover,
+.unimart-sug-item.is-active {
+  background: var(--unimart-maroon-subtle, #fbf3f5);
+}
+
+.unimart-sug-icon {
+  color: var(--unimart-maroon, #70182c);
+  flex-shrink: 0;
+}
+
+.unimart-sug-kind-badge {
+  font-size: 0.68rem;
+  font-weight: 700;
+  padding: 0.15rem 0.5rem;
+  border-radius: 999px;
+  background: #f1f5f9;
+  color: #475569;
+  flex-shrink: 0;
+}
+
+.unimart-sug-thumb {
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  object-fit: cover;
+  flex-shrink: 0;
+  background: #f1f5f9;
+}
+
+.unimart-sug-thumb-fallback {
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: #f1f5f9;
+  color: var(--unimart-maroon, #70182c);
+  flex-shrink: 0;
+}
+
+/* Catalog Filter Trigger, Popover & Sort Control */
+.unimart-catalog-controls {
+  flex-shrink: 0;
+}
+
+.unimart-filter-trigger-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  height: 38px;
+  padding: 0 0.95rem;
+  border-radius: 999px;
+  border: 1.5px solid #e3e7ee;
+  background: #ffffff;
+  color: var(--unimart-text-dark, #181b20);
+  font-size: 0.84rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.18s ease, background-color 0.18s ease, color 0.18s ease;
+}
+
+.unimart-filter-trigger-btn:hover,
+.unimart-filter-trigger-btn.active {
+  border-color: var(--unimart-maroon-border, #edd2d7);
+  background: var(--unimart-maroon-subtle, #fbf3f5);
+  color: var(--unimart-maroon, #70182c);
+}
+
+.unimart-filter-count-pill {
+  min-width: 19px;
+  height: 19px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--unimart-maroon, #70182c);
+  color: #ffffff;
+  font-size: 0.7rem;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.unimart-filters-popover {
+  width: 330px;
+  max-width: min(340px, calc(100vw - 2rem));
+  right: 0;
+}
+
+.unimart-filter-cond-pill {
+  border: 1px solid #dce1e9;
+  background: #f8fafc;
+  color: #475569;
+  font-size: 0.74rem;
+  font-weight: 600;
+  padding: 0.28rem 0.65rem;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: all 0.16s ease;
+}
+
+.unimart-filter-cond-pill:hover {
+  border-color: var(--unimart-maroon-border, #edd2d7);
+  color: var(--unimart-maroon, #70182c);
+}
+
+.unimart-filter-cond-pill.active {
+  background: var(--unimart-maroon, #70182c);
+  border-color: var(--unimart-maroon, #70182c);
+  color: #ffffff;
+}
+
+.unimart-sort-control {
+  display: inline-flex;
+  align-items: center;
+  position: relative;
+  height: 38px;
+  background: #ffffff;
+  border: 1.5px solid #e3e7ee;
+  border-radius: 999px;
+  padding: 0 0.75rem 0 0.7rem;
+  gap: 0.25rem;
+  transition: border-color 0.18s ease;
+}
+
+.unimart-sort-control:focus-within {
+  border-color: var(--unimart-maroon, #70182c);
+}
+
+.unimart-sort-icon {
+  font-size: 18px;
+  color: #64748b;
+  flex-shrink: 0;
+}
+
+.unimart-sort-select {
+  border: none;
+  background: transparent;
+  color: var(--unimart-text-dark, #181b20);
+  font-size: 0.84rem;
+  font-weight: 600;
+  outline: none;
+  cursor: pointer;
+  padding-right: 0.2rem;
+}
+
+/* Applied Filter Chips */
+.unimart-applied-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  color: #1e293b;
+  font-size: 0.78rem;
+  padding: 0.28rem 0.65rem;
+  border-radius: 999px;
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.04);
+}
+
+.unimart-chip-remove {
+  border: none;
+  background: #f1f5f9;
+  color: #475569;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  margin-left: 0.15rem;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.unimart-chip-remove:hover {
+  background: var(--unimart-maroon, #70182c);
+  color: #ffffff;
+}
+
+/* Accessible Card Title Links */
+.unimart-card-title-link {
+  color: inherit;
+  text-decoration: none;
+}
+
+.unimart-card-title-link:hover {
+  color: var(--unimart-maroon, #70182c);
+}
+
+.unimart-expanded-title .unimart-card-title-link:hover {
+  color: #ffffff;
+  text-decoration: underline;
+}
+
+[data-theme="dark"] .unimart-card-title-link:hover {
+  color: #fda4af;
+}
+
+/* Dark Mode Discovery Controls */
+[data-theme="dark"] .unimart-search-suggestions-panel {
+  background: #181d28;
+  border-color: rgba(255, 255, 255, 0.12);
+}
+
+[data-theme="dark"] .unimart-sug-section + .unimart-sug-section {
+  border-top-color: rgba(255, 255, 255, 0.08);
+}
+
+[data-theme="dark"] .unimart-sug-section-header {
+  color: #94a3b8;
+}
+
+[data-theme="dark"] .unimart-sug-item {
+  color: #f8fafc;
+}
+
+[data-theme="dark"] .unimart-sug-item:hover,
+[data-theme="dark"] .unimart-sug-item.is-active {
+  background: rgba(225, 29, 72, 0.14);
+}
+
+[data-theme="dark"] .unimart-sug-icon,
+[data-theme="dark"] .unimart-sug-thumb-fallback {
+  color: #fda4af;
+}
+
+[data-theme="dark"] .unimart-sug-thumb-fallback,
+[data-theme="dark"] .unimart-sug-kind-badge {
+  background: rgba(255, 255, 255, 0.08);
+  color: #cbd5e1;
+}
+
+[data-theme="dark"] .unimart-filter-trigger-btn,
+[data-theme="dark"] .unimart-sort-control,
+[data-theme="dark"] .unimart-applied-chip {
+  background: #171c26;
+  border-color: rgba(255, 255, 255, 0.12);
+  color: #f8fafc;
+}
+
+[data-theme="dark"] .unimart-filter-trigger-btn:hover,
+[data-theme="dark"] .unimart-filter-trigger-btn.active {
+  background: rgba(225, 29, 72, 0.16);
+  border-color: rgba(251, 113, 133, 0.36);
+  color: #fda4af;
+}
+
+[data-theme="dark"] .unimart-sort-select {
+  color: #f8fafc;
+}
+
+[data-theme="dark"] .unimart-sort-select option {
+  background: #181d28;
+  color: #f8fafc;
+}
+
+[data-theme="dark"] .unimart-filter-cond-pill {
+  background: rgba(255, 255, 255, 0.06);
+  border-color: rgba(255, 255, 255, 0.14);
+  color: #cbd5e1;
+}
+
+[data-theme="dark"] .unimart-filter-cond-pill.active {
+  background: #be123c;
+  border-color: #be123c;
+  color: #ffffff;
+}
+
+[data-theme="dark"] .unimart-filters-form .form-control,
+[data-theme="dark"] .unimart-filters-form .form-select {
+  background: #0f141e;
+  border-color: rgba(255, 255, 255, 0.14);
+  color: #f8fafc;
+}
+
+[data-theme="dark"] .unimart-chip-remove {
+  background: rgba(255, 255, 255, 0.1);
+  color: #cbd5e1;
+}
+
+@media (max-width: 767.98px) {
+  .unimart-catalog-controls {
+    width: 100%;
+    justify-content: space-between;
+  }
+  .unimart-sort-control {
+    flex: 1;
+    min-width: 0;
+  }
+  .unimart-sort-select {
+    width: 100%;
+    min-width: 0;
+  }
+}

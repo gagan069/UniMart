@@ -1,6 +1,8 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { isAdmin as checkIsAdmin } from '../lib/permissions.js';
 import { useChat } from '../context/ChatContext.jsx';
+import { useSearchAutocomplete } from '../hooks/useSearchAutocomplete.js';
+import SearchSuggestions from './SearchSuggestions.jsx';
 
 export default function Navbar({
   handleGoToLogin,
@@ -9,6 +11,9 @@ export default function Navbar({
   categories = [],
   selectedCategory = 'All',
   setSelectedCategory,
+  visibleListings = [],
+  onNavigateToListing,
+  hideMobileBottomNav = false,
   cartItems = [],
   onUpdateCartQty,
   onRemoveFromCart,
@@ -34,6 +39,34 @@ export default function Navbar({
   const [mobileActiveTab, setMobileActiveTab] = useState('explore');
 
   const { isOpen: isChatOpen, unreadTotal = 0, toggleChat } = useChat() || {};
+
+  const {
+    containerRef: searchBoxRef,
+    isOpen: isSuggestionsOpen,
+    setIsOpen: setSuggestionsOpen,
+    activeIndex: suggestionActiveIdx,
+    suggestions,
+    handleInputChange,
+    handleInputKeyDown,
+    handleSubmit: handleDesktopSearchSubmit,
+    triggerSelectProduct,
+    triggerSelectCategory,
+    triggerSelectRecent,
+    handleClearRecent
+  } = useSearchAutocomplete({
+    searchQuery,
+    setSearchQuery,
+    visibleListings,
+    onSelectCategory: setSelectedCategory,
+    onSelectProduct: (item) => {
+      if (onNavigateToListing) {
+        onNavigateToListing(item);
+      } else if (navigate) {
+        navigate(`/listing/${item.id}`);
+      }
+    },
+    onSearchSubmit
+  });
 
   const navActionsRef = useRef(null);
   const mobileProfileSheetRef = useRef(null);
@@ -124,80 +157,90 @@ export default function Navbar({
         </div>
 
         {/* Dynamic & Interactive Search Bar (Desktop) */}
-        <form
-          className="unimart-search-bar d-none d-md-flex"
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (onSearchSubmit) onSearchSubmit(searchQuery);
-          }}
-        >
-          <span
-            className="material-symbols-outlined text-muted me-2"
-            style={{ fontSize: '20px', cursor: onSearchSubmit ? 'pointer' : 'default' }}
-            onClick={() => {
-              if (onSearchSubmit) onSearchSubmit(searchQuery);
-            }}
+        <div ref={searchBoxRef} className="unimart-search-shell d-none d-md-block position-relative flex-grow-1">
+          <form
+            className="unimart-search-bar"
+            onSubmit={handleDesktopSearchSubmit}
+            role="search"
           >
-            search
-          </span>
-          <input
-            type="text"
-            placeholder="Search books, crafts, lab gear..."
-            className="unimart-search-input"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') {
-                e.preventDefault();
-                if (onSearchSubmit) onSearchSubmit(searchQuery);
-              }
-            }}
-            aria-label="Search marketplace products"
-          />
-
-          {searchQuery && (
-            <button
-              type="button"
-              className="unimart-search-clear-btn"
-              onClick={() => {
-                setSearchQuery('');
-                if (onSearchSubmit) onSearchSubmit('');
-              }}
-              title="Clear search text"
-              aria-label="Clear search text"
+            <span
+              className="material-symbols-outlined text-muted me-2"
+              style={{ fontSize: '20px', cursor: onSearchSubmit ? 'pointer' : 'default' }}
+              onClick={() => handleDesktopSearchSubmit()}
             >
-              <span className="material-symbols-outlined" style={{ fontSize: '16px' }}>close</span>
+              search
+            </span>
+            <input
+              type="text"
+              placeholder="Search books, crafts, lab gear..."
+              className="unimart-search-input"
+              value={searchQuery}
+              onFocus={() => setSuggestionsOpen(true)}
+              onChange={(e) => handleInputChange(e.target.value)}
+              onKeyDown={handleInputKeyDown}
+              aria-label="Search marketplace products"
+              aria-autocomplete="list"
+              aria-expanded={isSuggestionsOpen}
+              aria-controls="desktop-search-suggestions"
+            />
+
+            {searchQuery && (
+              <button
+                type="button"
+                className="unimart-search-clear-btn"
+                onClick={() => {
+                  setSearchQuery('');
+                  setSuggestionsOpen(false);
+                  if (onSearchSubmit) onSearchSubmit('');
+                }}
+                title="Clear search text"
+                aria-label="Clear search text"
+              >
+                <span className="material-symbols-outlined" style={{ fontSize: '16px' }}>close</span>
+              </button>
+            )}
+
+            {/* Category Dropdown inside Search Bar */}
+            <select
+              className="unimart-search-cat-select"
+              value={selectedCategory}
+              onChange={(e) => {
+                if (setSelectedCategory) setSelectedCategory(e.target.value);
+                if (onSearchSubmit) onSearchSubmit(searchQuery);
+              }}
+              title="Filter by category"
+              aria-label="Filter by category"
+            >
+              <option value="All">All Categories</option>
+              {categories.map((c) => (
+                <option key={c.id || c.key || c.name} value={c.id || c.key || c.name}>
+                  {c.name}
+                </option>
+              ))}
+            </select>
+
+            <button
+              type="submit"
+              className="unimart-search-btn"
+              title="Search items"
+              aria-label="Search items"
+            >
+              <span className="material-symbols-outlined" style={{ fontSize: '18px' }}>arrow_forward</span>
             </button>
-          )}
+          </form>
 
-          {/* Category Dropdown inside Search Bar */}
-          <select
-            className="unimart-search-cat-select"
-            value={selectedCategory}
-            onChange={(e) => {
-              if (setSelectedCategory) setSelectedCategory(e.target.value);
-              if (onSearchSubmit) onSearchSubmit(searchQuery);
-            }}
-            title="Filter by category"
-            aria-label="Filter by category"
-          >
-            <option value="All">All Categories</option>
-            {categories.map((c) => (
-              <option key={c.id || c.key || c.name} value={c.id || c.key || c.name}>
-                {c.name}
-              </option>
-            ))}
-          </select>
-
-          <button
-            type="submit"
-            className="unimart-search-btn"
-            title="Search items"
-            aria-label="Search items"
-          >
-            <span className="material-symbols-outlined" style={{ fontSize: '18px' }}>arrow_forward</span>
-          </button>
-        </form>
+          <SearchSuggestions
+            listboxId="desktop-search-suggestions"
+            isOpen={isSuggestionsOpen}
+            query={searchQuery}
+            suggestions={suggestions}
+            activeIndex={suggestionActiveIdx}
+            onSelectProduct={triggerSelectProduct}
+            onSelectCategory={triggerSelectCategory}
+            onSelectRecent={triggerSelectRecent}
+            onClearRecent={handleClearRecent}
+          />
+        </div>
 
         {/* Right Actions: Sell Item, Theme, Notifications, Cart, Profile */}
         <div className="d-flex align-items-center gap-2 gap-lg-3 position-relative unimart-nav-actions flex-shrink-0" ref={navActionsRef}>
@@ -647,6 +690,7 @@ export default function Navbar({
     )}
 
     {/* Mobile App-Like Bottom Navigation (< 768px) */}
+    {!hideMobileBottomNav && (
     <nav className="unimart-mobile-bottom-nav d-md-none" aria-label="Mobile Navigation">
       <button
         type="button"
@@ -747,6 +791,7 @@ export default function Navbar({
         <span className="unimart-mobile-nav-label">{user ? 'Profile' : 'Sign In'}</span>
       </button>
     </nav>
+    )}
     </>
   );
 }
