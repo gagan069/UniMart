@@ -36,9 +36,13 @@ export function useListingForm({ user, productList = [], dispatch, setAdminAlert
   const [editResultType, setEditResultType] = useState('price_only');
   const [isDragging, setIsDragging] = useState(false);
   const [isConditionOpen, setIsConditionOpen] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState('');
 
   const fileInputRef = useRef(null);
   const conditionDropdownRef = useRef(null);
+  const isSubmittingRef = useRef(false);
+  const autoCloseTimerRef = useRef(null);
 
   const [formData, setFormData] = useState({
     ...INITIAL_FORM_DATA,
@@ -48,12 +52,17 @@ export function useListingForm({ user, productList = [], dispatch, setAdminAlert
   const [, setTouchedFields] = useState({});
 
   const resetForm = useCallback(() => {
+    if (autoCloseTimerRef.current) {
+      clearTimeout(autoCloseTimerRef.current);
+      autoCloseTimerRef.current = null;
+    }
     setCurrentStep(1);
     setIsEditing(false);
     setEditingId(null);
     setIsPublishedSuccess(false);
     setIsDragging(false);
     setIsConditionOpen(false);
+    setSubmitError('');
     setFormData({
       ...INITIAL_FORM_DATA,
       seller: user?.name || 'Campus Student'
@@ -65,11 +74,20 @@ export function useListingForm({ user, productList = [], dispatch, setAdminAlert
     }
   }, [user]);
 
-  // Full reset whenever modal closes
+  // Full reset whenever modal closes (blocked cleanly while async submission is in progress)
   const closeSellModal = useCallback(() => {
+    if (isSubmittingRef.current) return;
     setIsSellModalOpen(false);
     resetForm();
   }, [resetForm]);
+
+  useEffect(() => {
+    return () => {
+      if (autoCloseTimerRef.current) {
+        clearTimeout(autoCloseTimerRef.current);
+      }
+    };
+  }, []);
 
   // Open modal with login check
   const openSellModal = useCallback(() => {
@@ -131,12 +149,24 @@ export function useListingForm({ user, productList = [], dispatch, setAdminAlert
       }
       case 'price': {
         const num = Number(value);
-        if (value === '' || value === null || value === undefined) {
+        if (value === '' || value === null || value === undefined || String(value).trim() === '') {
           error = 'Price is required.';
-        } else if (isNaN(num) || num <= 0) {
+        } else if (!Number.isFinite(num) || num <= 0) {
           error = 'Price must be greater than 0.';
         } else if (num > 100000) {
           error = 'Price cannot exceed ₹1,00,000.';
+        }
+        break;
+      }
+      case 'origPrice': {
+        const raw = value === null || value === undefined ? '' : String(value).trim();
+        if (raw !== '') {
+          const num = Number(raw);
+          if (!Number.isFinite(num) || num <= 0) {
+            error = 'Original price must be greater than 0.';
+          } else if (num > 200000) {
+            error = 'Original price cannot exceed ₹2,00,000.';
+          }
         }
         break;
       }
@@ -198,7 +228,8 @@ export function useListingForm({ user, productList = [], dispatch, setAdminAlert
     setFormData((prev) => ({
       ...prev,
       category_id: val,
-      subcategory_id: null
+      subcategory_id: null,
+      hasNotes: val === 'books-notes' ? prev.hasNotes : false
     }));
     const err = validateField('category_id', val);
     setFormErrors((prev) => ({ ...prev, category_id: err }));
@@ -224,7 +255,7 @@ export function useListingForm({ user, productList = [], dispatch, setAdminAlert
 
   const handleNextStep = (e) => {
     e.preventDefault();
-    const fieldsToValidate = ['title', 'category_id', 'price', 'condition', 'meetupSpot', 'description'];
+    const fieldsToValidate = ['title', 'category_id', 'price', 'origPrice', 'condition', 'meetupSpot', 'description'];
     if (formData.meetupSpot === 'Other') {
       fieldsToValidate.push('customMeetupSpot');
     }
@@ -239,8 +270,18 @@ export function useListingForm({ user, productList = [], dispatch, setAdminAlert
       }
     });
 
+    // Guard category/subcategory pair compatibility
+    const selectedCat = categories.find((c) => c.id === formData.category_id);
+    if (selectedCat && formData.subcategory_id) {
+      const isValidSubcat = selectedCat.subcategories.some((s) => s.id === formData.subcategory_id);
+      if (!isValidSubcat) {
+        setFormData((prev) => ({ ...prev, subcategory_id: null }));
+      }
+    }
+
     setFormErrors(errors);
     if (!hasError) {
+      setSubmitError('');
       setCurrentStep(2);
     }
   };
@@ -265,20 +306,30 @@ export function useListingForm({ user, productList = [], dispatch, setAdminAlert
 
     const newPhotos = [];
     const errors = [];
+    let skippedDuplicate = false;
 
     results.forEach((res, idx) => {
       if (res.status === 'fulfilled') {
-        newPhotos.push(res.value);
+        const photoUrl = res.value;
+        if (formData.photos.includes(photoUrl) || newPhotos.includes(photoUrl)) {
+          skippedDuplicate = true;
+        } else {
+          newPhotos.push(photoUrl);
+        }
       } else {
         const errorMsg = res.reason?.message || `Failed to process "${filesToLoad[idx].name}".`;
         errors.push(errorMsg);
       }
     });
 
+    if (skippedDuplicate && errors.length === 0) {
+      errors.push('Duplicate photo selection skipped.');
+    }
+
     if (newPhotos.length > 0) {
       setFormData((prev) => ({
         ...prev,
-        photos: [...prev.photos, ...newPhotos]
+        photos: [...prev.photos, ...newPhotos.filter((p) => !prev.photos.includes(p))].slice(0, 4)
       }));
     }
 
@@ -288,7 +339,7 @@ export function useListingForm({ user, productList = [], dispatch, setAdminAlert
       setFormErrors((prev) => ({ ...prev, photos: '' }));
     }
 
-    // Reset file input so re-adding the same photo triggers onChange
+    // Reset file input so re-adding a removed photo triggers onChange
     if (fileInputRef.current) {
       fileInputRef.current.value = '';
     }
@@ -297,6 +348,10 @@ export function useListingForm({ user, productList = [], dispatch, setAdminAlert
   const handleAddSamplePhoto = (sampleImg) => {
     if (formData.photos.length >= 4) {
       setFormErrors((prev) => ({ ...prev, photos: 'Maximum 4 photos allowed.' }));
+      return;
+    }
+    if (formData.photos.includes(sampleImg)) {
+      setFormErrors((prev) => ({ ...prev, photos: 'That sample photo is already added.' }));
       return;
     }
     setFormData((prev) => ({
@@ -321,17 +376,26 @@ export function useListingForm({ user, productList = [], dispatch, setAdminAlert
       ...prev,
       photos: prev.photos.filter((_, idx) => idx !== indexToRemove)
     }));
+    setFormErrors((prev) => ({ ...prev, photos: '' }));
   };
 
   const handleEditListingClick = (e, item) => {
     if (e) e.stopPropagation();
     if (!canManageListing(user, item)) return;
 
+    if (autoCloseTimerRef.current) {
+      clearTimeout(autoCloseTimerRef.current);
+      autoCloseTimerRef.current = null;
+    }
+
     setIsEditing(true);
     setEditingId(item.id);
+    setIsPublishedSuccess(false);
+    setSubmitError('');
 
     const categoryId = resolveCategoryId(item);
-    const isKnownSpot = MEETUP_OPTIONS.includes(item.notes);
+    const meetupValue = (item.notes || item.meetup_spot || item.meetupSpot || '').trim();
+    const isKnownSpot = MEETUP_OPTIONS.includes(meetupValue);
     const photosList =
       item.photos && item.photos.length > 0
         ? item.photos
@@ -340,15 +404,15 @@ export function useListingForm({ user, productList = [], dispatch, setAdminAlert
         : [];
 
     setFormData({
-      title: item.title,
+      title: item.title || '',
       category_id: categoryId,
       subcategory_id: item.subcategory_id || null,
-      price: String(item.price),
+      price: item.price !== undefined && item.price !== null ? String(item.price) : '',
       origPrice: item.origPrice ? String(item.origPrice) : '',
       condition: item.condition || 'Like New',
       hasNotes: Boolean(item.hasNotes ?? item.has_notes),
-      meetupSpot: isKnownSpot ? item.notes : item.notes ? 'Other' : 'Library Entrance',
-      customMeetupSpot: isKnownSpot ? '' : item.notes || '',
+      meetupSpot: isKnownSpot ? meetupValue : meetupValue ? 'Other' : 'Library Entrance',
+      customMeetupSpot: isKnownSpot ? '' : meetupValue,
       description: item.description || '',
       seller: item.seller ? item.seller.replace(/\s*\(You\)/i, '').trim() : (user?.name || 'Campus Student'),
       photos: photosList
@@ -362,6 +426,13 @@ export function useListingForm({ user, productList = [], dispatch, setAdminAlert
 
   const handlePublishListing = async (e) => {
     if (e) e.preventDefault();
+    if (isSubmittingRef.current) return;
+
+    if (!user) {
+      setSubmitError('Please sign in with your Chitkara account before submitting.');
+      return;
+    }
+
     if (formData.photos.length === 0) {
       setFormErrors((prev) => ({
         ...prev,
@@ -373,24 +444,34 @@ export function useListingForm({ user, productList = [], dispatch, setAdminAlert
     const catObj = categories.find((c) => c.id === formData.category_id);
     const categoryName = catObj ? catObj.name : 'Books & Notes';
     const subcatObj = catObj?.subcategories?.find((s) => s.id === formData.subcategory_id);
+    const validSubcategoryId = subcatObj ? subcatObj.id : null;
     const subcategoryName = subcatObj ? subcatObj.name : null;
     const categoryTheme = CATEGORY_THEME_MAP[formData.category_id] || 'theme-academic';
     const categoryIcon = catObj?.icon || 'sell';
-    const finalMeetup = formData.meetupSpot === 'Other' ? formData.customMeetupSpot : formData.meetupSpot;
+    const finalMeetup = (formData.meetupSpot === 'Other' ? formData.customMeetupSpot : formData.meetupSpot).trim();
+    const cleanedDesc = (formData.description || '').trim();
+    const cleanedTitle = (formData.title || '').trim();
+    const newPrice = Number(formData.price);
+    const parsedOrig =
+      formData.origPrice !== '' && formData.origPrice !== null && formData.origPrice !== undefined
+        ? Number(formData.origPrice)
+        : null;
+    const effectiveOrigPrice = parsedOrig && Number.isFinite(parsedOrig) && parsedOrig > newPrice ? parsedOrig : null;
 
     if (isEditing && editingId) {
-      const existingItem = productList.find((p) => p.id === editingId);
-      const newPrice = Number(formData.price);
+      const existingItem = productList.find((p) => String(p.id) === String(editingId));
       const oldPrice = Number(existingItem?.price);
       const isPriceChanged = newPrice !== oldPrice;
+      const oldOrig = existingItem?.origPrice && Number(existingItem.origPrice) > oldPrice ? Number(existingItem.origPrice) : null;
+      const isOrigPriceChanged = effectiveOrigPrice !== oldOrig;
 
       const existingCatId = existingItem?.category_id || resolveCategoryId(existingItem);
-      const isTitleChanged = formData.title.trim() !== (existingItem?.title || '').trim();
+      const isTitleChanged = cleanedTitle !== (existingItem?.title || '').trim();
       const isCategoryChanged = formData.category_id !== existingCatId;
-      const isSubcategoryChanged = (formData.subcategory_id || null) !== (existingItem?.subcategory_id || null);
+      const isSubcategoryChanged = (validSubcategoryId || null) !== (existingItem?.subcategory_id || null);
       const isConditionChanged = formData.condition !== (existingItem?.condition || '');
-      const isDescChanged = (formData.description || '').trim() !== (existingItem?.description || '').trim();
-      const isMeetupChanged = finalMeetup !== (existingItem?.notes || '');
+      const isDescChanged = cleanedDesc !== (existingItem?.description || '').trim();
+      const isMeetupChanged = finalMeetup !== (existingItem?.notes || '').trim();
       const isNotesChanged = Boolean(formData.hasNotes) !== Boolean(existingItem?.hasNotes ?? existingItem?.has_notes);
 
       const oldPhotos = existingItem?.photos || (existingItem?.image ? [existingItem.image] : []);
@@ -409,138 +490,149 @@ export function useListingForm({ user, productList = [], dispatch, setAdminAlert
         isNotesChanged ||
         isPhotosChanged;
 
-      // Rule 2e: Saving an edit with NO changes just closes the modal with no approval request
-      if (!isContentChanged && !isPriceChanged) {
+      // Saving an edit with NO changes just closes the modal cleanly
+      if (!isContentChanged && !isPriceChanged && !isOrigPriceChanged) {
         closeSellModal();
         return;
       }
 
-      const parsedOrig = formData.origPrice ? Number(formData.origPrice) : (existingItem?.origPrice || null);
+      isSubmittingRef.current = true;
+      setIsSubmitting(true);
+      setSubmitError('');
 
-      const actionResult = await dispatch(
-        updateListingAction({
-          id: editingId,
-          updates: {
-            title: formData.title.trim(),
-            category: categoryName,
-            category_id: formData.category_id,
-            subcategory: subcategoryName,
-            subcategory_id: formData.subcategory_id || null,
-            price: newPrice,
-            origPrice: parsedOrig && parsedOrig > newPrice ? parsedOrig : (existingItem?.origPrice && existingItem.origPrice > newPrice ? existingItem.origPrice : null),
-            condition: formData.condition,
-            icon: categoryIcon,
-            categoryTheme: categoryTheme,
-            notes: finalMeetup,
-            hasNotes: Boolean(formData.hasNotes),
-            image: formData.photos[0] || imgCalcBook,
-            photos: formData.photos,
-            description: formData.description,
-            seller: user?.name || (existingItem?.seller ? existingItem.seller.replace(/\s*\(You\)/i, '').trim() : 'Campus Student'),
-            editedAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-          },
-          currentUser: user
-        })
-      );
+      try {
+        const actionResult = await dispatch(
+          updateListingAction({
+            id: editingId,
+            updates: {
+              title: cleanedTitle,
+              category: categoryName,
+              category_id: formData.category_id,
+              subcategory: subcategoryName,
+              subcategory_id: validSubcategoryId,
+              price: newPrice,
+              origPrice: effectiveOrigPrice,
+              condition: formData.condition,
+              icon: categoryIcon,
+              categoryTheme: categoryTheme,
+              notes: finalMeetup,
+              hasNotes: Boolean(formData.hasNotes),
+              image: formData.photos[0] || imgCalcBook,
+              photos: formData.photos,
+              description: cleanedDesc,
+              seller: user?.name || (existingItem?.seller ? existingItem.seller.replace(/\s*\(You\)/i, '').trim() : 'Campus Student'),
+              editedAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+            },
+            currentUser: user
+          })
+        );
 
-      if (updateListingAction.fulfilled.match(actionResult)) {
-        const payload = actionResult.payload;
-        const editType = payload?.editType;
+        if (updateListingAction.fulfilled.match(actionResult)) {
+          const payload = actionResult.payload;
+          const editType = payload?.editType;
 
-        if (editType === 'no_change') {
-          closeSellModal();
-          return;
-        }
-
-        if (editType === 'price_only') {
-          setEditResultType('price_only');
-          setIsPublishedSuccess(true);
-          if (setAdminAlert) {
-            setAdminAlert({
-              type: 'success',
-              text: `Price for "${existingItem?.title || formData.title}" updated to ₹${newPrice.toLocaleString('en-IN')}`
-            });
-          }
-          onNotify?.({
-            eventKey: `price_${editingId}_${newPrice}_${Date.now()}`,
-            title: 'Listing Price Updated',
-            desc: `"${existingItem?.title || formData.title}" is now listed at ₹${newPrice.toLocaleString('en-IN')}.`,
-            icon: 'sell',
-            listingId: String(editingId),
-            linkTo: `/listing/${editingId}`
-          });
-          setTimeout(() => {
+          if (editType === 'no_change') {
             closeSellModal();
-            if (setAdminAlert) setAdminAlert(null);
-          }, 1800);
-          return;
-        }
+            return;
+          }
 
-        if (editType === 'resubmission') {
+          if (editType === 'price_only') {
+            setEditResultType('price_only');
+            setIsPublishedSuccess(true);
+            if (setAdminAlert) {
+              setAdminAlert({
+                type: 'success',
+                text: `Price for "${existingItem?.title || cleanedTitle}" updated to ₹${newPrice.toLocaleString('en-IN')}`
+              });
+            }
+            onNotify?.({
+              eventKey: `price_${editingId}_${newPrice}_${Date.now()}`,
+              title: 'Listing Price Updated',
+              desc: `"${existingItem?.title || cleanedTitle}" is now listed at ₹${newPrice.toLocaleString('en-IN')}.`,
+              icon: 'sell',
+              listingId: String(editingId),
+              linkTo: `/listing/${editingId}`
+            });
+            autoCloseTimerRef.current = setTimeout(() => {
+              closeSellModal();
+              if (setAdminAlert) setAdminAlert(null);
+            }, 1800);
+            return;
+          }
+
+          if (editType === 'resubmission') {
+            setEditResultType('pending_approval');
+            setIsPublishedSuccess(true);
+            if (setAdminAlert) {
+              setAdminAlert({
+                type: 'warning',
+                text: `Listing "${cleanedTitle}" resubmitted to Admin for approval ⏳`
+              });
+            }
+            onNotify?.({
+              eventKey: `resubmit_${editingId}_${Date.now()}`,
+              title: 'Listing Resubmitted',
+              desc: `"${cleanedTitle}" was resubmitted for campus admin review.`,
+              icon: 'schedule',
+              listingId: String(editingId),
+              linkTo: `/listing/${editingId}`
+            });
+            autoCloseTimerRef.current = setTimeout(() => {
+              closeSellModal();
+              if (setAdminAlert) setAdminAlert(null);
+            }, 2500);
+            return;
+          }
+
+          const alertText =
+            existingItem?.status === 'approved'
+              ? `Listing edits for "${cleanedTitle}" submitted to Admin for approval ⏳`
+              : `Listing updates for "${cleanedTitle}" saved ⏳`;
+
           setEditResultType('pending_approval');
           setIsPublishedSuccess(true);
           if (setAdminAlert) {
             setAdminAlert({
               type: 'warning',
-              text: `Listing "${formData.title}" resubmitted to Admin for approval ⏳`
+              text: alertText
             });
           }
           onNotify?.({
-            eventKey: `resubmit_${editingId}_${Date.now()}`,
-            title: 'Listing Resubmitted',
-            desc: `"${formData.title}" was resubmitted for campus admin review.`,
-            icon: 'schedule',
+            eventKey: `edit_${editingId}_${Date.now()}`,
+            title: 'Listing Updates Submitted',
+            desc: alertText.replace(/\s*⏳$/, ''),
+            icon: 'edit_note',
             listingId: String(editingId),
             linkTo: `/listing/${editingId}`
           });
-          setTimeout(() => {
+          autoCloseTimerRef.current = setTimeout(() => {
             closeSellModal();
             if (setAdminAlert) setAdminAlert(null);
           }, 2500);
-          return;
+        } else {
+          const errMsg = actionResult.payload || actionResult.error?.message || 'Unable to save listing changes. Please try again.';
+          setSubmitError(errMsg);
+          if (setAdminAlert) {
+            setAdminAlert({ type: 'danger', text: errMsg });
+          }
         }
-
-        // Pending edit on live listing ('pending_approval') or general update
-        const alertText =
-          existingItem?.status === 'approved'
-            ? `Listing edits for "${formData.title}" submitted to Admin for approval ⏳`
-            : `Listing updates for "${formData.title}" saved ⏳`;
-
-        setEditResultType('pending_approval');
-        setIsPublishedSuccess(true);
-        if (setAdminAlert) {
-          setAdminAlert({
-            type: 'warning',
-            text: alertText
-          });
-        }
-        onNotify?.({
-          eventKey: `edit_${editingId}_${Date.now()}`,
-          title: 'Listing Updates Submitted',
-          desc: alertText.replace(/\s*⏳$/, ''),
-          icon: 'edit_note',
-          listingId: String(editingId),
-          linkTo: `/listing/${editingId}`
-        });
-        setTimeout(() => {
-          closeSellModal();
-          if (setAdminAlert) setAdminAlert(null);
-        }, 2500);
-        return;
+      } finally {
+        isSubmittingRef.current = false;
+        setIsSubmitting(false);
       }
       return;
     }
 
     // New Listing
     const newListing = {
-      seller_id: user?.id || 'student_a',
-      title: formData.title.trim(),
+      seller_id: user.id,
+      title: cleanedTitle,
       category: categoryName,
       category_id: formData.category_id,
       subcategory: subcategoryName,
-      subcategory_id: formData.subcategory_id || null,
-      price: Number(formData.price),
-      origPrice: formData.origPrice && Number(formData.origPrice) > Number(formData.price) ? Number(formData.origPrice) : null,
+      subcategory_id: validSubcategoryId,
+      price: newPrice,
+      origPrice: effectiveOrigPrice,
       condition: formData.condition,
       seller: user?.name || 'Campus Student',
       icon: categoryIcon,
@@ -550,24 +642,44 @@ export function useListingForm({ user, productList = [], dispatch, setAdminAlert
       hasNotes: Boolean(formData.hasNotes),
       image: formData.photos[0] || imgCalcBook,
       photos: formData.photos,
-      description: formData.description,
+      description: cleanedDesc,
       status: 'pending',
       pendingType: 'new',
       submittedAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
     };
 
-    dispatch(createListing({ data: newListing, currentUser: user }));
-    onNotify?.({
-      eventKey: `create_${Date.now()}`,
-      title: 'Listing Submitted for Review',
-      desc: `"${newListing.title}" is pending campus admin approval.`,
-      icon: 'schedule'
-    });
-    setEditResultType('pending_approval');
-    setIsPublishedSuccess(true);
-    setTimeout(() => {
-      closeSellModal();
-    }, 2400);
+    isSubmittingRef.current = true;
+    setIsSubmitting(true);
+    setSubmitError('');
+
+    try {
+      const actionResult = await dispatch(createListing({ data: newListing, currentUser: user }));
+      if (createListing.fulfilled.match(actionResult)) {
+        const createdItem = actionResult.payload;
+        onNotify?.({
+          eventKey: `create_${createdItem?.id || Date.now()}`,
+          title: 'Listing Submitted for Review',
+          desc: `"${newListing.title}" is pending campus admin approval.`,
+          icon: 'schedule',
+          listingId: createdItem?.id ? String(createdItem.id) : null,
+          linkTo: createdItem?.id ? `/listing/${createdItem.id}` : null
+        });
+        setEditResultType('pending_approval');
+        setIsPublishedSuccess(true);
+        autoCloseTimerRef.current = setTimeout(() => {
+          closeSellModal();
+        }, 2400);
+      } else {
+        const errMsg = actionResult.payload || actionResult.error?.message || 'Unable to submit listing. Please try again.';
+        setSubmitError(errMsg);
+        if (setAdminAlert) {
+          setAdminAlert({ type: 'danger', text: errMsg });
+        }
+      }
+    } finally {
+      isSubmittingRef.current = false;
+      setIsSubmitting(false);
+    }
   };
 
   return {
@@ -580,6 +692,8 @@ export function useListingForm({ user, productList = [], dispatch, setAdminAlert
     isPublishedSuccess,
     setIsPublishedSuccess,
     editResultType,
+    isSubmitting,
+    submitError,
     isDragging,
     setIsDragging,
     isConditionOpen,

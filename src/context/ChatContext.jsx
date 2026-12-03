@@ -89,15 +89,39 @@ export function ChatProvider({ children }) {
 
   // Open chat directly for a specific item (from card, details page, or meetup review)
   const openChatWithItem = (item, options = {}) => {
-    if (!item) return;
+    if (!user || !item) return;
+
+    const refreshedListingSnapshot = {
+      id: item.id,
+      title: item.title,
+      price: item.price,
+      origPrice: item.origPrice,
+      condition: item.condition || 'Verified',
+      image: item.image || (item.photos && item.photos[0]) || null,
+      category: item.category || 'General',
+      meetupSpot: item.notes || item.pickupSpot || item.meetupSpot || 'Library Entrance',
+      status: item.status === 'sold' ? 'Sold' : 'Available',
+      sublabel: `${item.condition || 'Verified'} • ${item.category || 'Item'}`,
+      dateLabel: 'Today'
+    };
 
     const existing = conversations.find(
-      (c) => String(c.listing?.id) === String(item.id) || (c.sellerId && c.sellerId === item.seller_id)
+      (c) => String(c.listing?.id) === String(item.id)
     );
 
     if (existing) {
+      setConversations((prev) =>
+        prev.map((c) =>
+          c.id === existing.id
+            ? {
+                ...c,
+                unreadCount: 0,
+                listing: { ...c.listing, ...refreshedListingSnapshot }
+              }
+            : c
+        )
+      );
       setActiveConversationId(existing.id);
-      markAsRead(existing.id);
       if (options?.draftText) {
         setComposerDraft(options.draftText);
       }
@@ -125,19 +149,7 @@ export function ChatProvider({ children }) {
         verified: true,
         responseTime: '15 mins'
       },
-      listing: {
-        id: item.id,
-        title: item.title,
-        price: item.price,
-        origPrice: item.origPrice,
-        condition: item.condition || 'Verified',
-        image: item.image || (item.photos && item.photos[0]) || null,
-        category: item.category || 'General',
-        meetupSpot: item.notes || item.pickupSpot || item.meetupSpot || 'Library Entrance',
-        status: item.status === 'sold' ? 'Sold' : 'Available',
-        sublabel: `${item.condition || 'Verified'} • ${item.category || 'Item'}`,
-        dateLabel: 'Today'
-      },
+      listing: refreshedListingSnapshot,
       unreadCount: 0,
       lastUpdated: Date.now(),
       messages: [] // Starts completely empty as user has not chatted yet

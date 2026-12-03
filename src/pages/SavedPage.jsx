@@ -361,6 +361,8 @@ export default function SavedPage() {
         handleMovePhoto={listingForm.handleMovePhoto}
         handleRemovePhoto={listingForm.handleRemovePhoto}
         handlePublishListing={listingForm.handlePublishListing}
+        isSubmitting={listingForm.isSubmitting}
+        submitError={listingForm.submitError}
       />
 
       <ChatModal />

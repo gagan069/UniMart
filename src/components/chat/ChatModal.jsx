@@ -1,6 +1,10 @@
 import React, { useState, useRef, useEffect } from 'react';
+import { Link } from 'react-router-dom';
+import { useSelector } from 'react-redux';
 import { useChat } from '../../context/ChatContext.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
+import { selectAllListings, selectListingsStatus } from '../../store/selectors.js';
+import { canViewListingDetails } from '../../lib/listingUtils.js';
 import ListingImage from '../ListingImage.jsx';
 import './Chat.css';
 
@@ -20,6 +24,8 @@ export default function ChatModal() {
   } = useChat();
 
   const { user } = useAuth() || {};
+  const allListings = useSelector(selectAllListings);
+  const listingsStatus = useSelector(selectListingsStatus);
 
   const inputText = composerDraft || '';
   const setInputText = setComposerDraft;
@@ -115,8 +121,36 @@ export default function ChatModal() {
   });
 
   const conv = activeConversation;
-  const userInitial = user?.name ? user.name.charAt(0).toUpperCase() : 'S';
-  const hasFloatingCompanion = !isFullScreen && showListingDetails && Boolean(conv?.listing);
+  const userInitial = user?.name ? user.name.charAt(0).toUpperCase() : 'G';
+  const liveItem = conv?.listing?.id
+    ? allListings.find((l) => String(l.id) === String(conv.listing.id))
+    : null;
+  const liveAccess = liveItem ? canViewListingDetails(liveItem, user) : { allowed: false, reason: 'not_found' };
+  const isLiveAccessible = Boolean(liveItem && liveAccess.allowed);
+  const isListingUnavailable =
+    Boolean(conv?.listing) &&
+    listingsStatus === 'succeeded' &&
+    !isLiveAccessible;
+  const isListingSold = isLiveAccessible
+    ? liveItem.status === 'sold'
+    : conv?.listing?.status === 'Sold';
+
+  const displayListing = conv?.listing
+    ? isLiveAccessible
+      ? {
+          ...conv.listing,
+          title: liveItem.title,
+          price: liveItem.price,
+          origPrice: liveItem.origPrice,
+          condition: liveItem.condition || conv.listing.condition,
+          meetupSpot: liveItem.notes || liveItem.meetup_spot || conv.listing.meetupSpot,
+          image: liveItem.image || (Array.isArray(liveItem.photos) && liveItem.photos[0]) || conv.listing.image,
+          status: liveItem.status === 'sold' ? 'Sold' : 'Available'
+        }
+      : conv.listing
+    : null;
+
+  const hasFloatingCompanion = !isFullScreen && showListingDetails && Boolean(displayListing);
 
   return (
     <div
@@ -240,20 +274,38 @@ export default function ChatModal() {
                 <div className="unimart-chat-empty-sidebar">
                   <div className="unimart-chat-empty-icon-wrap">
                     <span className="material-symbols-outlined" style={{ fontSize: '28px' }}>
-                      forum
+                      {user ? 'forum' : 'lock'}
                     </span>
                   </div>
-                  <h3 className="unimart-chat-empty-title">No conversations yet</h3>
+                  <h3 className="unimart-chat-empty-title">
+                    {user ? 'No conversations yet' : 'Sign in to chat'}
+                  </h3>
                   <p className="unimart-chat-empty-text">
-                    Browse items on the campus marketplace and click <strong>"Chat"</strong> on any card to contact a seller.
+                    {user ? (
+                      <>
+                        Browse items on the campus marketplace and click <strong>"Chat"</strong> on any card to contact a seller.
+                      </>
+                    ) : (
+                      'Please sign in with your Chitkara account to start a conversation with campus sellers.'
+                    )}
                   </p>
-                  <button
-                    type="button"
-                    className="btn btn-sm btn-outline-dark rounded-pill mt-2"
-                    onClick={closeChat}
-                  >
-                    Browse Campus Marketplace
-                  </button>
+                  {user ? (
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-outline-dark rounded-pill mt-2"
+                      onClick={closeChat}
+                    >
+                      Browse Campus Marketplace
+                    </button>
+                  ) : (
+                    <Link
+                      to="/login"
+                      className="btn btn-sm btn-danger rounded-pill mt-2 px-3"
+                      onClick={closeChat}
+                    >
+                      Go to Sign In
+                    </Link>
+                  )}
                 </div>
               ) : (
                 filteredConversations.map((item) => {
@@ -381,8 +433,8 @@ export default function ChatModal() {
                     <div className="unimart-chat-header-title-box">
                       <div className="d-flex align-items-center gap-2 min-w-0">
                         {/* PRODUCT NAME ON MAIN (BOLD) */}
-                        <h1 className="unimart-chat-header-title" title={conv.listing?.title}>
-                          {conv.listing?.title}
+                        <h1 className="unimart-chat-header-title" title={displayListing?.title}>
+                          {displayListing?.title}
                         </h1>
                         <button
                           type="button"
@@ -402,7 +454,14 @@ export default function ChatModal() {
                           👤 {conv.participant?.name || conv.participant?.displayName || 'Campus Seller'}
                         </span>
                         <span className="unimart-chat-dot-sep">•</span>
-                        <span>{conv.listing?.meetupSpot ? `${conv.listing.meetupSpot} • ` : ''}Verified Listing</span>
+                        <span>
+                          {displayListing?.meetupSpot ? `${displayListing.meetupSpot} • ` : ''}
+                          {isListingUnavailable
+                            ? 'Unavailable / Removed'
+                            : isListingSold
+                            ? 'Sold'
+                            : 'Available'}
+                        </span>
                       </div>
                     </div>
                   </div>
@@ -427,10 +486,10 @@ export default function ChatModal() {
                         waving_hand
                       </span>
                       <h4 className="fw-bold mb-1" style={{ fontSize: '0.96rem' }}>
-                        Start your conversation about {conv.listing?.title}
+                        Start your conversation about {displayListing?.title}
                       </h4>
                       <p className="text-muted mb-0" style={{ fontSize: '0.8rem', maxWidth: '400px' }}>
-                        Chat directly with <strong>{conv.participant?.name}</strong> (₹{conv.listing?.price?.toLocaleString('en-IN')}). Type a message below to arrange a campus meetup or ask a question!
+                        Chat directly with <strong>{conv.participant?.name}</strong> (₹{Number(displayListing?.price || 0).toLocaleString('en-IN')}). Type a message below to arrange a campus meetup or ask a question!
                       </p>
                     </div>
                   ) : (
@@ -568,7 +627,7 @@ export default function ChatModal() {
           </main>
 
           {/* ----------------- SIDE DRAWER: SHOW LISTING DETAILS (FULLSCREEN MODE ONLY) ----------------- */}
-          {isFullScreen && showListingDetails && conv?.listing && (
+          {isFullScreen && showListingDetails && displayListing && (
             <aside className="unimart-chat-listing-drawer">
               <div className="unimart-chat-drawer-header">
                 <h3 className="unimart-chat-drawer-title">Listing details</h3>
@@ -583,31 +642,36 @@ export default function ChatModal() {
               </div>
 
               <div className="unimart-chat-drawer-body">
-                {conv.listing.image && (
-                  <ListingImage
-                    src={conv.listing.image}
-                    alt={conv.listing.title}
-                    className="unimart-chat-drawer-img"
-                    fallbackIcon="storefront"
-                    iconSize={32}
-                  />
-                )}
+                <ListingImage
+                  src={displayListing.image}
+                  alt={displayListing.title}
+                  className="unimart-chat-drawer-img"
+                  fallbackIcon="storefront"
+                  iconSize={32}
+                />
 
-                <h4 className="fw-bold mt-3 mb-1" style={{ fontSize: '1.05rem' }}>
-                  {conv.listing.title}
-                </h4>
+                <div className="d-flex align-items-center justify-content-between gap-2 mt-3 mb-1">
+                  <h4 className="fw-bold mb-0 text-truncate" style={{ fontSize: '1.05rem' }}>
+                    {displayListing.title}
+                  </h4>
+                  {(isListingSold || isListingUnavailable) && (
+                    <span className={`badge rounded-pill ${isListingUnavailable ? 'bg-secondary' : 'bg-danger'} flex-shrink-0`} style={{ fontSize: '0.7rem' }}>
+                      {isListingUnavailable ? 'Unavailable' : 'Sold'}
+                    </span>
+                  )}
+                </div>
 
                 <div className="d-flex align-items-baseline gap-2 mb-3">
                   <span className="fw-bold" style={{ fontSize: '1.2rem', color: '#70182c' }}>
-                    ₹{conv.listing.price?.toLocaleString('en-IN')}
+                    ₹{Number(displayListing.price || 0).toLocaleString('en-IN')}
                   </span>
-                  {conv.listing.origPrice && (
+                  {displayListing.origPrice && Number(displayListing.origPrice) > Number(displayListing.price) && (
                     <span className="text-muted text-decoration-line-through" style={{ fontSize: '0.85rem' }}>
-                      ₹{conv.listing.origPrice.toLocaleString('en-IN')}
+                      ₹{Number(displayListing.origPrice).toLocaleString('en-IN')}
                     </span>
                   )}
                   <span className="badge bg-light text-dark border ms-auto" style={{ fontSize: '0.72rem' }}>
-                    {conv.listing.condition}
+                    {displayListing.condition}
                   </span>
                 </div>
 
@@ -619,7 +683,7 @@ export default function ChatModal() {
                     <span className="material-symbols-outlined text-danger" style={{ fontSize: '17px' }}>
                       location_on
                     </span>
-                    <span>{conv.listing.meetupSpot || 'Library Entrance'}</span>
+                    <span>{displayListing.meetupSpot || 'Library Entrance'}</span>
                   </div>
                 </div>
 
@@ -634,6 +698,20 @@ export default function ChatModal() {
                     {conv.participant?.department}
                   </div>
                 </div>
+
+                {isLiveAccessible ? (
+                  <Link
+                    to={`/listing/${displayListing.id}`}
+                    className="btn btn-sm btn-outline-danger rounded-pill w-100 mt-3 fw-semibold"
+                    onClick={closeChat}
+                  >
+                    View Listing Details
+                  </Link>
+                ) : isListingUnavailable ? (
+                  <div className="alert alert-secondary py-2 px-3 small mt-3 mb-0 rounded-3">
+                    This listing is no longer publicly available or was deleted.
+                  </div>
+                ) : null}
               </div>
             </aside>
           )}
@@ -641,7 +719,7 @@ export default function ChatModal() {
       </div>
 
       {/* ================= COMPANION FLOATING LISTING WINDOW (FLOATING MODE ONLY) ================= */}
-      {!isFullScreen && showListingDetails && conv?.listing && (
+      {!isFullScreen && showListingDetails && displayListing && (
         <aside
           className={`unimart-chat-companion-window ${isExitingListing ? 'companion-exit' : ''}`}
           onClick={(e) => e.stopPropagation()}
@@ -666,39 +744,39 @@ export default function ChatModal() {
           </div>
 
           <div className="unimart-chat-companion-body">
-            {conv.listing.image && (
-              <div className="unimart-companion-img-wrap">
-                <ListingImage
-                  src={conv.listing.image}
-                  alt={conv.listing.title}
-                  className="unimart-chat-drawer-img"
-                  fallbackIcon="storefront"
-                  iconSize={32}
-                />
-                {conv.listing.condition && (
-                  <span className="unimart-companion-condition-tag">
-                    {conv.listing.condition}
-                  </span>
-                )}
-              </div>
-            )}
+            <div className="unimart-companion-img-wrap">
+              <ListingImage
+                src={displayListing.image}
+                alt={displayListing.title}
+                className="unimart-chat-drawer-img"
+                fallbackIcon="storefront"
+                iconSize={32}
+              />
+              {displayListing.condition && (
+                <span className="unimart-companion-condition-tag">
+                  {displayListing.condition}
+                </span>
+              )}
+            </div>
 
-            <h4 className="fw-bold mt-3 mb-1" style={{ fontSize: '1.05rem', lineHeight: '1.35' }}>
-              {conv.listing.title}
-            </h4>
+            <div className="d-flex align-items-start justify-content-between gap-2 mt-3 mb-1">
+              <h4 className="fw-bold mb-0" style={{ fontSize: '1.05rem', lineHeight: '1.35' }}>
+                {displayListing.title}
+              </h4>
+              {(isListingSold || isListingUnavailable) && (
+                <span className={`badge rounded-pill ${isListingUnavailable ? 'bg-secondary' : 'bg-danger'} flex-shrink-0`} style={{ fontSize: '0.7rem' }}>
+                  {isListingUnavailable ? 'Unavailable' : 'Sold'}
+                </span>
+              )}
+            </div>
 
             <div className="d-flex align-items-baseline gap-2 mb-3">
               <span className="fw-bold" style={{ fontSize: '1.25rem', color: '#70182c' }}>
-                ₹{conv.listing.price?.toLocaleString('en-IN')}
+                ₹{Number(displayListing.price || 0).toLocaleString('en-IN')}
               </span>
-              {conv.listing.origPrice && (
+              {displayListing.origPrice && Number(displayListing.origPrice) > Number(displayListing.price) && (
                 <span className="text-muted text-decoration-line-through" style={{ fontSize: '0.85rem' }}>
-                  ₹{conv.listing.origPrice.toLocaleString('en-IN')}
-                </span>
-              )}
-              {conv.listing.condition && !conv.listing.image && (
-                <span className="badge bg-light text-dark border ms-auto" style={{ fontSize: '0.72rem' }}>
-                  {conv.listing.condition}
+                  ₹{Number(displayListing.origPrice).toLocaleString('en-IN')}
                 </span>
               )}
             </div>
@@ -711,7 +789,7 @@ export default function ChatModal() {
                 <span className="material-symbols-outlined text-danger" style={{ fontSize: '18px' }}>
                   location_on
                 </span>
-                <span>{conv.listing.meetupSpot || 'Library Entrance / Student Center'}</span>
+                <span>{displayListing.meetupSpot || 'Library Entrance / Student Center'}</span>
               </div>
             </div>
 
@@ -737,6 +815,20 @@ export default function ChatModal() {
                 </div>
               </div>
             </div>
+
+            {isLiveAccessible ? (
+              <Link
+                to={`/listing/${displayListing.id}`}
+                className="btn btn-sm btn-outline-danger rounded-pill w-100 mt-3 fw-semibold"
+                onClick={closeChat}
+              >
+                View Listing Details
+              </Link>
+            ) : isListingUnavailable ? (
+              <div className="alert alert-secondary py-2 px-3 small mt-3 mb-0 rounded-3">
+                This listing is no longer publicly available or was deleted.
+              </div>
+            ) : null}
 
             <div className="unimart-companion-safety-note mt-3">
               <span className="material-symbols-outlined" style={{ fontSize: '16px', color: '#16a34a' }}>

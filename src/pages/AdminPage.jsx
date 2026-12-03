@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useSelector, useDispatch } from 'react-redux';
 import { useAuth } from '../context/AuthContext.jsx';
@@ -11,10 +11,13 @@ import {
 } from '../store/slices/listingsSlice.js';
 import { useToast } from '../hooks/useToast.js';
 import ToastAlert from '../components/ToastAlert.jsx';
+import ListingImage from '../components/ListingImage.jsx';
 import AdminConfirmModal from '../components/admin/AdminConfirmModal.jsx';
 import AdminEditDiffViewer from '../components/admin/AdminEditDiffViewer.jsx';
 import AdminPreviewModal from '../components/admin/AdminPreviewModal.jsx';
 import Pagination from '../components/Pagination.jsx';
+import { categories } from '../lib/categories.js';
+import { resolveCategoryId } from '../lib/constants.js';
 import { resetDatabase } from '../api/db.js';
 import { appendNotificationForUserId } from '../lib/accountStorage.js';
 import '../Dashboard.css';
@@ -31,7 +34,10 @@ export default function AdminPage() {
 
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('All'); // 'All' | 'Approved' | 'Pending' | 'Rejected' | 'Sold'
+  const [categoryFilter, setCategoryFilter] = useState('All');
   const [expandedDiffId, setExpandedDiffId] = useState(null);
+  const [isModerating, setIsModerating] = useState(false);
+  const isModeratingRef = useRef(false);
 
   // Pagination state (25 listings per page)
   const [adminPage, setAdminPage] = useState(1);
@@ -39,9 +45,9 @@ export default function AdminPage() {
 
   // Reset page when filter or search changes (render-phase adjustment)
   const [prevAdminFilterKey, setPrevAdminFilterKey] = useState(
-    () => `${statusFilter}__${searchQuery}`
+    () => `${statusFilter}__${categoryFilter}__${searchQuery}`
   );
-  const currentAdminFilterKey = `${statusFilter}__${searchQuery}`;
+  const currentAdminFilterKey = `${statusFilter}__${categoryFilter}__${searchQuery}`;
   if (currentAdminFilterKey !== prevAdminFilterKey) {
     setPrevAdminFilterKey(currentAdminFilterKey);
     setAdminPage(1);
@@ -91,7 +97,7 @@ export default function AdminPage() {
     }
   };
 
-  // Filter all-listings table by status pill and search query
+  // Filter all-listings table by status pill, category, and search query
   const filteredListings = productList.filter((item) => {
     // 1. Status Filter
     if (statusFilter === 'Approved' && item.status !== 'approved') return false;
@@ -99,7 +105,13 @@ export default function AdminPage() {
     if (statusFilter === 'Rejected' && item.status !== 'rejected') return false;
     if (statusFilter === 'Sold' && item.status !== 'sold') return false;
 
-    // 2. Search Query
+    // 2. Category Filter
+    if (categoryFilter !== 'All') {
+      const itemCatId = resolveCategoryId(item);
+      if (itemCatId !== categoryFilter) return false;
+    }
+
+    // 3. Search Query
     const q = searchQuery.trim().toLowerCase();
     if (!q) return true;
     return (
@@ -112,20 +124,24 @@ export default function AdminPage() {
     );
   });
 
-  // Action Triggers with Confirmation Modal
+  // Action Triggers with Confirmation Modal (guarded against rapid duplicate opens)
   const requestApprove = (item) => {
+    if (isModeratingRef.current) return;
     setConfirmModal({ isOpen: true, type: 'approve', item });
   };
 
   const requestReject = (item) => {
+    if (isModeratingRef.current) return;
     setConfirmModal({ isOpen: true, type: 'reject', item });
   };
 
   const requestRemove = (item) => {
+    if (isModeratingRef.current) return;
     setConfirmModal({ isOpen: true, type: 'remove', item });
   };
 
   const closeConfirmModal = () => {
+    if (isModeratingRef.current) return;
     setConfirmModal({ isOpen: false, type: null, item: null });
   };
 
@@ -148,71 +164,104 @@ export default function AdminPage() {
     requestReject(item);
   };
 
-  const handleModalConfirm = (item) => {
+  const handleModalConfirm = async (item) => {
+    if (isModeratingRef.current) return;
     const { type } = confirmModal;
-    closeConfirmModal();
+    isModeratingRef.current = true;
+    setIsModerating(true);
 
-    if (type === 'approve') {
-      const isEdit = Boolean(item.hasPendingEdit);
-      dispatch(approveListingAction({ id: item.id, currentUser: user }));
-      if (item.seller_id) {
-        appendNotificationForUserId(item.seller_id, {
-          eventKey: `admin_approve_${item.id}_${isEdit ? 'edit' : 'new'}`,
-          title: isEdit ? 'Listing Edits Approved' : 'Listing Approved',
-          desc: isEdit
-            ? `Your proposed edits for "${item.title}" are now live in the catalog.`
-            : `Your listing "${item.title}" was approved and is now live in the catalog.`,
-          icon: 'verified',
-          listingId: String(item.id),
-          linkTo: `/listing/${item.id}`
+    try {
+      if (type === 'approve') {
+        const isEdit = Boolean(item.hasPendingEdit);
+        const resultAction = await dispatch(approveListingAction({ id: item.id, currentUser: user }));
+        if (approveListingAction.fulfilled.match(resultAction)) {
+          const updatedItem = resultAction.payload || item;
+          const stamp = item.pendingEditCreatedAt || item.updated_at || Date.now();
+          if (item.seller_id) {
+            appendNotificationForUserId(item.seller_id, {
+              eventKey: `admin_approve_${item.id}_${isEdit ? 'edit' : 'new'}_${stamp}`,
+              title: isEdit ? 'Listing Edits Approved' : 'Listing Approved',
+              desc: isEdit
+                ? `Your proposed edits for "${updatedItem.title}" are now live in the catalog.`
+                : `Your listing "${updatedItem.title}" was approved and is now live in the catalog.`,
+              icon: 'verified',
+              listingId: String(item.id),
+              linkTo: `/listing/${item.id}`
+            });
+          }
+          showToast({
+            type: 'success',
+            text: isEdit
+              ? `Proposed edits for "${updatedItem.title}" approved and live in catalog!`
+              : `Listing "${updatedItem.title}" approved and live in catalog!`
+          });
+          if (String(expandedDiffId) === String(item.id)) setExpandedDiffId(null);
+          setConfirmModal({ isOpen: false, type: null, item: null });
+        } else {
+          showToast({
+            type: 'error',
+            text: resultAction.payload || 'Failed to approve listing. Please try again.'
+          });
+        }
+      } else if (type === 'reject') {
+        const isEdit = Boolean(item.hasPendingEdit);
+        const resultAction = await dispatch(rejectListingAction({ id: item.id, currentUser: user }));
+        if (rejectListingAction.fulfilled.match(resultAction)) {
+          const stamp = item.pendingEditCreatedAt || item.updated_at || Date.now();
+          if (item.seller_id) {
+            appendNotificationForUserId(item.seller_id, {
+              eventKey: `admin_reject_${item.id}_${isEdit ? 'edit' : 'new'}_${stamp}`,
+              title: isEdit ? 'Listing Edits Rejected' : 'Listing Needs Updates',
+              desc: isEdit
+                ? `Your proposed edits for "${item.title}" were not approved; your live listing remains active.`
+                : `Your listing "${item.title}" was not approved by admin review. You can edit and resubmit it.`,
+              icon: 'cancel',
+              listingId: String(item.id),
+              linkTo: `/listing/${item.id}`
+            });
+          }
+          showToast({
+            type: 'warning',
+            text: isEdit
+              ? `Pending edits for "${item.title}" rejected — live listing untouched.`
+              : `Listing "${item.title}" rejected (owner can edit & resubmit).`
+          });
+          if (String(expandedDiffId) === String(item.id)) setExpandedDiffId(null);
+          setConfirmModal({ isOpen: false, type: null, item: null });
+        } else {
+          showToast({
+            type: 'error',
+            text: resultAction.payload || 'Failed to reject listing. Please try again.'
+          });
+        }
+      } else if (type === 'remove') {
+        const resultAction = await dispatch(deleteListingAction({ id: item.id, currentUser: user }));
+        if (deleteListingAction.fulfilled.match(resultAction)) {
+          showToast({
+            type: 'error',
+            text: `Listing "${item.title}" deleted permanently.`
+          });
+          if (String(expandedDiffId) === String(item.id)) setExpandedDiffId(null);
+          setConfirmModal({ isOpen: false, type: null, item: null });
+        } else {
+          showToast({
+            type: 'error',
+            text: resultAction.payload || 'Failed to delete listing. Please try again.'
+          });
+        }
+      } else if (type === 'reset_data') {
+        resetDatabase();
+        await dispatch(fetchListings({ currentUser: user }));
+        showToast({
+          type: 'success',
+          text: 'All demo listings and conversations have been reset to factory defaults.'
         });
+        if (expandedDiffId) setExpandedDiffId(null);
+        setConfirmModal({ isOpen: false, type: null, item: null });
       }
-      showToast({
-        type: 'success',
-        text: isEdit
-          ? `Proposed edits for "${item.title}" approved and live in catalog!`
-          : `Listing "${item.title}" approved and live in catalog!`
-      });
-      // Collapse diff if it was open
-      if (expandedDiffId === item.id) setExpandedDiffId(null);
-    } else if (type === 'reject') {
-      const isEdit = Boolean(item.hasPendingEdit);
-      dispatch(rejectListingAction({ id: item.id, currentUser: user }));
-      if (item.seller_id) {
-        appendNotificationForUserId(item.seller_id, {
-          eventKey: `admin_reject_${item.id}_${isEdit ? 'edit' : 'new'}`,
-          title: isEdit ? 'Listing Edits Rejected' : 'Listing Needs Updates',
-          desc: isEdit
-            ? `Your proposed edits for "${item.title}" were not approved; your live listing remains active.`
-            : `Your listing "${item.title}" was not approved by admin review. You can edit and resubmit it.`,
-          icon: 'cancel',
-          listingId: String(item.id),
-          linkTo: `/listing/${item.id}`
-        });
-      }
-      showToast({
-        type: 'warning',
-        text: isEdit
-          ? `Pending edits for "${item.title}" rejected — live listing untouched.`
-          : `Listing "${item.title}" rejected (owner can edit & resubmit).`
-      });
-      // Collapse diff if it was open
-      if (expandedDiffId === item.id) setExpandedDiffId(null);
-    } else if (type === 'remove') {
-      dispatch(deleteListingAction({ id: item.id, currentUser: user }));
-      showToast({
-        type: 'error',
-        text: `Listing "${item.title}" deleted permanently.`
-      });
-      if (expandedDiffId === item.id) setExpandedDiffId(null);
-    } else if (type === 'reset_data') {
-      resetDatabase();
-      dispatch(fetchListings());
-      showToast({
-        type: 'success',
-        text: 'All demo listings and conversations have been reset to factory defaults.'
-      });
-      if (expandedDiffId) setExpandedDiffId(null);
+    } finally {
+      isModeratingRef.current = false;
+      setIsModerating(false);
     }
   };
 
@@ -394,7 +443,13 @@ export default function AdminPage() {
                           title="Click row to preview listing & review submission"
                         >
                           <td className="ps-4 py-3 position-relative">
-                            <img src={item.image} alt={item.title} className="unimart-admin-thumb" />
+                            <ListingImage
+                              src={item.image}
+                              alt={item.title}
+                              className="unimart-admin-thumb"
+                              fallbackIcon={item.icon || 'storefront'}
+                              iconSize={22}
+                            />
                             {item.photos && item.photos.length > 1 && (
                               <span className="badge bg-dark position-absolute bottom-0 start-0 ms-4 mb-2 rounded-pill px-2 py-1" style={{ fontSize: '0.62rem' }}>
                                 {item.photos.length} 📷
@@ -550,8 +605,23 @@ export default function AdminPage() {
               ))}
             </div>
             
-            {/* Live Search Filter */}
+            {/* Category Filter & Live Search Filter */}
             <div className="d-flex align-items-center flex-wrap gap-2">
+              <select
+                className="form-select form-select-sm rounded-pill unimart-admin-cat-select"
+                value={categoryFilter}
+                onChange={(e) => setCategoryFilter(e.target.value)}
+                aria-label="Filter listings by category"
+                id="admin-category-filter"
+              >
+                <option value="All">All Categories</option>
+                {categories.map((cat) => (
+                  <option key={cat.id} value={cat.id}>
+                    {cat.name}
+                  </option>
+                ))}
+              </select>
+
               <div className="input-group input-group-sm unimart-admin-search-wrap">
                 <span className="input-group-text border-end-0">
                   <span className="material-symbols-outlined" style={{ fontSize: '18px' }}>search</span>
@@ -607,10 +677,12 @@ export default function AdminPage() {
                     <tr key={item.id}>
                       {/* Photo */}
                       <td className="ps-4 py-3">
-                        <img
+                        <ListingImage
                           src={item.image}
                           alt={item.title}
                           className="unimart-admin-thumb"
+                          fallbackIcon={item.icon || 'storefront'}
+                          iconSize={22}
                         />
                       </td>
 
@@ -736,6 +808,7 @@ export default function AdminPage() {
           isOpen={confirmModal.isOpen}
           type={confirmModal.type}
           item={confirmModal.item}
+          isProcessing={isModerating}
           onConfirm={handleModalConfirm}
           onCancel={closeConfirmModal}
         />

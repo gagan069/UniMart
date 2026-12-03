@@ -52,6 +52,7 @@ export function readPersistedCart(user) {
     normalized.push({
       listingId: strId,
       addedPrice: typeof entry.addedPrice === 'number' && Number.isFinite(entry.addedPrice) ? entry.addedPrice : null,
+      addedTitle: typeof entry.addedTitle === 'string' && entry.addedTitle.trim() ? entry.addedTitle.trim() : null,
       addedAt: entry.addedAt || null
     });
   }

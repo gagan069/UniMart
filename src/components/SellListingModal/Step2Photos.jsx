@@ -18,7 +18,9 @@ export default function Step2Photos({
   handleAddSamplePhoto,
   handleMovePhoto,
   handleRemovePhoto,
-  handlePublishListing
+  handlePublishListing,
+  isSubmitting = false,
+  submitError = ''
 }) {
   return (
     <div>
@@ -218,11 +220,19 @@ export default function Step2Photos({
           </div>
         )}
 
+        {submitError && (
+          <div className="alert alert-danger py-2 px-3 small rounded-3 mb-3 d-flex align-items-center gap-2" role="alert">
+            <span className="material-symbols-outlined" style={{ fontSize: '18px' }}>error_outline</span>
+            <span>{submitError}</span>
+          </div>
+        )}
+
         {/* Action Buttons: Back & Publish / Save Changes */}
         <div className="d-flex flex-column-reverse flex-sm-row align-items-stretch align-items-sm-center justify-content-between gap-2 gap-sm-3 pt-2">
           <button
             type="button"
             className="btn btn-outline-secondary rounded-pill px-4 py-2 d-inline-flex align-items-center justify-content-center"
+            disabled={isSubmitting}
             onClick={() => setCurrentStep(1)}
           >
             <span className="d-flex align-items-center gap-1">
@@ -234,12 +244,22 @@ export default function Step2Photos({
           <button
             type="submit"
             className="unimart-sell-btn py-2 px-4 justify-content-center flex-grow-1"
+            disabled={isSubmitting}
             id="save-changes-btn"
           >
-            <span>{isEditing ? 'Save Changes' : 'Publish Item to Campus'}</span>
-            <span className="material-symbols-outlined" style={{ fontSize: '19px' }}>
-              {isEditing ? 'save' : 'check_circle'}
-            </span>
+            {isSubmitting ? (
+              <>
+                <span className="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span>
+                <span>{isEditing ? 'Saving Changes...' : 'Publishing...'}</span>
+              </>
+            ) : (
+              <>
+                <span>{isEditing ? 'Save Changes' : 'Publish Item to Campus'}</span>
+                <span className="material-symbols-outlined" style={{ fontSize: '19px' }}>
+                  {isEditing ? 'save' : 'check_circle'}
+                </span>
+              </>
+            )}
           </button>
         </div>
       </form>

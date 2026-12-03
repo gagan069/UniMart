@@ -1,14 +1,17 @@
 import React from 'react';
 import { categories } from '../../lib/categories.js';
+import ListingImage from '../ListingImage.jsx';
 
 export default function AdminEditDiffViewer({ item }) {
   if (!item || !item.pendingEdit) return null;
 
   const prop = item.pendingEdit;
 
-  // Resolve proposed category
-  const propCat = categories.find((c) => c.id === prop.category_id);
-  const propSubcat = propCat?.subcategories?.find((s) => s.id === prop.subcategory_id);
+  // Resolve proposed category & subcategory consistently (do not inherit stale subcategory on category switch)
+  const propCatId = prop.category_id || item.category_id;
+  const propCat = categories.find((c) => c.id === propCatId);
+  const propSubcatId = prop.subcategory_id !== undefined ? prop.subcategory_id : item.subcategory_id;
+  const propSubcat = propCat?.subcategories?.find((s) => s.id === propSubcatId);
   const propCategoryStr = propCat
     ? `${propCat.name}${propSubcat ? ` • ${propSubcat.name}` : ''}`
     : item.category;
@@ -26,12 +29,28 @@ export default function AdminEditDiffViewer({ item }) {
     currentPhotos.length !== proposedPhotos.length ||
     currentPhotos.some((url, idx) => url !== proposedPhotos[idx]);
 
+  const currOrigVal = item.origPrice && Number(item.origPrice) > Number(item.price) ? Number(item.origPrice) : null;
+  const propPriceVal = prop.price !== undefined ? Number(prop.price) : Number(item.price);
+  const propOrigRaw = prop.original_price !== undefined ? Number(prop.original_price) : currOrigVal;
+  const propOrigVal = propOrigRaw && Number.isFinite(propOrigRaw) && propOrigRaw > propPriceVal ? propOrigRaw : null;
+
+  const currTitle = (item.title || '').trim();
+  const propTitle = prop.title !== undefined ? prop.title.trim() : currTitle;
+  const currCond = (item.condition || 'Good').trim();
+  const propCond = (prop.item_condition || prop.condition || currCond).trim();
+  const currMeetup = (item.notes || 'Library Entrance').trim();
+  const propMeetup = (prop.meetup_spot || prop.notes || currMeetup).trim();
+  const currDesc = (item.description || '').trim();
+  const propDesc = prop.description !== undefined ? prop.description.trim() : currDesc;
+  const currNotesFlag = Boolean(item.hasNotes ?? item.has_notes);
+  const propNotesFlag = prop.has_notes !== undefined ? Boolean(prop.has_notes) : currNotesFlag;
+
   const diffFields = [
     {
       label: 'Title',
-      current: item.title,
-      proposed: prop.title || item.title,
-      isChanged: (prop.title || '').trim() !== (item.title || '').trim()
+      current: currTitle || '(empty)',
+      proposed: propTitle || '(empty)',
+      isChanged: propTitle !== currTitle
     },
     {
       label: 'Category',
@@ -42,32 +61,40 @@ export default function AdminEditDiffViewer({ item }) {
     {
       label: 'Selling Price',
       current: `₹${Number(item.price).toLocaleString('en-IN')}`,
-      proposed: `₹${Number(prop.price).toLocaleString('en-IN')}`,
-      isChanged: Number(item.price) !== Number(prop.price)
+      proposed: `₹${propPriceVal.toLocaleString('en-IN')}`,
+      isChanged: Number(item.price) !== propPriceVal
     },
     {
       label: 'Original Price',
-      current: item.origPrice ? `₹${Number(item.origPrice).toLocaleString('en-IN')}` : 'None',
-      proposed: prop.original_price ? `₹${Number(prop.original_price).toLocaleString('en-IN')}` : 'None',
-      isChanged: String(item.origPrice || '') !== String(prop.original_price || '')
+      current: currOrigVal ? `₹${currOrigVal.toLocaleString('en-IN')}` : 'None',
+      proposed: propOrigVal ? `₹${propOrigVal.toLocaleString('en-IN')}` : 'None',
+      isChanged: (currOrigVal || '') !== (propOrigVal || '')
     },
     {
       label: 'Condition',
-      current: item.condition || 'Good',
-      proposed: prop.item_condition || item.condition || 'Good',
-      isChanged: (prop.item_condition || '').trim() !== (item.condition || '').trim()
+      current: currCond,
+      proposed: propCond,
+      isChanged: propCond !== currCond
     },
     {
       label: 'Meetup Spot',
-      current: item.notes || 'Library Entrance',
-      proposed: prop.meetup_spot || item.notes || 'Library Entrance',
-      isChanged: (prop.meetup_spot || '').trim() !== (item.notes || '').trim()
+      current: currMeetup,
+      proposed: propMeetup,
+      isChanged: propMeetup !== currMeetup
     },
+    ...(propCatId === 'books-notes' || item.category_id === 'books-notes' || currNotesFlag !== propNotesFlag
+      ? [{
+          label: 'Study Notes',
+          current: currNotesFlag ? 'Includes notes' : 'No notes',
+          proposed: propNotesFlag ? 'Includes notes' : 'No notes',
+          isChanged: propNotesFlag !== currNotesFlag
+        }]
+      : []),
     {
       label: 'Description',
-      current: item.description || '(empty)',
-      proposed: prop.description || item.description || '(empty)',
-      isChanged: (prop.description || '').trim() !== (item.description || '').trim()
+      current: currDesc || '(empty)',
+      proposed: propDesc || '(empty)',
+      isChanged: propDesc !== currDesc
     }
   ];
 
@@ -140,11 +167,13 @@ export default function AdminEditDiffViewer({ item }) {
               <td>
                 <div className="d-flex align-items-center gap-1.5 flex-wrap">
                   {currentPhotos.map((url, idx) => (
-                    <img
+                    <ListingImage
                       key={idx}
                       src={url}
                       alt={`Current ${idx + 1}`}
                       style={{ width: '42px', height: '42px', objectFit: 'cover', borderRadius: '6px', border: '1px solid #cbd5e1' }}
+                      fallbackIcon="broken_image"
+                      iconSize={18}
                     />
                   ))}
                   <span className="text-muted small">({currentPhotos.length})</span>
@@ -153,7 +182,7 @@ export default function AdminEditDiffViewer({ item }) {
               <td>
                 <div className="d-flex align-items-center gap-1.5 flex-wrap">
                   {proposedPhotos.map((url, idx) => (
-                    <img
+                    <ListingImage
                       key={idx}
                       src={url}
                       alt={`Proposed ${idx + 1}`}
@@ -164,6 +193,8 @@ export default function AdminEditDiffViewer({ item }) {
                         borderRadius: '6px',
                         border: isPhotosChanged ? '2px solid #16a34a' : '1px solid #cbd5e1'
                       }}
+                      fallbackIcon="broken_image"
+                      iconSize={18}
                     />
                   ))}
                   <span className={isPhotosChanged ? 'fw-bold text-success small' : 'text-muted small'}>

@@ -97,27 +97,34 @@ export default function AdminPreviewModal({
   let changes = {};
 
   if (isEdit && prop) {
-    const propCatObj = categories.find((c) => c.id === prop.category_id) || currentCatObj;
-    const propSubcatObj = propCatObj?.subcategories?.find((s) => s.id === prop.subcategory_id);
+    const propCatId = prop.category_id || item.category_id;
+    const propCatObj = categories.find((c) => c.id === propCatId) || currentCatObj;
+    const propSubcatId = prop.subcategory_id !== undefined ? prop.subcategory_id : item.subcategory_id;
+    const propSubcatObj = propCatObj?.subcategories?.find((s) => s.id === propSubcatId);
     proposedCategoryStr = propCatObj ? propCatObj.name : currentCategoryStr;
-    proposedSubcategoryStr = propSubcatObj
-      ? propSubcatObj.name
-      : (prop.subcategory || currentSubcategoryStr);
+    proposedSubcategoryStr = propSubcatId
+      ? (propSubcatObj?.name || 'General')
+      : 'General';
 
     if (Array.isArray(prop.photos) && prop.photos.length > 0) {
       proposedPhotos = prop.photos;
     }
 
-    // Detect exact changes between current live item and proposed
+    const currOrig = item.origPrice && Number(item.origPrice) > Number(item.price) ? Number(item.origPrice) : null;
+    const propPriceNum = prop.price !== undefined ? Number(prop.price) : Number(item.price);
+    const propOrigRaw = prop.original_price !== undefined ? Number(prop.original_price) : currOrig;
+    const propOrig = propOrigRaw && Number.isFinite(propOrigRaw) && propOrigRaw > propPriceNum ? propOrigRaw : null;
+
+    // Detect exact changes between current live item and proposed (normalize null/undefined/whitespace)
     const isTitleChanged = (prop.title !== undefined) && (prop.title || '').trim() !== (item.title || '').trim();
-    const isPriceChanged = (prop.price !== undefined) && Number(item.price) !== Number(prop.price);
-    const isOrigPriceChanged = (prop.original_price !== undefined) && String(item.origPrice || '') !== String(prop.original_price || '');
-    const isCategoryChanged = prop.category_id && String(prop.category_id) !== String(item.category_id);
-    const isSubcategoryChanged = prop.subcategory_id !== undefined && String(prop.subcategory_id) !== String(item.subcategory_id);
-    const isConditionChanged = (prop.item_condition || prop.condition) && (prop.item_condition || prop.condition).trim() !== (item.condition || '').trim();
-    const isMeetupChanged = (prop.meetup_spot || prop.notes) && (prop.meetup_spot || prop.notes).trim() !== (item.notes || '').trim();
+    const isPriceChanged = (prop.price !== undefined) && Number(item.price) !== propPriceNum;
+    const isOrigPriceChanged = (currOrig || '') !== (propOrig || '');
+    const isCategoryChanged = Boolean(prop.category_id) && String(prop.category_id) !== String(item.category_id || '');
+    const isSubcategoryChanged = (propSubcatId || '') !== (item.subcategory_id || '');
+    const isConditionChanged = (prop.item_condition || prop.condition) !== undefined && (prop.item_condition || prop.condition || '').trim() !== (item.condition || '').trim();
+    const isMeetupChanged = (prop.meetup_spot || prop.notes) !== undefined && (prop.meetup_spot || prop.notes || '').trim() !== (item.notes || '').trim();
     const isDescChanged = prop.description !== undefined && (prop.description || '').trim() !== (item.description || '').trim();
-    const isNotesChanged = prop.has_notes !== undefined && Boolean(prop.has_notes) !== Boolean(item.hasNotes || item.has_notes);
+    const isNotesChanged = prop.has_notes !== undefined && Boolean(prop.has_notes) !== Boolean(item.hasNotes ?? item.has_notes);
 
     const isPhotosChanged =
       currentPhotos.length !== proposedPhotos.length ||
@@ -514,7 +521,13 @@ export default function AdminPreviewModal({
                               }}
                               title="Click to view larger"
                             >
-                              <img src={url} alt={`Current photo ${idx + 1}`} className="unimart-preview-thumb-img" />
+                              <ListingImage
+                                src={url}
+                                alt={`Current photo ${idx + 1}`}
+                                className="unimart-preview-thumb-img"
+                                fallbackIcon="broken_image"
+                                iconSize={20}
+                              />
                             </div>
                           ))}
                         </div>
@@ -715,7 +728,13 @@ export default function AdminPreviewModal({
             title="Click anywhere to return to preview"
           >
             <div className="unimart-lightbox-content" onClick={(e) => e.stopPropagation()}>
-              <img src={enlargedPhoto} alt="Enlarged preview" className="unimart-lightbox-img" />
+              <ListingImage
+                src={enlargedPhoto}
+                alt="Enlarged preview"
+                className="unimart-lightbox-img"
+                fallbackIcon="broken_image"
+                iconSize={48}
+              />
               <button
                 type="button"
                 className="unimart-lightbox-close"

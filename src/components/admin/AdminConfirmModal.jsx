@@ -8,6 +8,7 @@ export default function AdminConfirmModal({
   isOpen,
   type, // 'approve' | 'reject' | 'remove'
   item,
+  isProcessing = false,
   onConfirm,
   onCancel
 }) {
@@ -17,14 +18,14 @@ export default function AdminConfirmModal({
     document.body.style.overflow = 'hidden';
 
     const handleKeyDown = (e) => {
-      if (e.key === 'Escape') onCancel();
+      if (e.key === 'Escape' && !isProcessing) onCancel();
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => {
       document.body.style.overflow = prevOverflow;
       window.removeEventListener('keydown', handleKeyDown);
     };
-  }, [isOpen, onCancel]);
+  }, [isOpen, onCancel, isProcessing]);
 
   if (!isOpen || !item) return null;
 
@@ -80,7 +81,7 @@ export default function AdminConfirmModal({
   return (
     <div
       className="unimart-admin-modal-overlay"
-      onClick={onCancel}
+      onClick={() => { if (!isProcessing) onCancel(); }}
       role="dialog"
       aria-modal="true"
       aria-labelledby="admin-confirm-title"
@@ -99,6 +100,7 @@ export default function AdminConfirmModal({
           <button
             type="button"
             className="unimart-close-btn"
+            disabled={isProcessing}
             onClick={onCancel}
             aria-label="Close modal"
           >
@@ -117,17 +119,22 @@ export default function AdminConfirmModal({
           <button
             type="button"
             className="btn btn-sm btn-outline-secondary rounded-pill px-3.5 py-1.5"
+            disabled={isProcessing}
             onClick={onCancel}
           >
             Cancel
           </button>
           <button
             type="button"
-            className={`btn btn-sm ${confirmBtnClass} rounded-pill px-4 py-1.5 fw-semibold shadow-sm`}
+            className={`btn btn-sm ${confirmBtnClass} rounded-pill px-4 py-1.5 fw-semibold shadow-sm d-inline-flex align-items-center gap-2`}
+            disabled={isProcessing}
             onClick={() => onConfirm(item)}
             id="admin-modal-confirm-btn"
           >
-            {confirmBtnText}
+            {isProcessing && (
+              <span className="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span>
+            )}
+            <span>{isProcessing ? 'Processing...' : confirmBtnText}</span>
           </button>
         </div>
       </div>

@@ -188,6 +188,13 @@
   width: 280px;
 }
 
+.unimart-admin-cat-select {
+  width: 195px;
+  background-color: #ffffff;
+  border-color: #e2e8f0;
+  color: #1e293b;
+}
+
 .unimart-admin-search-wrap .input-group-text {
   border-top-left-radius: 50rem;
   border-bottom-left-radius: 50rem;
@@ -545,6 +552,12 @@
   background: #192233 !important;
   border-color: rgba(255, 255, 255, 0.14) !important;
   color: #cbd5e1 !important;
+}
+
+[data-theme="dark"] .unimart-admin-cat-select {
+  background-color: #192233 !important;
+  border-color: rgba(255, 255, 255, 0.14) !important;
+  color: #f1f5f9 !important;
 }
 
 /* Empty State Bubbles in Dark Mode */
@@ -1200,7 +1213,8 @@
     grid-column: 1 / -1;
   }
 
-  .unimart-admin-search-wrap {
+  .unimart-admin-search-wrap,
+  .unimart-admin-cat-select {
     width: 100%;
     max-width: 100%;
   }

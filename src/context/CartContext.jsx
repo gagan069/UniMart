@@ -149,7 +149,13 @@ export function CartProvider({ children }) {
         isUserListingOwner(live, user)
       ) {
         changed = true;
-        if (live?.title) prunedTitles.push(live.title);
+        if (live?.title) {
+          prunedTitles.push(live.title);
+        } else if (entry.addedTitle) {
+          prunedTitles.push(entry.addedTitle);
+        } else {
+          prunedTitles.push('an unavailable listing');
+        }
         continue;
       }
 
@@ -291,6 +297,7 @@ export function CartProvider({ children }) {
         {
           listingId: strId,
           addedPrice: Number(product.price) || 0,
+          addedTitle: product.title ? String(product.title).trim() : null,
           addedAt: new Date().toISOString()
         }
       ];

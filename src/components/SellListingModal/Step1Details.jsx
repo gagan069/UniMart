@@ -153,11 +153,17 @@ export default function Step1Details({
               min="1"
               max="200000"
               placeholder="e.g. 1499 (for discount tag)"
-              className="form-control rounded-end-3 py-2"
+              className={`form-control rounded-end-3 py-2 ${formErrors.origPrice ? 'is-invalid border-danger' : ''}`}
               value={formData.origPrice || ''}
               onChange={(e) => handleFieldChange('origPrice', e.target.value)}
+              onBlur={() => handleBlur('origPrice')}
             />
           </div>
+          {formErrors.origPrice && (
+            <div className="invalid-feedback d-block text-danger small mt-1" role="alert">
+              {formErrors.origPrice}
+            </div>
+          )}
         </div>
       </div>
 

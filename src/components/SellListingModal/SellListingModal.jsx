@@ -34,7 +34,9 @@ export default function SellListingModal({
   handleAddSamplePhoto,
   handleMovePhoto,
   handleRemovePhoto,
-  handlePublishListing
+  handlePublishListing,
+  isSubmitting = false,
+  submitError = ''
 }) {
   useEffect(() => {
     if (!isOpen) return;
@@ -202,6 +204,8 @@ export default function SellListingModal({
             handleMovePhoto={handleMovePhoto}
             handleRemovePhoto={handleRemovePhoto}
             handlePublishListing={handlePublishListing}
+            isSubmitting={isSubmitting}
+            submitError={submitError}
           />
         )}
       </div>
