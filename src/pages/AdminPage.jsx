@@ -1,8 +1,8 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, lazy, Suspense } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useSelector, useDispatch } from 'react-redux';
-import { useAuth } from '../context/AuthContext.jsx';
-import { useTheme } from '../context/ThemeContext.jsx';
+import { useAuth } from '../context/authContextState.js';
+import { useTheme } from '../context/themeContextState.js';
 import {
   fetchListings,
   approveListing as approveListingAction,
@@ -14,8 +14,9 @@ import ToastAlert from '../components/ToastAlert.jsx';
 import ListingImage from '../components/ListingImage.jsx';
 import AdminConfirmModal from '../components/admin/AdminConfirmModal.jsx';
 import AdminEditDiffViewer from '../components/admin/AdminEditDiffViewer.jsx';
-import AdminPreviewModal from '../components/admin/AdminPreviewModal.jsx';
 import Pagination from '../components/Pagination.jsx';
+
+const AdminPreviewModal = lazy(() => import('../components/admin/AdminPreviewModal.jsx'));
 import { categories } from '../lib/categories.js';
 import { resolveCategoryId } from '../lib/constants.js';
 import { resetDatabase } from '../api/db.js';
@@ -814,14 +815,18 @@ export default function AdminPage() {
         />
 
         {/* Full Admin Preview Popup for Pending Queue */}
-        <AdminPreviewModal
-          key={previewModalItem ? `${previewModalItem.id}_${previewModalItem.hasPendingEdit ? 'edit' : 'new'}` : 'none'}
-          isOpen={Boolean(previewModalItem)}
-          item={previewModalItem}
-          onClose={handleClosePreview}
-          onApprove={handleApproveFromPreview}
-          onReject={handleRejectFromPreview}
-        />
+        {previewModalItem && (
+          <Suspense fallback={null}>
+            <AdminPreviewModal
+              key={`${previewModalItem.id}_${previewModalItem.hasPendingEdit ? 'edit' : 'new'}`}
+              isOpen={Boolean(previewModalItem)}
+              item={previewModalItem}
+              onClose={handleClosePreview}
+              onApprove={handleApproveFromPreview}
+              onReject={handleRejectFromPreview}
+            />
+          </Suspense>
+        )}
 
       </div>
     </div>

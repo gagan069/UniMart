@@ -1,8 +1,8 @@
-import React, { useRef, useEffect } from 'react';
+import React, { useRef, useEffect, memo } from 'react';
 import { useSearchAutocomplete } from '../hooks/useSearchAutocomplete.js';
 import SearchSuggestions from './SearchSuggestions.jsx';
 
-export default function CategoryBar({
+const CategoryBar = memo(function CategoryBar({
   searchQuery,
   setSearchQuery,
   categoryDefs,
@@ -150,4 +150,6 @@ export default function CategoryBar({
       </div>
     </>
   );
-}
+});
+
+export default CategoryBar;

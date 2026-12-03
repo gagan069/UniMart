@@ -1,9 +1,9 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, memo } from 'react';
 import { Link } from 'react-router-dom';
 import { useSelector } from 'react-redux';
 import { isAdmin as checkIsAdmin } from '../lib/permissions.js';
 import { selectWishlistCount } from '../store/selectors.js';
-import { useChat } from '../context/ChatContext.jsx';
+import { useChat } from '../context/chatContextState.js';
 import { useCart } from '../context/cartContextState.js';
 import { formatNotificationTime } from '../lib/accountStorage.js';
 import { useSearchAutocomplete } from '../hooks/useSearchAutocomplete.js';
@@ -11,7 +11,7 @@ import SearchSuggestions from './SearchSuggestions.jsx';
 import ListingImage from './ListingImage.jsx';
 import MeetupReviewModal from './MeetupReviewModal.jsx';
 
-export default function Navbar({
+const Navbar = memo(function Navbar({
   handleGoToLogin,
   searchQuery,
   setSearchQuery,
@@ -954,4 +954,6 @@ export default function Navbar({
     />
     </>
   );
-}
+});
+
+export default Navbar;

@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
-import { useAuth } from './AuthContext.jsx';
+import { useAuth } from './authContextState.js';
 import { useToast } from '../hooks/useToast.js';
 import { CartContext } from './cartContextState.js';
 import { selectAllListings, selectListingsStatus } from '../store/selectors.js';
@@ -349,28 +349,49 @@ export function CartProvider({ children }) {
     setIsMeetupReviewOpen(false);
   }, []);
 
+  const cartContextValue = useMemo(
+    () => ({
+      cartItems,
+      eligibleCartItems,
+      cartSubtotal,
+      isCartSyncing: listingsStatus === 'loading' || listingsStatus === 'idle',
+      notifications: notifStore.entries,
+      adminAlert,
+      setAdminAlert,
+      hideAdminAlert,
+      handleAddToCart,
+      handleRemoveFromCart,
+      isMeetupReviewOpen,
+      openMeetupReview,
+      closeMeetupReview,
+      addNotification,
+      handleMarkAllNotificationsRead,
+      handleMarkNotificationRead,
+      handleClearNotifications
+    }),
+    [
+      cartItems,
+      eligibleCartItems,
+      cartSubtotal,
+      listingsStatus,
+      notifStore.entries,
+      adminAlert,
+      setAdminAlert,
+      hideAdminAlert,
+      handleAddToCart,
+      handleRemoveFromCart,
+      isMeetupReviewOpen,
+      openMeetupReview,
+      closeMeetupReview,
+      addNotification,
+      handleMarkAllNotificationsRead,
+      handleMarkNotificationRead,
+      handleClearNotifications
+    ]
+  );
+
   return (
-    <CartContext.Provider
-      value={{
-        cartItems,
-        eligibleCartItems,
-        cartSubtotal,
-        isCartSyncing: listingsStatus === 'loading' || listingsStatus === 'idle',
-        notifications: notifStore.entries,
-        adminAlert,
-        setAdminAlert,
-        hideAdminAlert,
-        handleAddToCart,
-        handleRemoveFromCart,
-        isMeetupReviewOpen,
-        openMeetupReview,
-        closeMeetupReview,
-        addNotification,
-        handleMarkAllNotificationsRead,
-        handleMarkNotificationRead,
-        handleClearNotifications
-      }}
-    >
+    <CartContext.Provider value={cartContextValue}>
       {children}
     </CartContext.Provider>
   );

@@ -1,9 +1,8 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { authApi } from '../api/authApi.js';
 import { SEEDED_USERS } from '../lib/mockUsers.js';
 import { isAdmin as checkIsAdmin } from '../lib/permissions.js';
-
-const AuthContext = createContext(null);
+import { AuthContext } from './authContextState.js';
 
 export function AuthProvider({ children }) {
   // First check localStorage session, then URL query param for quick debug, or null
@@ -24,7 +23,10 @@ export function AuthProvider({ children }) {
           if (match) return match;
         }
       }
-    } catch (_e) {}
+      // Swallow corrupted localStorage JSON gracefully
+    } catch {
+      // Ignore storage access errors
+    }
     return null;
   });
 
@@ -42,7 +44,7 @@ export function AuthProvider({ children }) {
     };
   }, []);
 
-  const login = async (credentialsOrUser) => {
+  const login = useCallback(async (credentialsOrUser) => {
     setLoading(true);
     try {
       // If full user object passed directly (e.g. from Google SSO or seed user)
@@ -58,9 +60,9 @@ export function AuthProvider({ children }) {
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
-  const register = async (userData) => {
+  const register = useCallback(async (userData) => {
     setLoading(true);
     try {
       const res = await authApi.register(userData);
@@ -69,9 +71,9 @@ export function AuthProvider({ children }) {
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
-  const logout = async () => {
+  const logout = useCallback(async () => {
     setLoading(true);
     try {
       await authApi.logout();
@@ -79,46 +81,44 @@ export function AuthProvider({ children }) {
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
-  const switchAccount = (accountKey) => {
-    if (accountKey === 'guest' || accountKey === null) {
-      logout();
-      return;
-    }
-    const found = SEEDED_USERS.find(
-      (u) => u.id === accountKey || u.email === accountKey
-    );
-    if (found) {
-      const { password: _p, ...safeFound } = found;
-      authApi.setCurrentUser(safeFound);
-      setUser(safeFound);
-    }
-  };
+  const switchAccount = useCallback(
+    (accountKey) => {
+      if (accountKey === 'guest' || accountKey === null) {
+        logout();
+        return;
+      }
+      const found = SEEDED_USERS.find(
+        (u) => u.id === accountKey || u.email === accountKey
+      );
+      if (found) {
+        const { password: _p, ...safeFound } = found;
+        authApi.setCurrentUser(safeFound);
+        setUser(safeFound);
+      }
+    },
+    [logout]
+  );
+
+  const authValue = useMemo(
+    () => ({
+      user,
+      loading,
+      role: user?.role || 'guest',
+      isAdmin: checkIsAdmin(user),
+      login,
+      register,
+      logout,
+      switchAccount,
+      seededUsers: SEEDED_USERS
+    }),
+    [user, loading, login, register, logout, switchAccount]
+  );
 
   return (
-    <AuthContext.Provider
-      value={{
-        user,
-        loading,
-        role: user?.role || 'guest',
-        isAdmin: checkIsAdmin(user),
-        login,
-        register,
-        logout,
-        switchAccount,
-        seededUsers: SEEDED_USERS
-      }}
-    >
+    <AuthContext.Provider value={authValue}>
       {children}
     </AuthContext.Provider>
   );
-}
-
-export function useAuth() {
-  const ctx = useContext(AuthContext);
-  if (!ctx) {
-    throw new Error('useAuth must be used within an AuthProvider');
-  }
-  return ctx;
 }

@@ -1,11 +1,13 @@
-import React from 'react';
+import React, { memo, useCallback, useMemo } from 'react';
 import ListingCard from './ListingCard.jsx';
 import Pagination from './Pagination.jsx';
 import MarketplaceFilters from './MarketplaceFilters.jsx';
 import SortControl from './SortControl.jsx';
 import AppliedFilterChips from './AppliedFilterChips.jsx';
 
-export default function ListingGrid({
+const PAGE_SIZE = 25;
+
+const ListingGrid = memo(function ListingGrid({
   filteredProducts,
   totalAvailableCount = 0,
   listingsStatus = 'succeeded',
@@ -49,12 +51,16 @@ export default function ListingGrid({
   onToggleSoldClick,
   onOpenListing
 }) {
-  const PAGE_SIZE = 25;
+  const activePage = Math.min(Math.max(1, currentPage), Math.max(1, Math.ceil(filteredProducts.length / PAGE_SIZE)));
+  const paginatedProducts = useMemo(() => {
+    const startIndex = (activePage - 1) * PAGE_SIZE;
+    return filteredProducts.slice(startIndex, startIndex + PAGE_SIZE);
+  }, [filteredProducts, activePage]);
 
-  const totalPages = Math.max(1, Math.ceil(filteredProducts.length / PAGE_SIZE));
-  const activePage = Math.min(Math.max(1, currentPage), totalPages);
-  const startIndex = (activePage - 1) * PAGE_SIZE;
-  const paginatedProducts = filteredProducts.slice(startIndex, startIndex + PAGE_SIZE);
+  const handleSelectPhoto = useCallback(
+    (id, idx) => setCardPhotoIndex((prev) => ({ ...prev, [id]: idx })),
+    [setCardPhotoIndex]
+  );
 
   const activeFilterCount =
     (selectedCategory !== 'All' ? 1 : 0) +
@@ -273,16 +279,17 @@ export default function ListingGrid({
       ) : (
         <>
           <div className="unimart-products-grid">
-            {paginatedProducts.map((item) => (
+            {paginatedProducts.map((item, idx) => (
               <ListingCard
                 key={item.id}
                 item={item}
                 user={user}
                 catalogTab={catalogTab}
+                eagerImage={idx < 4}
                 photoIndex={cardPhotoIndex[item.id] || 0}
                 onPrevPhoto={handlePrevPhoto}
                 onNextPhoto={handleNextPhoto}
-                onSelectPhoto={(id, idx) => setCardPhotoIndex((prev) => ({ ...prev, [id]: idx }))}
+                onSelectPhoto={handleSelectPhoto}
                 onWishlistClick={handleWishlistClick}
                 onChatClick={handleChatClick}
                 onBuyClick={handleBuyClick}
@@ -307,4 +314,6 @@ export default function ListingGrid({
       )}
     </>
   );
-}
+});
+
+export default ListingGrid;

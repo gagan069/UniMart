@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { memo } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useSelector } from 'react-redux';
 import { canManageListing, isAdmin as checkIsAdmin } from '../lib/permissions.js';
@@ -7,11 +7,12 @@ import { CATEGORY_THEME_MAP, resolveCategoryId, getDisplaySellerName, isUserList
 import { selectIsWishlisted, selectWishlistPendingIds } from '../store/selectors.js';
 import ListingImage from './ListingImage.jsx';
 
-export default function ListingCard({
+const ListingCard = memo(function ListingCard({
   item,
   user,
   catalogTab,
   photoIndex = 0,
+  eagerImage = false,
   onPrevPhoto,
   onNextPhoto,
   onSelectPhoto,
@@ -75,6 +76,8 @@ export default function ListingCard({
               alt={item.title}
               fallbackIcon={item.icon || 'sell'}
               iconSize={40}
+              loading={eagerImage ? 'eager' : 'lazy'}
+              fetchPriority={eagerImage ? 'high' : undefined}
             />
             <div className="unimart-category-translucent-tint"></div>
             <div className="unimart-card-glow-border"></div>
@@ -408,4 +411,6 @@ export default function ListingCard({
       </div>
     </div>
   );
-}
+});
+
+export default ListingCard;

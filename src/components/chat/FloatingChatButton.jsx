@@ -1,5 +1,5 @@
 import React from 'react';
-import { useChat } from '../../context/ChatContext.jsx';
+import { useChat } from '../../context/chatContextState.js';
 import './Chat.css';
 
 export default function FloatingChatButton() {

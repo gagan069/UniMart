@@ -1,15 +1,36 @@
-import React from "react";
+import React, { lazy, Suspense } from "react";
 import { Routes, Route, Navigate, useNavigate } from "react-router-dom";
-import LoginPage from "./LoginPage.jsx";
-import Dashboard from "./Dashboard.jsx";
-import AdminPage from "./pages/AdminPage.jsx";
-import ListingDetailsPage from "./pages/ListingDetailsPage.jsx";
-import SavedPage from "./pages/SavedPage.jsx";
 import Layout from "./layouts/Layout.jsx";
-import NotFound from "./pages/NotFound.jsx";
-import { useAuth } from "./context/AuthContext.jsx";
+import { useAuth } from "./context/authContextState.js";
 import { isAdmin } from "./lib/permissions.js";
-import { savePendingAuthIntent } from "./lib/pendingAuthIntent.js";
+
+const LoginPage = lazy(() => import("./LoginPage.jsx"));
+const Dashboard = lazy(() => import("./Dashboard.jsx"));
+const AdminPage = lazy(() => import("./pages/AdminPage.jsx"));
+const ListingDetailsPage = lazy(() => import("./pages/ListingDetailsPage.jsx"));
+const SavedPage = lazy(() => import("./pages/SavedPage.jsx"));
+const NotFound = lazy(() => import("./pages/NotFound.jsx"));
+
+function RouteFallback() {
+  return (
+    <div
+      className="d-flex align-items-center justify-content-center"
+      style={{ minHeight: "60vh", padding: "2rem" }}
+      role="status"
+      aria-live="polite"
+      aria-label="Loading page"
+    >
+      <div className="d-flex align-items-center gap-2 text-muted small fw-medium">
+        <div
+          className="spinner-border spinner-border-sm"
+          style={{ color: "var(--unimart-maroon, #70182c)" }}
+          aria-hidden="true"
+        />
+        <span>Loading UNIMART...</span>
+      </div>
+    </div>
+  );
+}
 
 function ProtectedAdminRoute({ children }) {
   const { user } = useAuth();
@@ -28,8 +49,13 @@ function ProtectedAdminRoute({ children }) {
 function ProtectedAuthRoute({ children, targetPath = "/saved" }) {
   const { user } = useAuth();
   if (!user) {
-    savePendingAuthIntent({ returnTo: targetPath });
-    return <Navigate to="/login" replace state={{ from: targetPath }} />;
+    return (
+      <Navigate
+        to="/login"
+        replace
+        state={{ from: targetPath, saveReturnIntent: targetPath }}
+      />
+    );
   }
   return children;
 }
@@ -38,44 +64,46 @@ function App() {
   const navigate = useNavigate();
 
   return (
-    <Routes>
-      <Route
-        path="/login"
-        element={<LoginPage onGoToDashboard={() => navigate("/")} />}
-      />
-      <Route
-        path="/register"
-        element={
-          <LoginPage
-            initialMode="register"
-            initialPage={2}
-            autoOpenModal={true}
-            onGoToDashboard={() => navigate("/")}
+    <Suspense fallback={<RouteFallback />}>
+      <Routes>
+        <Route
+          path="/login"
+          element={<LoginPage onGoToDashboard={() => navigate("/")} />}
+        />
+        <Route
+          path="/register"
+          element={
+            <LoginPage
+              initialMode="register"
+              initialPage={2}
+              autoOpenModal={true}
+              onGoToDashboard={() => navigate("/")}
+            />
+          }
+        />
+        <Route path="/" element={<Layout />}>
+          <Route index element={<Dashboard onGoToLogin={() => navigate("/login")} />} />
+          <Route path="listing/:id" element={<ListingDetailsPage />} />
+          <Route
+            path="saved"
+            element={
+              <ProtectedAuthRoute targetPath="/saved">
+                <SavedPage />
+              </ProtectedAuthRoute>
+            }
           />
-        }
-      />
-      <Route path="/" element={<Layout />}>
-        <Route index element={<Dashboard onGoToLogin={() => navigate("/login")} />} />
-        <Route path="listing/:id" element={<ListingDetailsPage />} />
-        <Route
-          path="saved"
-          element={
-            <ProtectedAuthRoute targetPath="/saved">
-              <SavedPage />
-            </ProtectedAuthRoute>
-          }
-        />
-        <Route
-          path="admin"
-          element={
-            <ProtectedAdminRoute>
-              <AdminPage />
-            </ProtectedAdminRoute>
-          }
-        />
-        <Route path="*" element={<NotFound />} />
-      </Route>
-    </Routes>
+          <Route
+            path="admin"
+            element={
+              <ProtectedAdminRoute>
+                <AdminPage />
+              </ProtectedAdminRoute>
+            }
+          />
+          <Route path="*" element={<NotFound />} />
+        </Route>
+      </Routes>
+    </Suspense>
   );
 }
 

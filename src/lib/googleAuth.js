@@ -180,8 +180,8 @@ export async function initializeGoogleId(onSuccess, onError) {
             sub: decoded.sub,
             emailVerified: decoded.email_verified,
           });
-        } else {
-          onError && onError(new Error('Invalid Google credential payload'));
+        } else if (onError) {
+          onError(new Error('Invalid Google credential payload'));
         }
       },
     });

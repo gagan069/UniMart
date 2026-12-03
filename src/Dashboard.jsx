@@ -1,9 +1,9 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, lazy, Suspense } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { useSelector, useDispatch } from 'react-redux';
-import { useTheme } from './context/ThemeContext.jsx';
-import { useAuth } from './context/AuthContext.jsx';
-import { useChat } from './context/ChatContext.jsx';
+import { useTheme } from './context/themeContextState.js';
+import { useAuth } from './context/authContextState.js';
+import { useChat } from './context/chatContextState.js';
 import { useCart } from './context/cartContextState.js';
 import { canManageListing } from './lib/permissions.js';
 import { categories } from './lib/categories.js';
@@ -13,6 +13,9 @@ import {
   deleteListing as deleteListingAction
 } from './store/slices/listingsSlice.js';
 import {
+  selectAllListings,
+  selectListingsStatus,
+  selectListingsError,
   selectVisibleListings,
   selectMyListings,
   selectWishlistItems,
@@ -22,14 +25,9 @@ import { toggleWishlistItem } from './store/slices/wishlistSlice.js';
 import { savePendingAuthIntent, consumePendingAuthIntent } from './lib/pendingAuthIntent.js';
 import { useListingForm } from './hooks/useListingForm.js';
 import ToastAlert from './components/ToastAlert.jsx';
-import CampusInfoModal from './components/CampusInfoModal.jsx';
 
 import {
-  CONDITION_OPTIONS,
-  MEETUP_OPTIONS,
-  CATEGORY_THEME_MAP,
   resolveCategoryId,
-  getDisplaySellerName,
   isUserListingOwner
 } from './lib/constants.js';
 import {
@@ -45,20 +43,21 @@ import Navbar from './components/Navbar.jsx';
 import CategoryBar from './components/CategoryBar.jsx';
 import SpotlightCard from './components/SpotlightCard.jsx';
 import ListingGrid from './components/ListingGrid.jsx';
-import SellListingModal from './components/SellListingModal/SellListingModal.jsx';
+import CampusInfoModal from './components/CampusInfoModal.jsx';
 import FloatingChatButton from './components/chat/FloatingChatButton.jsx';
-import ChatModal from './components/chat/ChatModal.jsx';
 import './Dashboard.css';
 
-// Re-export constants and helpers for backward compatibility
-export {
-  CONDITION_OPTIONS,
-  MEETUP_OPTIONS,
-  CATEGORY_THEME_MAP,
-  resolveCategoryId,
-  getDisplaySellerName,
-  isUserListingOwner
-};
+const SellListingModal = lazy(() => import('./components/SellListingModal/SellListingModal.jsx'));
+const ChatModal = lazy(() => import('./components/chat/ChatModal.jsx'));
+
+const CATEGORY_DEFS = [
+  { key: 'All', name: 'All Categories', icon: 'apps' },
+  ...categories.map((c) => ({
+    key: c.id,
+    name: c.name,
+    icon: c.icon
+  }))
+];
 
 export default function Dashboard({ onGoToLogin }) {
   const { theme, toggleTheme } = useTheme();
@@ -67,7 +66,7 @@ export default function Dashboard({ onGoToLogin }) {
   const location = useLocation();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
-  const { openChatWithItem, closeChat } = useChat();
+  const { openChatWithItem, closeChat, isOpen: isChatOpen, isMinimized: isChatMinimized } = useChat();
   const {
     adminAlert,
     setAdminAlert,
@@ -78,6 +77,11 @@ export default function Dashboard({ onGoToLogin }) {
 
   const [cardPhotoIndex, setCardPhotoIndex] = useState({});
   const [infoTopic, setInfoTopic] = useState(null);
+  const [hasLoadedChat, setHasLoadedChat] = useState(false);
+
+  if (isChatOpen && !isChatMinimized && !hasLoadedChat) {
+    setHasLoadedChat(true);
+  }
 
   const browseState = useMemo(
     () => parseBrowseParams(searchParams.toString()),
@@ -163,19 +167,19 @@ export default function Dashboard({ onGoToLogin }) {
     [updateBrowseState]
   );
 
-  const handleSearchSubmit = () => {
+  const handleSearchSubmit = useCallback(() => {
     const catalogEl = document.querySelector('.unimart-subnav') || document.querySelector('.unimart-hero-grid');
     if (catalogEl) {
       catalogEl.scrollIntoView({ behavior: 'smooth' });
     }
-  };
+  }, []);
 
-  // Listings & wishlist from Redux store using centralized selectors
+  // Listings & wishlist from Redux store using centralized memoized selectors
   const visibleListings = useSelector(selectVisibleListings(user));
   const myListings = useSelector(selectMyListings(user?.id));
-  const rawListings = useSelector((state) => state.listings.items);
-  const listingsStatus = useSelector((state) => state.listings.status);
-  const listingsError = useSelector((state) => state.listings.error);
+  const rawListings = useSelector(selectAllListings);
+  const listingsStatus = useSelector(selectListingsStatus);
+  const listingsError = useSelector(selectListingsError);
   const wishlistIds = useSelector(selectWishlistItems);
   const wishlistStatus = useSelector(selectWishlistStatus);
 
@@ -205,10 +209,10 @@ export default function Dashboard({ onGoToLogin }) {
     return listingForm.openSellModal();
   }, [user, redirectGuestToLogin, listingForm]);
 
-  const handleGoToLogin = () => {
+  const handleGoToLogin = useCallback(() => {
     if (closeChat) closeChat();
     if (onGoToLogin) onGoToLogin();
-  };
+  }, [closeChat, onGoToLogin]);
 
   const handleOpenListing = useCallback(
     (item) => {
@@ -329,36 +333,53 @@ export default function Dashboard({ onGoToLogin }) {
   }, [location.state, setAdminAlert]);
 
   // Photo carousel navigation on individual cards
-  const handlePrevPhoto = (e, itemId, totalPhotos) => {
+  const handlePrevPhoto = useCallback((e, itemId, totalPhotos) => {
     if (e) e.stopPropagation();
     setCardPhotoIndex((prev) => ({
       ...prev,
       [itemId]: ((prev[itemId] || 0) - 1 + totalPhotos) % totalPhotos
     }));
-  };
+  }, []);
 
-  const handleNextPhoto = (e, itemId, totalPhotos) => {
+  const handleNextPhoto = useCallback((e, itemId, totalPhotos) => {
     if (e) e.stopPropagation();
     setCardPhotoIndex((prev) => ({
       ...prev,
       [itemId]: ((prev[itemId] || 0) + 1) % totalPhotos
     }));
-  };
-
-  // Category filter definitions derived from categories.js
-  const categoryDefs = [
-    { key: 'All', name: 'All Categories', icon: 'apps' },
-    ...categories.map((c) => ({
-      key: c.id,
-      name: c.name,
-      icon: c.icon
-    }))
-  ];
+  }, []);
 
   // Active pool of products scoped by catalog tab ('all' vs 'my')
-  const activeScopedProducts = catalogTab === 'my' && user ? myListings : visibleListings;
+  const activeScopedProducts = useMemo(
+    () => (catalogTab === 'my' && user ? myListings : visibleListings),
+    [catalogTab, user, myListings, visibleListings]
+  );
   const myListingsCount = myListings.length;
-  const pendingCount = activeScopedProducts.filter((item) => item.status === 'pending').length;
+
+  const { pendingCount, categoryCounts } = useMemo(() => {
+    let pending = 0;
+    const counts = new Map();
+    for (const cat of categories) {
+      counts.set(cat.id, 0);
+    }
+
+    for (const item of activeScopedProducts) {
+      if (item.status === 'pending') pending += 1;
+      const itemCatId = resolveCategoryId(item);
+      if (itemCatId && counts.has(itemCatId)) {
+        counts.set(itemCatId, counts.get(itemCatId) + 1);
+      } else {
+        const matchedCat = categories.find(
+          (c) => item.category === c.id || item.category === c.name
+        );
+        if (matchedCat) {
+          counts.set(matchedCat.id, (counts.get(matchedCat.id) || 0) + 1);
+        }
+      }
+    }
+
+    return { pendingCount: pending, categoryCounts: counts };
+  }, [activeScopedProducts]);
 
   const availableConditions = useMemo(
     () => getAvailableConditions(activeScopedProducts),
@@ -370,16 +391,14 @@ export default function Dashboard({ onGoToLogin }) {
     [activeScopedProducts]
   );
 
-  const getCategoryCount = (key) => {
-    if (key === 'All') return `${activeScopedProducts.length} items`;
-    if (key === 'Pending') return `${pendingCount} items`;
-    const count = activeScopedProducts.filter((item) => {
-      const itemCatId = resolveCategoryId(item);
-      const catObj = categories.find((c) => c.id === key);
-      return itemCatId === key || item.category === key || (catObj && item.category === catObj.name);
-    }).length;
-    return `${count} items`;
-  };
+  const getCategoryCount = useCallback(
+    (key) => {
+      if (key === 'All') return `${activeScopedProducts.length} items`;
+      if (key === 'Pending') return `${pendingCount} items`;
+      return `${categoryCounts.get(key) || 0} items`;
+    },
+    [activeScopedProducts.length, pendingCount, categoryCounts]
+  );
 
   // Dynamic filtering & deterministic sorting over complete visible pool before pagination
   const filteredProducts = useMemo(() => {
@@ -403,101 +422,124 @@ export default function Dashboard({ onGoToLogin }) {
     sortBy
   ]);
 
-  const handleDeleteListingClick = (e, item) => {
-    if (e) e.stopPropagation();
-    if (!canManageListing(user, item)) return;
+  const handleDeleteListingClick = useCallback(
+    (e, item) => {
+      if (e) e.stopPropagation();
+      if (!canManageListing(user, item)) return;
 
-    const confirmed = window.confirm(`Delete '${item.title}'? This can't be undone.`);
-    if (!confirmed) return;
+      const confirmed = window.confirm(`Delete '${item.title}'? This can't be undone.`);
+      if (!confirmed) return;
 
-    dispatch(deleteListingAction({ id: item.id, currentUser: user }));
-    addNotification?.({
-      eventKey: `delete_${item.id}_${Date.now()}`,
-      title: 'Listing Removed',
-      desc: `"${item.title}" was deleted from your listings.`,
-      icon: 'delete'
-    });
-    setAdminAlert({
-      type: 'success',
-      text: 'Listing deleted'
-    });
-    setTimeout(() => setAdminAlert(null), 3500);
-  };
-
-  const handleToggleSoldClick = (e, item) => {
-    if (e) e.stopPropagation();
-    if (!canManageListing(user, item)) return;
-    const nextStatus = item.status === 'sold' ? 'approved' : 'sold';
-    dispatch(
-      updateListingAction({
-        id: item.id,
-        updates: { status: nextStatus },
-        currentUser: user
-      })
-    );
-    addNotification?.({
-      eventKey: `status_${item.id}_${nextStatus}_${Date.now()}`,
-      title: nextStatus === 'sold' ? 'Listing Marked as Sold' : 'Listing Relisted',
-      desc:
-        nextStatus === 'sold'
-          ? `"${item.title}" is now marked as Sold.`
-          : `"${item.title}" is available in the catalog again.`,
-      icon: nextStatus === 'sold' ? 'sell' : 'check_circle',
-      listingId: String(item.id),
-      linkTo: `/listing/${item.id}`
-    });
-    setAdminAlert({
-      type: 'success',
-      text: nextStatus === 'sold' ? `"${item.title}" marked as Sold.` : `"${item.title}" marked as Available.`
-    });
-    setTimeout(() => setAdminAlert(null), 3000);
-  };
-
-  const handleWishlistClick = async (e, item) => {
-    if (e) e.stopPropagation();
-    if (!user) {
-      redirectGuestToLogin({ type: 'save', listingId: item?.id });
-      return;
-    }
-    if (!item) return;
-
-    const actionResult = await dispatch(toggleWishlistItem({ userId: user.id, listingId: item.id }));
-    if (toggleWishlistItem.fulfilled.match(actionResult)) {
-      const saved = actionResult.payload?.saved;
-      setAdminAlert({
-        type: saved ? 'success' : 'info',
-        text: saved ? `Saved "${item.title}" to your wishlist.` : `Removed "${item.title}" from Saved Items.`
+      dispatch(deleteListingAction({ id: item.id, currentUser: user }));
+      addNotification?.({
+        eventKey: `delete_${item.id}_${Date.now()}`,
+        title: 'Listing Removed',
+        desc: `"${item.title}" was deleted from your listings.`,
+        icon: 'delete'
       });
-      setTimeout(() => setAdminAlert(null), 2500);
-    }
-  };
-
-  const handleChatClick = (e, item) => {
-    if (e) e.stopPropagation();
-    if (!item) return;
-    if (!user) {
-      redirectGuestToLogin({ type: 'open_chat', listingId: item.id });
-      return;
-    }
-    if (isUserListingOwner(item, user)) {
       setAdminAlert({
-        type: 'info',
-        text: 'This is your own listing! You can manage it under "My Listings".'
+        type: 'success',
+        text: 'Listing deleted'
       });
-      return;
-    }
-    openChatWithItem(item);
-  };
+      setTimeout(() => setAdminAlert(null), 3500);
+    },
+    [user, dispatch, addNotification, setAdminAlert]
+  );
 
-  const handleBuyClick = (e, item) => {
-    if (e) e.stopPropagation();
-    if (!item) return;
+  const handleToggleSoldClick = useCallback(
+    (e, item) => {
+      if (e) e.stopPropagation();
+      if (!canManageListing(user, item)) return;
+      const nextStatus = item.status === 'sold' ? 'approved' : 'sold';
+      dispatch(
+        updateListingAction({
+          id: item.id,
+          updates: { status: nextStatus },
+          currentUser: user
+        })
+      );
+      addNotification?.({
+        eventKey: `status_${item.id}_${nextStatus}_${Date.now()}`,
+        title: nextStatus === 'sold' ? 'Listing Marked as Sold' : 'Listing Relisted',
+        desc:
+          nextStatus === 'sold'
+            ? `"${item.title}" is now marked as Sold.`
+            : `"${item.title}" is available in the catalog again.`,
+        icon: nextStatus === 'sold' ? 'sell' : 'check_circle',
+        listingId: String(item.id),
+        linkTo: `/listing/${item.id}`
+      });
+      setAdminAlert({
+        type: 'success',
+        text: nextStatus === 'sold' ? `"${item.title}" marked as Sold.` : `"${item.title}" marked as Available.`
+      });
+      setTimeout(() => setAdminAlert(null), 3000);
+    },
+    [user, dispatch, addNotification, setAdminAlert]
+  );
+
+  const handleWishlistClick = useCallback(
+    async (e, item) => {
+      if (e) e.stopPropagation();
+      if (!user) {
+        redirectGuestToLogin({ type: 'save', listingId: item?.id });
+        return;
+      }
+      if (!item) return;
+
+      const actionResult = await dispatch(toggleWishlistItem({ userId: user.id, listingId: item.id }));
+      if (toggleWishlistItem.fulfilled.match(actionResult)) {
+        const saved = actionResult.payload?.saved;
+        setAdminAlert({
+          type: saved ? 'success' : 'info',
+          text: saved ? `Saved "${item.title}" to your wishlist.` : `Removed "${item.title}" from Saved Items.`
+        });
+        setTimeout(() => setAdminAlert(null), 2500);
+      }
+    },
+    [user, redirectGuestToLogin, dispatch, setAdminAlert]
+  );
+
+  const handleChatClick = useCallback(
+    (e, item) => {
+      if (e) e.stopPropagation();
+      if (!item) return;
+      if (!user) {
+        redirectGuestToLogin({ type: 'open_chat', listingId: item.id });
+        return;
+      }
+      if (isUserListingOwner(item, user)) {
+        setAdminAlert({
+          type: 'info',
+          text: 'This is your own listing! You can manage it under "My Listings".'
+        });
+        return;
+      }
+      openChatWithItem(item);
+    },
+    [user, redirectGuestToLogin, setAdminAlert, openChatWithItem]
+  );
+
+  const handleBuyClick = useCallback(
+    (e, item) => {
+      if (e) e.stopPropagation();
+      if (!item) return;
+      if (!user) {
+        redirectGuestToLogin({ type: 'add_to_cart', listingId: item.id });
+        return;
+      }
+      handleAddToCart(item);
+    },
+    [user, redirectGuestToLogin, handleAddToCart]
+  );
+
+  const handleSavedClick = useCallback(() => {
     if (!user) {
-      redirectGuestToLogin({ type: 'add_to_cart', listingId: item.id });
+      redirectGuestToLogin(null, '/saved');
       return;
     }
-    handleAddToCart(item);
-  };
+    navigate('/saved');
+  }, [user, redirectGuestToLogin, navigate]);
 
   const selectedCategoryObj = categories.find((c) => c.id === listingForm.formData.category_id);
   const isBooksCategory = selectedCategoryObj?.name === 'Books & Notes' || selectedCategoryObj?.id === 'books-notes';
@@ -516,13 +558,7 @@ export default function Dashboard({ onGoToLogin }) {
         onNavigateToListing={handleOpenListing}
         handleSellClick={handleSellClickWithAuth}
         onSearchSubmit={handleSearchSubmit}
-        onSavedClick={() => {
-          if (!user) {
-            redirectGuestToLogin(null, '/saved');
-            return;
-          }
-          navigate('/saved');
-        }}
+        onSavedClick={handleSavedClick}
         catalogTab={catalogTab}
         setCatalogTab={setCatalogTab}
         theme={theme}
@@ -537,7 +573,7 @@ export default function Dashboard({ onGoToLogin }) {
       <CategoryBar
         searchQuery={searchQuery}
         setSearchQuery={setSearchQuery}
-        categoryDefs={categoryDefs}
+        categoryDefs={CATEGORY_DEFS}
         selectedCategory={selectedCategory}
         setSelectedCategory={setSelectedCategory}
         getCategoryCount={getCategoryCount}
@@ -694,42 +730,46 @@ export default function Dashboard({ onGoToLogin }) {
       </main>
 
       {/* Sell Item Modal */}
-      <SellListingModal
-        isOpen={listingForm.isSellModalOpen}
-        onClose={listingForm.closeSellModal}
-        isEditing={listingForm.isEditing}
-        currentStep={listingForm.currentStep}
-        setCurrentStep={listingForm.setCurrentStep}
-        isPublishedSuccess={listingForm.isPublishedSuccess}
-        setIsPublishedSuccess={listingForm.setIsPublishedSuccess}
-        editResultType={listingForm.editResultType}
-        formData={listingForm.formData}
-        setFormData={listingForm.setFormData}
-        formErrors={listingForm.formErrors}
-        categories={categories}
-        selectedCategoryObj={selectedCategoryObj}
-        isBooksCategory={isBooksCategory}
-        handleFieldChange={listingForm.handleFieldChange}
-        handleCategoryChange={listingForm.handleCategoryChange}
-        handleBlur={listingForm.handleBlur}
-        handleNextStep={listingForm.handleNextStep}
-        conditionDropdownRef={listingForm.conditionDropdownRef}
-        isConditionOpen={listingForm.isConditionOpen}
-        setIsConditionOpen={listingForm.setIsConditionOpen}
-        handleSelectCondition={listingForm.handleSelectCondition}
-        handleMeetupChange={listingForm.handleMeetupChange}
-        resetForm={listingForm.resetForm}
-        fileInputRef={listingForm.fileInputRef}
-        handlePhotoFiles={listingForm.handlePhotoFiles}
-        isDragging={listingForm.isDragging}
-        setIsDragging={listingForm.setIsDragging}
-        handleAddSamplePhoto={listingForm.handleAddSamplePhoto}
-        handleMovePhoto={listingForm.handleMovePhoto}
-        handleRemovePhoto={listingForm.handleRemovePhoto}
-        handlePublishListing={listingForm.handlePublishListing}
-        isSubmitting={listingForm.isSubmitting}
-        submitError={listingForm.submitError}
-      />
+      {listingForm.isSellModalOpen && (
+        <Suspense fallback={null}>
+          <SellListingModal
+            isOpen={listingForm.isSellModalOpen}
+            onClose={listingForm.closeSellModal}
+            isEditing={listingForm.isEditing}
+            currentStep={listingForm.currentStep}
+            setCurrentStep={listingForm.setCurrentStep}
+            isPublishedSuccess={listingForm.isPublishedSuccess}
+            setIsPublishedSuccess={listingForm.setIsPublishedSuccess}
+            editResultType={listingForm.editResultType}
+            formData={listingForm.formData}
+            setFormData={listingForm.setFormData}
+            formErrors={listingForm.formErrors}
+            categories={categories}
+            selectedCategoryObj={selectedCategoryObj}
+            isBooksCategory={isBooksCategory}
+            handleFieldChange={listingForm.handleFieldChange}
+            handleCategoryChange={listingForm.handleCategoryChange}
+            handleBlur={listingForm.handleBlur}
+            handleNextStep={listingForm.handleNextStep}
+            conditionDropdownRef={listingForm.conditionDropdownRef}
+            isConditionOpen={listingForm.isConditionOpen}
+            setIsConditionOpen={listingForm.setIsConditionOpen}
+            handleSelectCondition={listingForm.handleSelectCondition}
+            handleMeetupChange={listingForm.handleMeetupChange}
+            resetForm={listingForm.resetForm}
+            fileInputRef={listingForm.fileInputRef}
+            handlePhotoFiles={listingForm.handlePhotoFiles}
+            isDragging={listingForm.isDragging}
+            setIsDragging={listingForm.setIsDragging}
+            handleAddSamplePhoto={listingForm.handleAddSamplePhoto}
+            handleMovePhoto={listingForm.handleMovePhoto}
+            handleRemovePhoto={listingForm.handleRemovePhoto}
+            handlePublishListing={listingForm.handlePublishListing}
+            isSubmitting={listingForm.isSubmitting}
+            submitError={listingForm.submitError}
+          />
+        </Suspense>
+      )}
 
       {/* Footer */}
       <footer className="unimart-dash-footer">
@@ -762,7 +802,11 @@ export default function Dashboard({ onGoToLogin }) {
       <CampusInfoModal topic={infoTopic} onClose={() => setInfoTopic(null)} />
 
       {/* Real-time Campus Marketplace Chat */}
-      <ChatModal />
+      {hasLoadedChat && (
+        <Suspense fallback={null}>
+          <ChatModal />
+        </Suspense>
+      )}
       {/* Hide FloatingChatButton while Sell modal is open so it doesn't obstruct or show above backdrop */}
       {!listingForm.isSellModalOpen && <FloatingChatButton />}
     </div>

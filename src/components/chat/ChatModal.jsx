@@ -1,8 +1,8 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { useSelector } from 'react-redux';
-import { useChat } from '../../context/ChatContext.jsx';
-import { useAuth } from '../../context/AuthContext.jsx';
+import { useChat } from '../../context/chatContextState.js';
+import { useAuth } from '../../context/authContextState.js';
 import { selectAllListings, selectListingsStatus } from '../../store/selectors.js';
 import { canViewListingDetails } from '../../lib/listingUtils.js';
 import ListingImage from '../ListingImage.jsx';
@@ -17,7 +17,6 @@ export default function ChatModal() {
     composerDraft,
     setComposerDraft,
     closeChat,
-    toggleMinimize,
     openConversation,
     sendMessage,
     toggleReaction
@@ -87,11 +86,13 @@ export default function ChatModal() {
   };
 
   // Auto scroll to bottom of chat when new message arrives or conversation changes
+  const activeMessagesCount = activeConversation?.messages?.length || 0;
+  const activeConvId = activeConversation?.id || null;
   useEffect(() => {
-    if (activeConversation && isOpen && !isMinimized) {
+    if (activeConvId && isOpen && !isMinimized) {
       messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
     }
-  }, [activeConversation?.messages, isOpen, isMinimized, activeConversation?.id]);
+  }, [activeMessagesCount, isOpen, isMinimized, activeConvId]);
 
   if (!isOpen || isMinimized) {
     return null;

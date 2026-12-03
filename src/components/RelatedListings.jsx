@@ -1,7 +1,7 @@
-import React, { useState } from 'react';
+import React, { memo, useCallback, useState } from 'react';
 import ListingCard from './ListingCard.jsx';
 
-export default function RelatedListings({
+const RelatedListings = memo(function RelatedListings({
   items = [],
   user,
   onOpenListing,
@@ -11,25 +11,29 @@ export default function RelatedListings({
 }) {
   const [photoIndexMap, setPhotoIndexMap] = useState({});
 
-  if (!Array.isArray(items) || items.length === 0) {
-    return null;
-  }
-
-  const handlePrevPhoto = (e, itemId, totalPhotos) => {
+  const handlePrevPhoto = useCallback((e, itemId, totalPhotos) => {
     if (e) e.stopPropagation();
     setPhotoIndexMap((prev) => ({
       ...prev,
       [itemId]: ((prev[itemId] || 0) - 1 + totalPhotos) % totalPhotos
     }));
-  };
+  }, []);
 
-  const handleNextPhoto = (e, itemId, totalPhotos) => {
+  const handleNextPhoto = useCallback((e, itemId, totalPhotos) => {
     if (e) e.stopPropagation();
     setPhotoIndexMap((prev) => ({
       ...prev,
       [itemId]: ((prev[itemId] || 0) + 1) % totalPhotos
     }));
-  };
+  }, []);
+
+  const handleSelectPhoto = useCallback((id, idx) => {
+    setPhotoIndexMap((prev) => ({ ...prev, [id]: idx }));
+  }, []);
+
+  if (!Array.isArray(items) || items.length === 0) {
+    return null;
+  }
 
   return (
     <section className="unimart-related-section mt-5 pt-4 border-top" aria-label="Related Campus Listings">
@@ -54,7 +58,7 @@ export default function RelatedListings({
             photoIndex={photoIndexMap[relItem.id] || 0}
             onPrevPhoto={handlePrevPhoto}
             onNextPhoto={handleNextPhoto}
-            onSelectPhoto={(id, idx) => setPhotoIndexMap((prev) => ({ ...prev, [id]: idx }))}
+            onSelectPhoto={handleSelectPhoto}
             onWishlistClick={onWishlistClick}
             onChatClick={onChatClick}
             onBuyClick={onBuyClick}
@@ -64,4 +68,6 @@ export default function RelatedListings({
       </div>
     </section>
   );
-}
+});
+
+export default RelatedListings;

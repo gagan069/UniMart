@@ -1,6 +1,8 @@
+import { createSelector } from '@reduxjs/toolkit';
+
 /**
  * UNIMART Redux Selectors
- * Centralized selectors implementing platform visibility and filtering rules.
+ * Centralized memoized selectors implementing platform visibility and filtering rules.
  */
 
 export const selectAllListings = (state) => state.listings.items;
@@ -10,8 +12,10 @@ export const selectListingsError = (state) => state.listings.error;
 /**
  * All pending listings waiting for admin review
  */
-export const selectPendingListings = (state) =>
-  state.listings.items.filter((item) => item.status === 'pending');
+export const selectPendingListings = createSelector(
+  [selectAllListings],
+  (items) => items.filter((item) => item.status === 'pending')
+);
 
 /**
  * Single listing by ID
@@ -19,40 +23,67 @@ export const selectPendingListings = (state) =>
 export const selectListingById = (id) => (state) =>
   state.listings.items.find((item) => String(item.id) === String(id));
 
-/**
- * Listings owned by a specific student
- */
-export const selectMyListings = (userId) => (state) => {
-  if (!userId) return [];
-  return state.listings.items.filter((item) => item.seller_id === userId);
-};
+const myListingsSelectorCache = new Map();
 
 /**
- * Public catalog visibility rule:
+ * Listings owned by a specific student (memoized per userId)
+ */
+export const selectMyListings = (userId) => {
+  const key = userId ? String(userId) : '__guest__';
+  if (!myListingsSelectorCache.has(key)) {
+    if (myListingsSelectorCache.size >= 16) myListingsSelectorCache.clear();
+    myListingsSelectorCache.set(
+      key,
+      createSelector([selectAllListings], (items) => {
+        if (!userId) return [];
+        return items.filter((item) => item.seller_id === userId);
+      })
+    );
+  }
+  return myListingsSelectorCache.get(key);
+};
+
+const visibleListingsSelectorCache = new Map();
+
+/**
+ * Public catalog visibility rule (memoized per user identity + role):
  * - Admin sees all listings (including pending, rejected, sold).
  * - Guests see only approved & reserved listings.
  * - Logged-in students see:
  *     1. All their own listings (with pending/rejected/sold status).
  *     2. Approved & reserved listings from other students.
  */
-export const selectVisibleListings = (user) => (state) => {
-  const items = state.listings.items;
-  if (user?.role === 'admin') {
-    return items;
-  }
-  if (!user) {
-    return items.filter(
-      (item) => item.status === 'approved' || item.status === 'reserved'
+export const selectVisibleListings = (user) => {
+  const userId = user?.id || null;
+  const userRole = user?.role || null;
+  const cacheKey = `${userId || 'guest'}:${userRole || 'none'}`;
+
+  if (!visibleListingsSelectorCache.has(cacheKey)) {
+    if (visibleListingsSelectorCache.size >= 16) visibleListingsSelectorCache.clear();
+    visibleListingsSelectorCache.set(
+      cacheKey,
+      createSelector([selectAllListings], (items) => {
+        if (userRole === 'admin') {
+          return items;
+        }
+        if (!userId) {
+          return items.filter(
+            (item) => item.status === 'approved' || item.status === 'reserved'
+          );
+        }
+        return items.filter((item) => {
+          // Sold items leave the public catalog but stay in My Listings
+          if (item.status === 'sold') return false;
+          // Owner sees all their own pending/approved/rejected listings
+          if (item.seller_id === userId) return true;
+          // For other sellers, only show approved or reserved
+          return item.status === 'approved' || item.status === 'reserved';
+        });
+      })
     );
   }
-  return items.filter((item) => {
-    // Sold items leave the public catalog but stay in My Listings
-    if (item.status === 'sold') return false;
-    // Owner sees all their own pending/approved/rejected listings
-    if (item.seller_id === user.id) return true;
-    // For other sellers, only show approved or reserved
-    return item.status === 'approved' || item.status === 'reserved';
-  });
+
+  return visibleListingsSelectorCache.get(cacheKey);
 };
 
 /**
@@ -60,7 +91,8 @@ export const selectVisibleListings = (user) => (state) => {
  */
 export const selectWishlistItems = (state) => state.wishlist.items;
 export const selectWishlistStatus = (state) => state.wishlist.status;
-export const selectWishlistPendingIds = (state) => state.wishlist.pendingToggleIds || [];
+const EMPTY_PENDING_IDS = [];
+export const selectWishlistPendingIds = (state) => state.wishlist.pendingToggleIds || EMPTY_PENDING_IDS;
 export const selectWishlistCount = (state) => state.wishlist.items.length;
 export const selectIsWishlisted = (id) => (state) =>
   id !== undefined &&

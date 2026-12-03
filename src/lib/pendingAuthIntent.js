@@ -20,9 +20,13 @@ export function sanitizeInternalPath(rawPath, fallback = '/') {
   return trimmed;
 }
 
-export function savePendingAuthIntent({ returnTo = '/', action = null } = {}) {
+export function savePendingAuthIntent({ returnTo = '/', returnFrom = null, action = null } = {}) {
   try {
     const safeReturnTo = sanitizeInternalPath(returnTo, '/');
+    const safeReturnFrom =
+      typeof returnFrom === 'string' && returnFrom.trim()
+        ? sanitizeInternalPath(returnFrom, null)
+        : null;
     let safeAction = null;
     if (action && ALLOWED_ACTION_TYPES.has(action.type)) {
       safeAction = {
@@ -34,6 +38,7 @@ export function savePendingAuthIntent({ returnTo = '/', action = null } = {}) {
       PENDING_INTENT_KEY,
       JSON.stringify({
         returnTo: safeReturnTo,
+        returnFrom: safeReturnFrom,
         action: safeAction,
         createdAt: Date.now()
       })
@@ -55,6 +60,10 @@ export function peekPendingAuthIntent() {
     }
     return {
       returnTo: sanitizeInternalPath(parsed.returnTo, '/'),
+      returnFrom:
+        typeof parsed.returnFrom === 'string' && parsed.returnFrom.trim()
+          ? sanitizeInternalPath(parsed.returnFrom, null)
+          : null,
       action:
         parsed.action && ALLOWED_ACTION_TYPES.has(parsed.action.type)
           ? parsed.action

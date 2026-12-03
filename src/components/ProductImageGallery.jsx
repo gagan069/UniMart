@@ -141,6 +141,8 @@ export default function ProductImageGallery({
             src={currentUrl}
             alt={hasMultiple ? `${title} — photo ${safeIndex + 1} of ${total}` : title}
             className="unimart-gallery-main-img"
+            decoding="async"
+            fetchPriority="high"
             onError={() => handleImageError(currentUrl)}
           />
         )}
@@ -212,6 +214,8 @@ export default function ProductImageGallery({
                   <img
                     src={url}
                     alt={`${title} thumbnail ${idx + 1}`}
+                    loading="lazy"
+                    decoding="async"
                     onError={() => handleImageError(url)}
                   />
                 )}

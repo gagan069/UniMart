@@ -1,11 +1,16 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { useAuth } from './context/AuthContext.jsx';
-import { useTheme } from './context/ThemeContext.jsx';
+import { useAuth } from './context/authContextState.js';
+import { useTheme } from './context/themeContextState.js';
 import { SEEDED_USERS, findUserByCredentials, findUserByEmail, resetUserPassword, registerNewStudent } from './lib/mockUsers.js';
 import { generateOTP, sendOTPEmail } from './lib/emailService.js';
 import { signInWithGoogleOAuth, initializeGoogleId } from './lib/googleAuth.js';
-import { peekPendingAuthIntent, sanitizeInternalPath, clearPendingAuthIntent } from './lib/pendingAuthIntent.js';
+import {
+  peekPendingAuthIntent,
+  savePendingAuthIntent,
+  sanitizeInternalPath,
+  clearPendingAuthIntent
+} from './lib/pendingAuthIntent.js';
 import CampusInfoModal from './components/CampusInfoModal.jsx';
 import './LoginPage.css';
 import welcomeStudentImg from './assets/welcome_student.jpg';
@@ -32,18 +37,33 @@ export default function LoginPage({
   const searchRedirect = new URLSearchParams(location.search).get('redirect');
   const rawRedirect = location.state?.from || searchRedirect || pendingIntent?.returnTo || '/';
   const redirectTarget = sanitizeInternalPath(rawRedirect, '/');
+  const rawReturnFrom = location.state?.returnFrom || pendingIntent?.returnFrom || null;
+  const preservedReturnFrom = rawReturnFrom ? sanitizeInternalPath(rawReturnFrom, null) : null;
 
-  const completeAuthRedirect = (sessionUser) => {
-    const safeDest =
-      redirectTarget.startsWith('/admin') && sessionUser?.role !== 'admin'
-        ? '/'
-        : redirectTarget;
-    if (navigate) {
-      navigate(safeDest, { replace: true });
-    } else if (onGoToDashboard) {
-      onGoToDashboard();
+  useEffect(() => {
+    const saveTarget = location.state?.saveReturnIntent;
+    if (saveTarget && !peekPendingAuthIntent()) {
+      savePendingAuthIntent({ returnTo: saveTarget, returnFrom: preservedReturnFrom });
     }
-  };
+  }, [location.state?.saveReturnIntent, preservedReturnFrom]);
+
+  const completeAuthRedirect = useCallback(
+    (sessionUser) => {
+      const safeDest =
+        redirectTarget.startsWith('/admin') && sessionUser?.role !== 'admin'
+          ? '/'
+          : redirectTarget;
+      if (navigate) {
+        navigate(safeDest, {
+          replace: true,
+          state: preservedReturnFrom ? { from: preservedReturnFrom } : undefined
+        });
+      } else if (onGoToDashboard) {
+        onGoToDashboard();
+      }
+    },
+    [redirectTarget, preservedReturnFrom, navigate, onGoToDashboard]
+  );
 
   // Page 1 = Welcome Screen (Expansive skater artwork)
   // Page 2 = Campus Gateway (Full campus illustration with Login & Register below)
@@ -358,7 +378,10 @@ export default function LoginPage({
         ? '/'
         : redirectTarget;
     if (navigate) {
-      navigate(guestDest, { replace: true });
+      navigate(guestDest, {
+        replace: true,
+        state: preservedReturnFrom && guestDest !== '/' ? { from: preservedReturnFrom } : undefined
+      });
     } else if (onGoToDashboard) {
       onGoToDashboard();
     } else {
@@ -367,45 +390,48 @@ export default function LoginPage({
     }
   };
 
-  const handleGoogleSuccess = (profile) => {
-    const normEmail = (profile.email || '').toLowerCase().trim();
-    const existing = findUserByEmail(normEmail);
-    let sessionUser;
+  const handleGoogleSuccess = useCallback(
+    (profile) => {
+      const normEmail = (profile.email || '').toLowerCase().trim();
+      const existing = findUserByEmail(normEmail);
+      let sessionUser;
 
-    if (existing) {
-      sessionUser = {
-        ...existing,
-        avatar: profile.picture || existing.avatar,
-        name: existing.name || profile.name,
-      };
-    } else {
-      sessionUser = {
-        id: `google_${profile.sub || Date.now()}`,
-        name: profile.name || normEmail.split('@')[0],
-        email: normEmail,
-        studentId: normEmail.split('@')[0].toUpperCase(),
-        role: normEmail.includes('admin') ? 'admin' : 'student',
-        avatar: profile.picture,
-        picture: profile.picture,
-        isGoogleUser: true,
-      };
-      SEEDED_USERS.push(sessionUser);
-    }
+      if (existing) {
+        sessionUser = {
+          ...existing,
+          avatar: profile.picture || existing.avatar,
+          name: existing.name || profile.name,
+        };
+      } else {
+        sessionUser = {
+          id: `google_${profile.sub || Date.now()}`,
+          name: profile.name || normEmail.split('@')[0],
+          email: normEmail,
+          studentId: normEmail.split('@')[0].toUpperCase(),
+          role: normEmail.includes('admin') ? 'admin' : 'student',
+          avatar: profile.picture,
+          picture: profile.picture,
+          isGoogleUser: true,
+        };
+        SEEDED_USERS.push(sessionUser);
+      }
 
-    if (auth?.login) {
-      auth.login(sessionUser);
-    }
+      if (auth?.login) {
+        auth.login(sessionUser);
+      }
 
-    setIsGoogleLoading(false);
-    setAlertInfo({
-      type: 'success',
-      message: `Welcome, ${sessionUser.name}! Signed in via Google (${sessionUser.role.toUpperCase()}). Redirecting...`,
-    });
+      setIsGoogleLoading(false);
+      setAlertInfo({
+        type: 'success',
+        message: `Welcome, ${sessionUser.name}! Signed in via Google (${sessionUser.role.toUpperCase()}). Redirecting...`,
+      });
 
-    setTimeout(() => {
-      completeAuthRedirect(sessionUser);
-    }, 700);
-  };
+      setTimeout(() => {
+        completeAuthRedirect(sessionUser);
+      }, 700);
+    },
+    [auth, completeAuthRedirect]
+  );
 
   const handleGoogleSignIn = async () => {
     setIsGoogleLoading(true);
@@ -428,11 +454,16 @@ export default function LoginPage({
     }
   };
 
+  const handleGoogleSuccessRef = useRef(handleGoogleSuccess);
+  useEffect(() => {
+    handleGoogleSuccessRef.current = handleGoogleSuccess;
+  }, [handleGoogleSuccess]);
+
   useEffect(() => {
     // Initialize Google One Tap / Identity Services in the background
     initializeGoogleId(
       (profile) => {
-        handleGoogleSuccess(profile);
+        handleGoogleSuccessRef.current(profile);
       },
       (err) => {
         console.warn('[UNIMART] Google One Tap info:', err);

@@ -1,5 +1,4 @@
 import { useState, useRef, useEffect, useCallback } from 'react';
-import { compressImage } from '../lib/imageCompressor.js';
 import { categories } from '../lib/categories.js';
 import { canManageListing } from '../lib/permissions.js';
 import {
@@ -301,6 +300,7 @@ export function useListingForm({ user, productList = [], dispatch, setAdminAlert
     }
 
     const filesToLoad = Array.from(files).slice(0, remainingSlots);
+    const { compressImage } = await import('../lib/imageCompressor.js');
     const compressionPromises = filesToLoad.map((file) => compressImage(file));
     const results = await Promise.allSettled(compressionPromises);
 

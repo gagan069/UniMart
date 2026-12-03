@@ -12,6 +12,8 @@ export default function ListingImage({
   fallbackIcon = 'image',
   iconSize = 24,
   loading = 'lazy',
+  decoding = 'async',
+  fetchPriority,
   style
 }) {
   const [failedSrc, setFailedSrc] = useState(null);
@@ -38,6 +40,8 @@ export default function ListingImage({
       alt={alt}
       className={className}
       loading={loading}
+      decoding={decoding}
+      fetchPriority={fetchPriority}
       style={style}
       onError={() => setFailedSrc(src)}
     />

@@ -1,9 +1,9 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState, lazy, Suspense } from 'react';
 import { useParams, useNavigate, useLocation, Link } from 'react-router-dom';
 import { useSelector, useDispatch } from 'react-redux';
-import { useTheme } from '../context/ThemeContext.jsx';
-import { useAuth } from '../context/AuthContext.jsx';
-import { useChat } from '../context/ChatContext.jsx';
+import { useTheme } from '../context/themeContextState.js';
+import { useAuth } from '../context/authContextState.js';
+import { useChat } from '../context/chatContextState.js';
 import { useCart } from '../context/cartContextState.js';
 import { canManageListing, isAdmin as checkIsAdmin } from '../lib/permissions.js';
 import { categories } from '../lib/categories.js';
@@ -24,7 +24,12 @@ import {
   deleteListing as deleteListingAction
 } from '../store/slices/listingsSlice.js';
 import { toggleWishlistItem } from '../store/slices/wishlistSlice.js';
-import { savePendingAuthIntent, consumePendingAuthIntent } from '../lib/pendingAuthIntent.js';
+import {
+  savePendingAuthIntent,
+  consumePendingAuthIntent,
+  peekPendingAuthIntent,
+  sanitizeInternalPath
+} from '../lib/pendingAuthIntent.js';
 import {
   selectListingById,
   selectVisibleListings,
@@ -40,11 +45,12 @@ import Navbar from '../components/Navbar.jsx';
 import ToastAlert from '../components/ToastAlert.jsx';
 import ProductImageGallery from '../components/ProductImageGallery.jsx';
 import RelatedListings from '../components/RelatedListings.jsx';
-import SellListingModal from '../components/SellListingModal/SellListingModal.jsx';
 import FloatingChatButton from '../components/chat/FloatingChatButton.jsx';
-import ChatModal from '../components/chat/ChatModal.jsx';
 import '../Dashboard.css';
 import './ListingDetailsPage.css';
+
+const SellListingModal = lazy(() => import('../components/SellListingModal/SellListingModal.jsx'));
+const ChatModal = lazy(() => import('../components/chat/ChatModal.jsx'));
 
 function formatListedDate(isoString) {
   if (!isoString) return null;
@@ -65,7 +71,7 @@ export default function ListingDetailsPage() {
 
   const { theme, toggleTheme } = useTheme();
   const { user, logout } = useAuth() || {};
-  const { openChatWithItem, closeChat } = useChat();
+  const { openChatWithItem, closeChat, isOpen: isChatOpen, isMinimized: isChatMinimized } = useChat();
   const {
     adminAlert,
     setAdminAlert,
@@ -75,6 +81,11 @@ export default function ListingDetailsPage() {
   } = useCart();
 
   const [navSearchQuery, setNavSearchQuery] = useState('');
+  const [hasLoadedChat, setHasLoadedChat] = useState(false);
+
+  if (isChatOpen && !isChatMinimized && !hasLoadedChat) {
+    setHasLoadedChat(true);
+  }
 
   const item = useSelector(selectListingById(id));
   const rawListings = useSelector(selectAllListings);
@@ -110,13 +121,31 @@ export default function ListingDetailsPage() {
     }
   }, [dispatch, listingsStatus, currentAuthKey, user]);
 
+  const backTarget = sanitizeInternalPath(
+    location.state?.from || peekPendingAuthIntent()?.returnFrom,
+    '/'
+  );
+
   const redirectGuestToLogin = useCallback(
     (action = null, targetPath = `${location.pathname}${location.search}`) => {
       if (closeChat) closeChat();
-      savePendingAuthIntent({ returnTo: targetPath, action });
-      navigate('/login', { state: { from: targetPath } });
+      const preservedFrom =
+        typeof location.state?.from === 'string'
+          ? sanitizeInternalPath(location.state.from, null)
+          : null;
+      savePendingAuthIntent({
+        returnTo: targetPath,
+        returnFrom: preservedFrom,
+        action
+      });
+      navigate('/login', {
+        state: {
+          from: targetPath,
+          returnFrom: preservedFrom
+        }
+      });
     },
-    [closeChat, location.pathname, location.search, navigate]
+    [closeChat, location.pathname, location.search, location.state, navigate]
   );
 
   const handleSellClickWithAuth = useCallback(() => {
@@ -131,8 +160,6 @@ export default function ListingDetailsPage() {
     if (closeChat) closeChat();
     navigate('/login');
   };
-
-  const backTarget = location.state?.from || '/';
 
   const handleBackToMarketplace = () => {
     navigate(backTarget);
@@ -766,44 +793,52 @@ export default function ListingDetailsPage() {
       )}
 
       {/* Sell / Edit Modal when managing own listing */}
-      <SellListingModal
-        isOpen={listingForm.isSellModalOpen}
-        onClose={listingForm.closeSellModal}
-        isEditing={listingForm.isEditing}
-        currentStep={listingForm.currentStep}
-        setCurrentStep={listingForm.setCurrentStep}
-        isPublishedSuccess={listingForm.isPublishedSuccess}
-        setIsPublishedSuccess={listingForm.setIsPublishedSuccess}
-        editResultType={listingForm.editResultType}
-        formData={listingForm.formData}
-        setFormData={listingForm.setFormData}
-        formErrors={listingForm.formErrors}
-        categories={categories}
-        selectedCategoryObj={selectedCategoryObj}
-        isBooksCategory={isBooksCategory}
-        handleFieldChange={listingForm.handleFieldChange}
-        handleCategoryChange={listingForm.handleCategoryChange}
-        handleBlur={listingForm.handleBlur}
-        handleNextStep={listingForm.handleNextStep}
-        conditionDropdownRef={listingForm.conditionDropdownRef}
-        isConditionOpen={listingForm.isConditionOpen}
-        setIsConditionOpen={listingForm.setIsConditionOpen}
-        handleSelectCondition={listingForm.handleSelectCondition}
-        handleMeetupChange={listingForm.handleMeetupChange}
-        resetForm={listingForm.resetForm}
-        fileInputRef={listingForm.fileInputRef}
-        handlePhotoFiles={listingForm.handlePhotoFiles}
-        isDragging={listingForm.isDragging}
-        setIsDragging={listingForm.setIsDragging}
-        handleAddSamplePhoto={listingForm.handleAddSamplePhoto}
-        handleMovePhoto={listingForm.handleMovePhoto}
-        handleRemovePhoto={listingForm.handleRemovePhoto}
-        handlePublishListing={listingForm.handlePublishListing}
-        isSubmitting={listingForm.isSubmitting}
-        submitError={listingForm.submitError}
-      />
+      {listingForm.isSellModalOpen && (
+        <Suspense fallback={null}>
+          <SellListingModal
+            isOpen={listingForm.isSellModalOpen}
+            onClose={listingForm.closeSellModal}
+            isEditing={listingForm.isEditing}
+            currentStep={listingForm.currentStep}
+            setCurrentStep={listingForm.setCurrentStep}
+            isPublishedSuccess={listingForm.isPublishedSuccess}
+            setIsPublishedSuccess={listingForm.setIsPublishedSuccess}
+            editResultType={listingForm.editResultType}
+            formData={listingForm.formData}
+            setFormData={listingForm.setFormData}
+            formErrors={listingForm.formErrors}
+            categories={categories}
+            selectedCategoryObj={selectedCategoryObj}
+            isBooksCategory={isBooksCategory}
+            handleFieldChange={listingForm.handleFieldChange}
+            handleCategoryChange={listingForm.handleCategoryChange}
+            handleBlur={listingForm.handleBlur}
+            handleNextStep={listingForm.handleNextStep}
+            conditionDropdownRef={listingForm.conditionDropdownRef}
+            isConditionOpen={listingForm.isConditionOpen}
+            setIsConditionOpen={listingForm.setIsConditionOpen}
+            handleSelectCondition={listingForm.handleSelectCondition}
+            handleMeetupChange={listingForm.handleMeetupChange}
+            resetForm={listingForm.resetForm}
+            fileInputRef={listingForm.fileInputRef}
+            handlePhotoFiles={listingForm.handlePhotoFiles}
+            isDragging={listingForm.isDragging}
+            setIsDragging={listingForm.setIsDragging}
+            handleAddSamplePhoto={listingForm.handleAddSamplePhoto}
+            handleMovePhoto={listingForm.handleMovePhoto}
+            handleRemovePhoto={listingForm.handleRemovePhoto}
+            handlePublishListing={listingForm.handlePublishListing}
+            isSubmitting={listingForm.isSubmitting}
+            submitError={listingForm.submitError}
+          />
+        </Suspense>
+      )}
 
-      <ChatModal />
+      {hasLoadedChat && (
+        <Suspense fallback={null}>
+          <ChatModal />
+        </Suspense>
+      )}
       {!listingForm.isSellModalOpen && <FloatingChatButton />}
     </div>
   );
