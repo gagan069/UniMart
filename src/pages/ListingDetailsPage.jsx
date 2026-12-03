@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useParams, useNavigate, useLocation, Link } from 'react-router-dom';
 import { useSelector, useDispatch } from 'react-redux';
 import { useTheme } from '../context/ThemeContext.jsx';
@@ -23,12 +23,16 @@ import {
   updateListing as updateListingAction,
   deleteListing as deleteListingAction
 } from '../store/slices/listingsSlice.js';
+import { toggleWishlistItem } from '../store/slices/wishlistSlice.js';
+import { savePendingAuthIntent, consumePendingAuthIntent } from '../lib/pendingAuthIntent.js';
 import {
   selectListingById,
   selectVisibleListings,
   selectListingsStatus,
   selectListingsError,
-  selectAllListings
+  selectAllListings,
+  selectWishlistItems,
+  selectWishlistStatus
 } from '../store/selectors.js';
 import { useListingForm } from '../hooks/useListingForm.js';
 
@@ -63,32 +67,29 @@ export default function ListingDetailsPage() {
   const { user, logout } = useAuth() || {};
   const { openChatWithItem, closeChat } = useChat();
   const {
-    cartItems,
-    notifications,
     adminAlert,
     setAdminAlert,
     hideAdminAlert,
     handleAddToCart,
-    handleUpdateCartQty,
-    handleRemoveFromCart,
-    handleCheckout,
-    handleMarkAllNotificationsRead,
-    handleMarkNotificationRead
+    addNotification
   } = useCart();
 
   const [navSearchQuery, setNavSearchQuery] = useState('');
 
   const item = useSelector(selectListingById(id));
-  const rawListings = useSelector(selectAllListings) || [];
+  const rawListings = useSelector(selectAllListings);
   const visibleListings = useSelector(selectVisibleListings(user));
   const listingsStatus = useSelector(selectListingsStatus);
   const listingsError = useSelector(selectListingsError);
+  const wishlistIds = useSelector(selectWishlistItems);
+  const wishlistStatus = useSelector(selectWishlistStatus);
 
   const listingForm = useListingForm({
     user,
     productList: rawListings,
     dispatch,
-    setAdminAlert
+    setAdminAlert,
+    onNotify: addNotification
   });
 
   // Scroll to top when opening or switching listing details
@@ -108,6 +109,23 @@ export default function ListingDetailsPage() {
       dispatch(fetchListings({ currentUser: user }));
     }
   }, [dispatch, listingsStatus, currentAuthKey, user]);
+
+  const redirectGuestToLogin = useCallback(
+    (action = null, targetPath = `${location.pathname}${location.search}`) => {
+      if (closeChat) closeChat();
+      savePendingAuthIntent({ returnTo: targetPath, action });
+      navigate('/login', { state: { from: targetPath } });
+    },
+    [closeChat, location.pathname, location.search, navigate]
+  );
+
+  const handleSellClickWithAuth = useCallback(() => {
+    if (!user) {
+      redirectGuestToLogin({ type: 'open_sell' });
+      return false;
+    }
+    return listingForm.openSellModal();
+  }, [user, redirectGuestToLogin, listingForm]);
 
   const handleGoToLogin = () => {
     if (closeChat) closeChat();
@@ -136,29 +154,32 @@ export default function ListingDetailsPage() {
     });
   };
 
-  const handleWishlistClick = (e) => {
+  const handleWishlistClick = async (e, targetItem = item) => {
     if (e) e.stopPropagation();
     if (!user) {
-      setAdminAlert({
-        type: 'danger',
-        text: 'Please sign in to add items to your wishlist.'
-      });
+      redirectGuestToLogin({ type: 'save', listingId: targetItem?.id });
       return;
     }
-    setAdminAlert({
-      type: 'success',
-      text: 'Wishlist feature will be available in Phase 6.'
-    });
+    if (!targetItem) return;
+    const actionResult = await dispatch(
+      toggleWishlistItem({ userId: user.id, listingId: targetItem.id })
+    );
+    if (toggleWishlistItem.fulfilled.match(actionResult)) {
+      const saved = actionResult.payload?.saved;
+      setAdminAlert({
+        type: saved ? 'success' : 'info',
+        text: saved
+          ? `Saved "${targetItem.title}" to your wishlist.`
+          : `Removed "${targetItem.title}" from Saved Items.`
+      });
+    }
   };
 
   const handleChatClick = (e, targetItem = item) => {
     if (e) e.stopPropagation();
     if (!targetItem) return;
     if (!user) {
-      setAdminAlert({
-        type: 'danger',
-        text: 'Please sign in to chat with campus sellers.'
-      });
+      redirectGuestToLogin({ type: 'open_chat', listingId: targetItem.id });
       return;
     }
     if (isUserListingOwner(targetItem, user)) {
@@ -174,6 +195,10 @@ export default function ListingDetailsPage() {
   const handleBuyClick = (e, targetItem = item) => {
     if (e) e.stopPropagation();
     if (!targetItem) return;
+    if (!user) {
+      redirectGuestToLogin({ type: 'add_to_cart', listingId: targetItem.id });
+      return;
+    }
     if (targetItem.status === 'sold') {
       setAdminAlert({
         type: 'warning',
@@ -191,6 +216,67 @@ export default function ListingDetailsPage() {
     handleAddToCart(targetItem);
   };
 
+  // Replay pending guest intent after returning from login
+  useEffect(() => {
+    if (!user || listingsStatus !== 'succeeded') return;
+    if (wishlistStatus !== 'succeeded' && wishlistStatus !== 'failed') return;
+
+    const intent = consumePendingAuthIntent();
+    if (!intent?.action) return;
+
+    const { type, listingId } = intent.action;
+    if (type === 'open_sell') {
+      listingForm.openSellModal();
+      return;
+    }
+    const target = listingId
+      ? rawListings.find((l) => String(l.id) === String(listingId))
+      : item;
+    if (!target) return;
+
+    if (type === 'save') {
+      if (wishlistIds.includes(String(target.id))) {
+        setAdminAlert({
+          type: 'info',
+          text: `"${target.title}" is already in your Saved Items.`
+        });
+      } else {
+        dispatch(toggleWishlistItem({ userId: user.id, listingId: target.id }));
+        setAdminAlert({
+          type: 'success',
+          text: `Saved "${target.title}" to your wishlist.`
+        });
+      }
+      return;
+    }
+    if (type === 'add_to_cart') {
+      handleAddToCart(target);
+      return;
+    }
+    if (type === 'open_chat') {
+      if (isUserListingOwner(target, user)) {
+        setAdminAlert({
+          type: 'info',
+          text: 'This is your own listing! You can manage it directly here or under "My Listings".'
+        });
+      } else {
+        openChatWithItem(target);
+      }
+    }
+  }, [
+    user,
+    listingsStatus,
+    wishlistStatus,
+    rawListings,
+    item,
+    wishlistIds,
+    dispatch,
+    handleAddToCart,
+    openChatWithItem,
+    listingForm,
+    setAdminAlert
+  ]);
+
   const handleToggleSoldClick = () => {
     if (!item || !canManageListing(user, item)) return;
     const nextStatus = item.status === 'sold' ? 'approved' : 'sold';
@@ -201,6 +287,17 @@ export default function ListingDetailsPage() {
         currentUser: user
       })
     );
+    addNotification?.({
+      eventKey: `status_${item.id}_${nextStatus}_${Date.now()}`,
+      title: nextStatus === 'sold' ? 'Listing Marked as Sold' : 'Listing Relisted',
+      desc:
+        nextStatus === 'sold'
+          ? `"${item.title}" is now marked as Sold.`
+          : `"${item.title}" is available in the catalog again.`,
+      icon: nextStatus === 'sold' ? 'sell' : 'check_circle',
+      listingId: String(item.id),
+      linkTo: `/listing/${item.id}`
+    });
     setAdminAlert({
       type: 'success',
       text: nextStatus === 'sold' ? `"${item.title}" marked as Sold.` : `"${item.title}" marked as Available.`
@@ -212,6 +309,12 @@ export default function ListingDetailsPage() {
     const confirmed = window.confirm(`Delete '${item.title}'? This can't be undone.`);
     if (!confirmed) return;
     dispatch(deleteListingAction({ id: item.id, currentUser: user }));
+    addNotification?.({
+      eventKey: `delete_${item.id}_${Date.now()}`,
+      title: 'Listing Removed',
+      desc: `"${item.title}" was deleted from your listings.`,
+      icon: 'delete'
+    });
     setAdminAlert({
       type: 'success',
       text: 'Listing deleted'
@@ -252,6 +355,7 @@ export default function ListingDetailsPage() {
   const isSold = isAllowed && item.status === 'sold';
   const isNonPublicStatus = isAllowed && (item.status === 'pending' || item.status === 'rejected');
   const isCartDisabled = isSold || isNonPublicStatus;
+  const isCurrentWishlisted = Boolean(user && item && wishlistIds.includes(String(item.id)));
   const meetupSpot = isAllowed ? item.meetupSpot || item.notes || item.meetup_spot || item.pickupSpot : null;
   const listedDate = isAllowed ? formatListedDate(item.created_at) : null;
 
@@ -268,16 +372,15 @@ export default function ListingDetailsPage() {
         }}
         visibleListings={visibleListings}
         onNavigateToListing={(target) => handleOpenListing(target)}
-        cartItems={cartItems}
-        onUpdateCartQty={handleUpdateCartQty}
-        onRemoveFromCart={handleRemoveFromCart}
-        onCheckout={handleCheckout}
-        notifications={notifications}
-        onMarkAllNotificationsRead={handleMarkAllNotificationsRead}
-        onMarkNotificationRead={handleMarkNotificationRead}
-        handleSellClick={listingForm.openSellModal}
+        handleSellClick={handleSellClickWithAuth}
         onSearchSubmit={handleNavSearchSubmit}
-        onSavedClick={() => handleWishlistClick()}
+        onSavedClick={() => {
+          if (!user) {
+            redirectGuestToLogin(null, '/saved');
+            return;
+          }
+          navigate('/saved');
+        }}
         theme={theme}
         toggleTheme={toggleTheme}
         user={user}
@@ -455,13 +558,16 @@ export default function ListingDetailsPage() {
 
                       <button
                         type="button"
-                        className="unimart-detail-wishlist-pill"
-                        onClick={handleWishlistClick}
-                        aria-label="Save item to wishlist"
-                        title="Save to wishlist"
+                        className={`unimart-detail-wishlist-pill${isCurrentWishlisted ? ' is-wishlisted' : ''}`}
+                        onClick={(e) => handleWishlistClick(e, item)}
+                        aria-label={isCurrentWishlisted ? 'Remove item from saved wishlist' : 'Save item to wishlist'}
+                        aria-pressed={isCurrentWishlisted}
+                        title={isCurrentWishlisted ? 'Saved to wishlist' : 'Save to wishlist'}
                       >
-                        <span className="material-symbols-outlined" style={{ fontSize: '18px' }}>favorite_border</span>
-                        <span>Save</span>
+                        <span className="material-symbols-outlined" style={{ fontSize: '18px' }}>
+                          {isCurrentWishlisted ? 'favorite' : 'favorite_border'}
+                        </span>
+                        <span>{isCurrentWishlisted ? 'Saved' : 'Save'}</span>
                       </button>
                     </div>
 

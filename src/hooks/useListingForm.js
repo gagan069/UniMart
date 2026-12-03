@@ -27,7 +27,7 @@ const INITIAL_FORM_DATA = {
   photos: []
 };
 
-export function useListingForm({ user, productList = [], dispatch, setAdminAlert }) {
+export function useListingForm({ user, productList = [], dispatch, setAdminAlert, onNotify }) {
   const [isSellModalOpen, setIsSellModalOpen] = useState(false);
   const [currentStep, setCurrentStep] = useState(1);
   const [isEditing, setIsEditing] = useState(false);
@@ -461,6 +461,14 @@ export function useListingForm({ user, productList = [], dispatch, setAdminAlert
               text: `Price for "${existingItem?.title || formData.title}" updated to ₹${newPrice.toLocaleString('en-IN')}`
             });
           }
+          onNotify?.({
+            eventKey: `price_${editingId}_${newPrice}_${Date.now()}`,
+            title: 'Listing Price Updated',
+            desc: `"${existingItem?.title || formData.title}" is now listed at ₹${newPrice.toLocaleString('en-IN')}.`,
+            icon: 'sell',
+            listingId: String(editingId),
+            linkTo: `/listing/${editingId}`
+          });
           setTimeout(() => {
             closeSellModal();
             if (setAdminAlert) setAdminAlert(null);
@@ -477,6 +485,14 @@ export function useListingForm({ user, productList = [], dispatch, setAdminAlert
               text: `Listing "${formData.title}" resubmitted to Admin for approval ⏳`
             });
           }
+          onNotify?.({
+            eventKey: `resubmit_${editingId}_${Date.now()}`,
+            title: 'Listing Resubmitted',
+            desc: `"${formData.title}" was resubmitted for campus admin review.`,
+            icon: 'schedule',
+            listingId: String(editingId),
+            linkTo: `/listing/${editingId}`
+          });
           setTimeout(() => {
             closeSellModal();
             if (setAdminAlert) setAdminAlert(null);
@@ -498,6 +514,14 @@ export function useListingForm({ user, productList = [], dispatch, setAdminAlert
             text: alertText
           });
         }
+        onNotify?.({
+          eventKey: `edit_${editingId}_${Date.now()}`,
+          title: 'Listing Updates Submitted',
+          desc: alertText.replace(/\s*⏳$/, ''),
+          icon: 'edit_note',
+          listingId: String(editingId),
+          linkTo: `/listing/${editingId}`
+        });
         setTimeout(() => {
           closeSellModal();
           if (setAdminAlert) setAdminAlert(null);
@@ -533,6 +557,12 @@ export function useListingForm({ user, productList = [], dispatch, setAdminAlert
     };
 
     dispatch(createListing({ data: newListing, currentUser: user }));
+    onNotify?.({
+      eventKey: `create_${Date.now()}`,
+      title: 'Listing Submitted for Review',
+      desc: `"${newListing.title}" is pending campus admin approval.`,
+      icon: 'schedule'
+    });
     setEditResultType('pending_approval');
     setIsPublishedSuccess(true);
     setTimeout(() => {

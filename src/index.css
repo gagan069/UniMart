@@ -282,3 +282,62 @@ html, body, .unimart-dashboard-wrap, .unimart-dash-nav, .unimart-subnav, .unimar
 [data-theme="dark"] .unimart-pagination-info .text-body {
   color: #f1f5f9 !important;
 }
+
+/* Global Campus Information Modal */
+.unimart-info-modal-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(15, 23, 42, 0.56);
+  backdrop-filter: blur(8px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 1080;
+  padding: 1.25rem;
+}
+
+.unimart-info-modal-box {
+  width: 100%;
+  max-width: 520px;
+  background: var(--unimart-bg-surface);
+  color: var(--unimart-text-primary);
+  border-radius: 24px;
+  border: 1px solid var(--unimart-border-subtle);
+  box-shadow: var(--unimart-shadow-lg);
+  padding: 1.5rem;
+  position: relative;
+  max-height: 88dvh;
+  overflow-y: auto;
+}
+
+.unimart-info-modal-overlay .unimart-close-btn {
+  background: var(--unimart-bg-subtle);
+  border: none;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  color: var(--unimart-text-secondary);
+}
+
+.unimart-info-modal-overlay .unimart-close-btn:hover {
+  background: var(--unimart-border-subtle);
+  color: var(--unimart-text-primary);
+}
+
+[data-theme="dark"] .unimart-info-modal-box .border-bottom {
+  border-color: rgba(255, 255, 255, 0.1) !important;
+}
+
+@media (max-width: 575.98px) {
+  .unimart-info-modal-overlay {
+    padding: 0.75rem;
+  }
+  .unimart-info-modal-box {
+    border-radius: 20px;
+    padding: 1.2rem;
+  }
+}

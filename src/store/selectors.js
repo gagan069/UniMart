@@ -59,6 +59,12 @@ export const selectVisibleListings = (user) => (state) => {
  * Wishlist selectors
  */
 export const selectWishlistItems = (state) => state.wishlist.items;
+export const selectWishlistStatus = (state) => state.wishlist.status;
+export const selectWishlistPendingIds = (state) => state.wishlist.pendingToggleIds || [];
 export const selectWishlistCount = (state) => state.wishlist.items.length;
 export const selectIsWishlisted = (id) => (state) =>
-  state.wishlist.items.some((item) => (typeof item === 'object' ? item.id === id : item === id));
+  id !== undefined &&
+  id !== null &&
+  state.wishlist.items.some((item) =>
+    String(typeof item === 'object' ? item.id : item) === String(id)
+  );

@@ -1,9 +1,12 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from './context/AuthContext.jsx';
 import { useTheme } from './context/ThemeContext.jsx';
 import { SEEDED_USERS, findUserByCredentials, findUserByEmail, resetUserPassword, registerNewStudent } from './lib/mockUsers.js';
 import { generateOTP, sendOTPEmail } from './lib/emailService.js';
 import { signInWithGoogleOAuth, initializeGoogleId } from './lib/googleAuth.js';
+import { peekPendingAuthIntent, sanitizeInternalPath, clearPendingAuthIntent } from './lib/pendingAuthIntent.js';
+import CampusInfoModal from './components/CampusInfoModal.jsx';
 import './LoginPage.css';
 import welcomeStudentImg from './assets/welcome_student.jpg';
 import welcomeStudentDarkImg from './assets/welcome_student_dark.jpg';
@@ -17,10 +20,30 @@ export default function LoginPage({
   autoOpenModal = false
 }) {
   const auth = useAuth();
+  const location = useLocation();
+  const navigate = useNavigate();
   const { theme, toggleTheme } = useTheme();
   const isDark = theme === 'dark';
   const currentWelcomeImg = isDark ? welcomeStudentDarkImg : welcomeStudentImg;
   const currentCampusImg = isDark ? campusParkDarkImg : campusParkImg;
+
+  const [infoTopic, setInfoTopic] = useState(null);
+  const pendingIntent = peekPendingAuthIntent();
+  const searchRedirect = new URLSearchParams(location.search).get('redirect');
+  const rawRedirect = location.state?.from || searchRedirect || pendingIntent?.returnTo || '/';
+  const redirectTarget = sanitizeInternalPath(rawRedirect, '/');
+
+  const completeAuthRedirect = (sessionUser) => {
+    const safeDest =
+      redirectTarget.startsWith('/admin') && sessionUser?.role !== 'admin'
+        ? '/'
+        : redirectTarget;
+    if (navigate) {
+      navigate(safeDest, { replace: true });
+    } else if (onGoToDashboard) {
+      onGoToDashboard();
+    }
+  };
 
   // Page 1 = Welcome Screen (Expansive skater artwork)
   // Page 2 = Campus Gateway (Full campus illustration with Login & Register below)
@@ -274,7 +297,7 @@ export default function LoginPage({
           message: `Registration successful! Welcome, ${newStudent.name}. Redirecting...`
         });
         setTimeout(() => {
-          if (onGoToDashboard) onGoToDashboard();
+          completeAuthRedirect(newStudent);
         }, 800);
       }, 700);
       return;
@@ -321,15 +344,22 @@ export default function LoginPage({
         message: `Welcome back, ${sessionUser.name} (${sessionUser.role.toUpperCase()})! Redirecting...`
       });
       setTimeout(() => {
-        if (onGoToDashboard) onGoToDashboard();
+        completeAuthRedirect(sessionUser);
       }, 700);
     }, 600);
   };
 
   const handleSkip = () => {
-    // Guest mode: log out any current user so user === null
+    // Guest mode: log out any current user and discard protected auth intents
     if (auth?.logout) auth.logout();
-    if (onGoToDashboard) {
+    clearPendingAuthIntent();
+    const guestDest =
+      redirectTarget.startsWith('/saved') || redirectTarget.startsWith('/admin')
+        ? '/'
+        : redirectTarget;
+    if (navigate) {
+      navigate(guestDest, { replace: true });
+    } else if (onGoToDashboard) {
       onGoToDashboard();
     } else {
       setGuestNotice(true);
@@ -373,7 +403,7 @@ export default function LoginPage({
     });
 
     setTimeout(() => {
-      if (onGoToDashboard) onGoToDashboard();
+      completeAuthRedirect(sessionUser);
     }, 700);
   };
 
@@ -414,8 +444,8 @@ export default function LoginPage({
     <div className="unimart-app-shell">
       {/* ================= TOP NAVBAR (In normal flow, not overlapping image) ================= */}
       <nav className="unimart-navbar">
-        <a 
-          href="#home" 
+        <a
+          href="/"
           className="unimart-brand-link"
           onClick={(e) => {
             e.preventDefault();
@@ -679,8 +709,20 @@ export default function LoginPage({
           >
             {currentPage === 1 ? 'Go to Campus Gateway →' : '← Back to Welcome'}
           </button>
-          <a href="#safety">Safety Guidelines</a>
-          <a href="#terms">Terms of Service</a>
+          <button
+            type="button"
+            className="btn btn-link p-0 text-muted small text-decoration-none"
+            onClick={() => setInfoTopic('safety')}
+          >
+            Safety Guidelines
+          </button>
+          <button
+            type="button"
+            className="btn btn-link p-0 text-muted small text-decoration-none"
+            onClick={() => setInfoTopic('terms')}
+          >
+            Terms of Service
+          </button>
         </div>
       </footer>
 
@@ -1226,6 +1268,8 @@ export default function LoginPage({
           </div>
         </div>
       )}
+
+      <CampusInfoModal topic={infoTopic} onClose={() => setInfoTopic(null)} />
     </div>
   );
 }

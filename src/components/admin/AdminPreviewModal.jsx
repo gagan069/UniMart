@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import ListingCard from '../ListingCard.jsx';
+import ListingImage from '../ListingImage.jsx';
 import { categories } from '../../lib/categories.js';
 import { SEEDED_USERS } from '../../lib/mockUsers.js';
 
@@ -351,7 +352,13 @@ export default function AdminPreviewModal({
                           }}
                           title={`Photo ${idx + 1} — Click to view larger`}
                         >
-                          <img src={imgUrl} alt={`Thumbnail ${idx + 1}`} className="unimart-preview-thumb-img" />
+                          <ListingImage
+                            src={imgUrl}
+                            alt={`Thumbnail ${idx + 1}`}
+                            className="unimart-preview-thumb-img"
+                            fallbackIcon="broken_image"
+                            iconSize={22}
+                          />
                           <span className="unimart-preview-thumb-overlay">
                             <span className="material-symbols-outlined">zoom_in</span>
                           </span>
@@ -637,7 +644,13 @@ export default function AdminPreviewModal({
                               }}
                               title="Click to view larger"
                             >
-                              <img src={url} alt={`Proposed photo ${idx + 1}`} className="unimart-preview-thumb-img" />
+                              <ListingImage
+                                src={url}
+                                alt={`Proposed photo ${idx + 1}`}
+                                className="unimart-preview-thumb-img"
+                                fallbackIcon="broken_image"
+                                iconSize={20}
+                              />
                             </div>
                           ))}
                         </div>

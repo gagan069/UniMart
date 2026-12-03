@@ -1,5 +1,6 @@
 import React from 'react';
 import { CATEGORY_THEME_MAP, resolveCategoryId } from '../lib/constants.js';
+import ListingImage from './ListingImage.jsx';
 
 export default function SearchSuggestions({
   isOpen,
@@ -129,15 +130,14 @@ export default function SearchSuggestions({
                   if (onSelectProduct) onSelectProduct(item);
                 }}
               >
-                {thumb ? (
-                  <img src={thumb} alt="" className="unimart-sug-thumb" />
-                ) : (
-                  <span className={`unimart-sug-thumb-fallback ${themeClass}`}>
-                    <span className="material-symbols-outlined" style={{ fontSize: '16px' }}>
-                      {item.icon || 'sell'}
-                    </span>
-                  </span>
-                )}
+                <ListingImage
+                  src={thumb}
+                  alt=""
+                  className="unimart-sug-thumb"
+                  fallbackClassName={themeClass}
+                  fallbackIcon={item.icon || 'sell'}
+                  iconSize={16}
+                />
                 <div className="flex-grow-1 text-start" style={{ minWidth: 0 }}>
                   <div className="text-truncate fw-semibold" style={{ fontSize: '0.84rem' }}>
                     {item.title}

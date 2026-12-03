@@ -1,8 +1,11 @@
 import React from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { useSelector } from 'react-redux';
 import { canManageListing, isAdmin as checkIsAdmin } from '../lib/permissions.js';
 import { categories } from '../lib/categories.js';
 import { CATEGORY_THEME_MAP, resolveCategoryId, getDisplaySellerName, isUserListingOwner } from '../lib/constants.js';
+import { selectIsWishlisted, selectWishlistPendingIds } from '../store/selectors.js';
+import ListingImage from './ListingImage.jsx';
 
 export default function ListingCard({
   item,
@@ -37,6 +40,13 @@ export default function ListingCard({
 
   const detailUrl = `/listing/${item.id}`;
   const currentBrowseRoute = `${location.pathname}${location.search}`;
+  const isWishlisted = useSelector(selectIsWishlisted(item.id));
+  const pendingToggleIds = useSelector(selectWishlistPendingIds);
+  const isWishlistBusy = pendingToggleIds.includes(String(item.id));
+  const isSold = item.status === 'sold';
+  const isNonPublic = item.status === 'pending' || item.status === 'rejected';
+  const isOwner = isUserListingOwner(item, user);
+  const canCart = !isSold && !isNonPublic && !isOwner;
 
   const handleNavigateDetail = () => {
     if (onOpenListing) {
@@ -59,11 +69,12 @@ export default function ListingCard({
         <div className="unimart-card-top-content">
           {/* Image and placeholder banner with category theme */}
           <div className={`unimart-card-placeholder-wrap ${themeClass}`}>
-            <img 
-              src={currentImg} 
-              className="unimart-card-image" 
-              alt={item.title} 
-              loading="lazy"
+            <ListingImage
+              src={currentImg}
+              className="unimart-card-image"
+              alt={item.title}
+              fallbackIcon={item.icon || 'sell'}
+              iconSize={40}
             />
             <div className="unimart-category-translucent-tint"></div>
             <div className="unimart-card-glow-border"></div>
@@ -143,12 +154,15 @@ export default function ListingCard({
             {/* Wishlist Icon */}
             <button 
               type="button" 
-              className="unimart-wishlist-btn" 
-              title="Add to wishlist"
+              className={`unimart-wishlist-btn ${isWishlisted ? 'is-wishlisted' : ''}`}
+              title={isWishlisted ? 'Remove from saved items' : 'Save listing'}
+              aria-label={isWishlisted ? `Remove ${item.title} from saved items` : `Save ${item.title}`}
+              aria-pressed={isWishlisted}
+              disabled={isWishlistBusy}
               onClick={(e) => onWishlistClick && onWishlistClick(e, item)}
             >
               <span className="material-symbols-outlined" style={{ fontSize: '18px' }}>
-                favorite_border
+                {isWishlisted ? 'favorite' : 'favorite_border'}
               </span>
             </button>
           </div>
@@ -276,10 +290,22 @@ export default function ListingCard({
                 <button 
                   type="button" 
                   className="unimart-add-cart-btn"
-                  title="Add to cart"
+                  disabled={!canCart}
+                  title={
+                    isSold
+                      ? 'Item already sold'
+                      : isOwner
+                      ? 'Your own listing'
+                      : isNonPublic
+                      ? 'Pending listing unavailable for cart'
+                      : 'Add to cart'
+                  }
+                  aria-label={canCart ? `Add ${item.title} to cart` : `${item.title} unavailable for cart`}
                   onClick={(e) => onBuyClick && onBuyClick(e, item)}
                 >
-                  <span className="material-symbols-outlined" style={{ fontSize: '18px' }}>add_shopping_cart</span>
+                  <span className="material-symbols-outlined" style={{ fontSize: '18px' }}>
+                    {isSold ? 'block' : 'add_shopping_cart'}
+                  </span>
                 </button>
               )}
             </div>
@@ -366,11 +392,14 @@ export default function ListingCard({
                 <button
                   type="button"
                   className="unimart-btn-primary"
+                  disabled={!canCart}
                   onClick={(e) => onBuyClick && onBuyClick(e, item)}
-                  title="Add to cart"
+                  title={isSold ? 'Already sold' : isOwner ? 'Your listing' : 'Add to cart'}
                 >
-                  <span className="material-symbols-outlined" style={{ fontSize: '18px' }}>add_shopping_cart</span>
-                  + Cart
+                  <span className="material-symbols-outlined" style={{ fontSize: '18px' }}>
+                    {isSold ? 'block' : 'add_shopping_cart'}
+                  </span>
+                  {isSold ? 'Sold' : '+ Cart'}
                 </button>
               </>
             )}

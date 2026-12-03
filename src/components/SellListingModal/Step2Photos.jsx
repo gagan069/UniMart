@@ -1,4 +1,5 @@
 import React from 'react';
+import ListingImage from '../ListingImage.jsx';
 import imgCalcBook from '../../assets/products/calculus.jpg';
 import imgMatchaMug from '../../assets/products/matcha_mug.jpg';
 import imgGraphCalc from '../../assets/products/graphing_calc.jpg';
@@ -156,7 +157,13 @@ export default function Step2Photos({
             <div className="unimart-photo-previews-grid">
               {formData.photos.map((photo, idx) => (
                 <div key={idx} className="unimart-photo-preview-item">
-                  <img src={photo} alt={`Upload ${idx + 1}`} className="unimart-photo-preview-img" />
+                  <ListingImage
+                    src={photo}
+                    alt={`Upload ${idx + 1}`}
+                    className="unimart-photo-preview-img"
+                    fallbackIcon="broken_image"
+                    iconSize={26}
+                  />
                   {idx === 0 && (
                     <span className="unimart-cover-badge">★ Cover</span>
                   )}

@@ -16,6 +16,7 @@ import AdminEditDiffViewer from '../components/admin/AdminEditDiffViewer.jsx';
 import AdminPreviewModal from '../components/admin/AdminPreviewModal.jsx';
 import Pagination from '../components/Pagination.jsx';
 import { resetDatabase } from '../api/db.js';
+import { appendNotificationForUserId } from '../lib/accountStorage.js';
 import '../Dashboard.css';
 import './AdminPage.css';
 
@@ -154,6 +155,18 @@ export default function AdminPage() {
     if (type === 'approve') {
       const isEdit = Boolean(item.hasPendingEdit);
       dispatch(approveListingAction({ id: item.id, currentUser: user }));
+      if (item.seller_id) {
+        appendNotificationForUserId(item.seller_id, {
+          eventKey: `admin_approve_${item.id}_${isEdit ? 'edit' : 'new'}`,
+          title: isEdit ? 'Listing Edits Approved' : 'Listing Approved',
+          desc: isEdit
+            ? `Your proposed edits for "${item.title}" are now live in the catalog.`
+            : `Your listing "${item.title}" was approved and is now live in the catalog.`,
+          icon: 'verified',
+          listingId: String(item.id),
+          linkTo: `/listing/${item.id}`
+        });
+      }
       showToast({
         type: 'success',
         text: isEdit
@@ -165,6 +178,18 @@ export default function AdminPage() {
     } else if (type === 'reject') {
       const isEdit = Boolean(item.hasPendingEdit);
       dispatch(rejectListingAction({ id: item.id, currentUser: user }));
+      if (item.seller_id) {
+        appendNotificationForUserId(item.seller_id, {
+          eventKey: `admin_reject_${item.id}_${isEdit ? 'edit' : 'new'}`,
+          title: isEdit ? 'Listing Edits Rejected' : 'Listing Needs Updates',
+          desc: isEdit
+            ? `Your proposed edits for "${item.title}" were not approved; your live listing remains active.`
+            : `Your listing "${item.title}" was not approved by admin review. You can edit and resubmit it.`,
+          icon: 'cancel',
+          listingId: String(item.id),
+          linkTo: `/listing/${item.id}`
+        });
+      }
       showToast({
         type: 'warning',
         text: isEdit

@@ -1,144 +1,367 @@
-import React, { useState, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { useDispatch, useSelector } from 'react-redux';
+import { useAuth } from './AuthContext.jsx';
 import { useToast } from '../hooks/useToast.js';
 import { CartContext } from './cartContextState.js';
-
-const INITIAL_CART_ITEMS = [
-  {
-    id: 'init-1',
-    title: 'Calculus: Early Transcendentals (8th Ed)',
-    price: 450,
-    qty: 1,
-    icon: 'menu_book'
-  },
-  {
-    id: 'init-2',
-    title: 'Handcrafted Ceramic Matcha Mug & Saucer',
-    price: 350,
-    qty: 1,
-    icon: 'palette'
-  }
-];
-
-const INITIAL_NOTIFICATIONS = [
-  {
-    id: 1,
-    title: 'Swap Offer Accepted',
-    desc: 'Priya K. accepted your Calculus notes exchange. Meet at Central Library 2F.',
-    time: '12m ago',
-    read: false,
-    icon: 'verified'
-  },
-  {
-    id: 2,
-    title: 'Price Drop Alert',
-    desc: 'TI-84 Plus Color Graphing Calculator dropped to ₹2,499 in Engineering Club.',
-    time: '1h ago',
-    read: false,
-    icon: 'trending_down'
-  },
-  {
-    id: 3,
-    title: 'New Student Artisan Listing',
-    desc: 'Aishwarya N. listed a Hand-Embroidered Canvas Botanical Tote Bag.',
-    time: '3h ago',
-    read: false,
-    icon: 'palette'
-  }
-];
+import { selectAllListings, selectListingsStatus } from '../store/selectors.js';
+import { fetchWishlist, clearWishlist } from '../store/slices/wishlistSlice.js';
+import { canViewListingDetails } from '../lib/listingUtils.js';
+import { isUserListingOwner } from '../lib/constants.js';
+import {
+  getAccountKey,
+  readPersistedCart,
+  writePersistedCart,
+  readPersistedNotifications,
+  writePersistedNotifications,
+  MAX_NOTIFICATIONS
+} from '../lib/accountStorage.js';
 
 export function CartProvider({ children }) {
+  const { user } = useAuth() || {};
+  const dispatch = useDispatch();
+  const allListings = useSelector(selectAllListings);
+  const listingsStatus = useSelector(selectListingsStatus);
   const { toast: adminAlert, showToast: setAdminAlert, hideToast: hideAdminAlert } = useToast(3500);
-  const [cartItems, setCartItems] = useState(INITIAL_CART_ITEMS);
-  const [notifications, setNotifications] = useState(INITIAL_NOTIFICATIONS);
 
-  const handleAddToCart = useCallback((product) => {
-    if (!product) return;
-    setCartItems((prevItems) => {
-      const existing = prevItems.find((i) => String(i.id) === String(product.id));
-      if (existing) {
-        return prevItems.map((i) =>
-          String(i.id) === String(product.id) ? { ...i, qty: (i.qty || 1) + 1 } : i
-        );
-      }
-      return [
-        ...prevItems,
-        {
-          id: product.id,
-          title: product.title,
-          category: product.category,
-          price: product.price,
-          qty: 1,
-          icon: product.icon || 'shopping_bag'
+  const acctKey = getAccountKey(user);
+
+  const [cartStore, setCartStore] = useState(() => ({
+    ownerKey: acctKey,
+    entries: acctKey ? readPersistedCart(user) : []
+  }));
+
+  const [notifStore, setNotifStore] = useState(() => ({
+    ownerKey: acctKey,
+    entries: acctKey ? readPersistedNotifications(user) : []
+  }));
+
+  const [isMeetupReviewOpen, setIsMeetupReviewOpen] = useState(false);
+
+  // Instant account isolation during render before painting stale user data
+  if (cartStore.ownerKey !== acctKey) {
+    setCartStore({
+      ownerKey: acctKey,
+      entries: acctKey ? readPersistedCart(user) : []
+    });
+    if (isMeetupReviewOpen) {
+      setIsMeetupReviewOpen(false);
+    }
+  }
+
+  if (notifStore.ownerKey !== acctKey) {
+    setNotifStore({
+      ownerKey: acctKey,
+      entries: acctKey ? readPersistedNotifications(user) : []
+    });
+  }
+
+  // Hydrate or clear Redux wishlist whenever authenticated user changes
+  const syncedWishlistUserRef = useRef(undefined);
+  const currentUserId = user?.id || null;
+  useEffect(() => {
+    if (syncedWishlistUserRef.current === currentUserId) return;
+    syncedWishlistUserRef.current = currentUserId;
+    if (currentUserId) {
+      dispatch(fetchWishlist(currentUserId));
+    } else {
+      dispatch(clearWishlist());
+    }
+  }, [dispatch, currentUserId]);
+
+  const addNotification = useCallback(
+    (payload) => {
+      if (!acctKey || !payload?.title) return;
+      setNotifStore((prev) => {
+        if (prev.ownerKey !== acctKey) return prev;
+        if (payload.eventKey && prev.entries.some((n) => n.eventKey === payload.eventKey)) {
+          return prev;
         }
-      ];
-    });
-    setAdminAlert({
-      type: 'success',
-      text: `Added "${product.title}" to campus cart!`
-    });
-  }, [setAdminAlert]);
-
-  const handleUpdateCartQty = useCallback((id, delta) => {
-    setCartItems((prev) =>
-      prev
-        .map((item) => {
-          if (String(item.id) === String(id)) {
-            const newQty = (item.qty || 1) + delta;
-            return newQty > 0 ? { ...item, qty: newQty } : null;
-          }
-          return item;
-        })
-        .filter(Boolean)
-    );
-  }, []);
-
-  const handleRemoveFromCart = useCallback((id) => {
-    setCartItems((prev) => prev.filter((item) => String(item.id) !== String(id)));
-    setAdminAlert({
-      type: 'info',
-      text: 'Item removed from cart.'
-    });
-  }, [setAdminAlert]);
-
-  const handleCheckout = useCallback(() => {
-    setCartItems((prev) => {
-      if (prev.length === 0) return prev;
-      setAdminAlert({
-        type: 'success',
-        text: 'Campus meetup order confirmed! Meetup details sent to sellers.'
+        const entry = {
+          id: `notif_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          eventKey: payload.eventKey || null,
+          title: String(payload.title),
+          desc: String(payload.desc || ''),
+          icon: payload.icon || 'notifications',
+          read: false,
+          createdAt: new Date().toISOString(),
+          listingId: payload.listingId != null ? String(payload.listingId) : null,
+          linkTo: typeof payload.linkTo === 'string' && payload.linkTo.startsWith('/') ? payload.linkTo : null
+        };
+        const nextList = [entry, ...prev.entries].slice(0, MAX_NOTIFICATIONS);
+        writePersistedNotifications(user, nextList);
+        return { ownerKey: acctKey, entries: nextList };
       });
-      return [];
-    });
-  }, [setAdminAlert]);
+    },
+    [acctKey, user]
+  );
 
   const handleMarkAllNotificationsRead = useCallback(() => {
-    setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
-    setAdminAlert({
-      type: 'info',
-      text: 'All notifications marked as read.'
+    if (!acctKey) return;
+    setNotifStore((prev) => {
+      if (prev.ownerKey !== acctKey || prev.entries.length === 0) return prev;
+      const nextList = prev.entries.map((n) => ({ ...n, read: true }));
+      writePersistedNotifications(user, nextList);
+      return { ownerKey: acctKey, entries: nextList };
     });
-  }, [setAdminAlert]);
+  }, [acctKey, user]);
 
-  const handleMarkNotificationRead = useCallback((id) => {
-    setNotifications((prev) =>
-      prev.map((n) => (n.id === id ? { ...n, read: true } : n))
-    );
+  const handleMarkNotificationRead = useCallback(
+    (id) => {
+      if (!acctKey) return;
+      setNotifStore((prev) => {
+        if (prev.ownerKey !== acctKey) return prev;
+        const nextList = prev.entries.map((n) =>
+          String(n.id) === String(id) ? { ...n, read: true } : n
+        );
+        writePersistedNotifications(user, nextList);
+        return { ownerKey: acctKey, entries: nextList };
+      });
+    },
+    [acctKey, user]
+  );
+
+  const handleClearNotifications = useCallback(() => {
+    if (!acctKey) return;
+    setNotifStore({ ownerKey: acctKey, entries: [] });
+    writePersistedNotifications(user, []);
+  }, [acctKey, user]);
+
+  // Reconcile persisted cart entries once live listings finish loading (never wipe during load)
+  useEffect(() => {
+    if (!acctKey || listingsStatus !== 'succeeded' || cartStore.ownerKey !== acctKey) {
+      return;
+    }
+    if (cartStore.entries.length === 0) return;
+
+    let changed = false;
+    const prunedTitles = [];
+    const priceChangedMsgs = [];
+    const updatedEntries = [];
+
+    for (const entry of cartStore.entries) {
+      const live = allListings.find((l) => String(l.id) === String(entry.listingId));
+      // Remove if missing/deleted, inaccessible, pending/rejected, or owned by current user
+      if (
+        !live ||
+        !canViewListingDetails(live, user).allowed ||
+        live.status === 'pending' ||
+        live.status === 'rejected' ||
+        isUserListingOwner(live, user)
+      ) {
+        changed = true;
+        if (live?.title) prunedTitles.push(live.title);
+        continue;
+      }
+
+      const livePrice = Number(live.price) || 0;
+      if (entry.addedPrice !== null && livePrice !== entry.addedPrice) {
+        changed = true;
+        priceChangedMsgs.push(`Updated price for "${live.title}" to ₹${livePrice.toLocaleString('en-IN')}.`);
+        updatedEntries.push({ ...entry, addedPrice: livePrice });
+      } else {
+        updatedEntries.push(entry);
+      }
+    }
+
+    if (changed) {
+      const timer = setTimeout(() => {
+        writePersistedCart(user, updatedEntries);
+        setCartStore((prev) =>
+          prev.ownerKey === acctKey ? { ownerKey: acctKey, entries: updatedEntries } : prev
+        );
+        if (prunedTitles.length > 0) {
+          setAdminAlert({
+            type: 'info',
+            text: `Removed unavailable item${prunedTitles.length > 1 ? 's' : ''} (${prunedTitles.join(', ')}) from your cart.`
+          });
+        } else if (priceChangedMsgs.length > 0) {
+          setAdminAlert({
+            type: 'info',
+            text: priceChangedMsgs[0]
+          });
+        }
+      }, 0);
+      return () => clearTimeout(timer);
+    }
+  }, [acctKey, listingsStatus, allListings, cartStore, user, setAdminAlert]);
+
+  // Build resolved live cart items from persisted listing IDs & live Redux listings
+  const cartItems = useMemo(() => {
+    if (!acctKey) return [];
+    return cartStore.entries.map((entry) => {
+      const live = allListings.find((l) => String(l.id) === String(entry.listingId));
+      if (!live) {
+        return {
+          id: entry.listingId,
+          listingId: entry.listingId,
+          title: listingsStatus === 'succeeded' ? 'Unavailable listing' : 'Loading listing...',
+          price: entry.addedPrice ?? 0,
+          seller: 'Campus Member',
+          meetupSpot: '',
+          image: null,
+          icon: 'shopping_bag',
+          status: listingsStatus === 'succeeded' ? 'unavailable' : 'loading',
+          isAvailable: false
+        };
+      }
+
+      const isSold = live.status === 'sold';
+      const isValidPublic = live.status === 'approved' || live.status === 'reserved';
+      const isAvailable = isValidPublic && !isSold && !isUserListingOwner(live, user);
+
+      return {
+        id: live.id,
+        listingId: String(live.id),
+        seller_id: live.seller_id,
+        seller: live.seller || 'Campus Seller',
+        title: live.title,
+        category: live.category,
+        price: Number(live.price) || 0,
+        origPrice: live.origPrice,
+        meetupSpot: live.notes || live.meetupSpot || live.meetup_spot || 'Library Entrance',
+        image: live.image || (Array.isArray(live.photos) && live.photos[0]) || null,
+        icon: live.icon || 'shopping_bag',
+        condition: live.condition,
+        status: live.status || 'approved',
+        isAvailable,
+        unavailableReason: isSold ? 'Sold' : !isValidPublic ? 'Unavailable' : null,
+        listingObj: live
+      };
+    });
+  }, [acctKey, cartStore.entries, allListings, listingsStatus, user]);
+
+  const eligibleCartItems = useMemo(
+    () => cartItems.filter((item) => item.isAvailable),
+    [cartItems]
+  );
+
+  const cartSubtotal = useMemo(
+    () => eligibleCartItems.reduce((sum, item) => sum + (Number(item.price) || 0), 0),
+    [eligibleCartItems]
+  );
+
+  const handleAddToCart = useCallback(
+    (product) => {
+      if (!acctKey) {
+        setAdminAlert({
+          type: 'danger',
+          text: 'Please sign in with your college account to add items to your cart.'
+        });
+        return { added: false, requiresAuth: true };
+      }
+      if (!product || product.id === undefined || product.id === null) {
+        return { added: false };
+      }
+      if (isUserListingOwner(product, user)) {
+        setAdminAlert({
+          type: 'info',
+          text: 'You cannot add your own listing to your campus cart.'
+        });
+        return { added: false, ownListing: true };
+      }
+      if (product.status === 'sold') {
+        setAdminAlert({
+          type: 'warning',
+          text: 'This listing has already been sold.'
+        });
+        return { added: false };
+      }
+      if (
+        (product.status && product.status !== 'approved' && product.status !== 'reserved') ||
+        !canViewListingDetails(product, user).allowed
+      ) {
+        setAdminAlert({
+          type: 'warning',
+          text: 'Only approved available listings can be added to the cart.'
+        });
+        return { added: false };
+      }
+
+      const strId = String(product.id);
+      if (cartStore.entries.some((e) => String(e.listingId) === strId)) {
+        setAdminAlert({
+          type: 'info',
+          text: `"${product.title}" is already in your campus cart.`
+        });
+        return { added: false, duplicate: true };
+      }
+
+      const nextEntries = [
+        ...cartStore.entries,
+        {
+          listingId: strId,
+          addedPrice: Number(product.price) || 0,
+          addedAt: new Date().toISOString()
+        }
+      ];
+      writePersistedCart(user, nextEntries);
+      setCartStore({ ownerKey: acctKey, entries: nextEntries });
+      setAdminAlert({
+        type: 'success',
+        text: `Added "${product.title}" to your campus cart!`
+      });
+      return { added: true };
+    },
+    [acctKey, user, cartStore.entries, setAdminAlert]
+  );
+
+  const handleRemoveFromCart = useCallback(
+    (id) => {
+      if (!acctKey) return;
+      const strId = String(id);
+      const nextEntries = cartStore.entries.filter((entry) => String(entry.listingId) !== strId);
+      writePersistedCart(user, nextEntries);
+      setCartStore({ ownerKey: acctKey, entries: nextEntries });
+      setAdminAlert({
+        type: 'info',
+        text: 'Item removed from cart.'
+      });
+    },
+    [acctKey, user, cartStore.entries, setAdminAlert]
+  );
+
+  const openMeetupReview = useCallback(() => {
+    if (!acctKey) {
+      setAdminAlert({
+        type: 'danger',
+        text: 'Please sign in to review campus meetup plans.'
+      });
+      return;
+    }
+    if (eligibleCartItems.length === 0) {
+      setAdminAlert({
+        type: 'warning',
+        text: 'Add at least one available listing to review meetup details.'
+      });
+      return;
+    }
+    setIsMeetupReviewOpen(true);
+  }, [acctKey, eligibleCartItems.length, setAdminAlert]);
+
+  const closeMeetupReview = useCallback(() => {
+    setIsMeetupReviewOpen(false);
   }, []);
 
   return (
     <CartContext.Provider
       value={{
         cartItems,
-        notifications,
+        eligibleCartItems,
+        cartSubtotal,
+        isCartSyncing: listingsStatus === 'loading' || listingsStatus === 'idle',
+        notifications: notifStore.entries,
         adminAlert,
         setAdminAlert,
         hideAdminAlert,
         handleAddToCart,
-        handleUpdateCartQty,
         handleRemoveFromCart,
-        handleCheckout,
+        isMeetupReviewOpen,
+        openMeetupReview,
+        closeMeetupReview,
+        addNotification,
         handleMarkAllNotificationsRead,
-        handleMarkNotificationRead
+        handleMarkNotificationRead,
+        handleClearNotifications
       }}
     >
       {children}

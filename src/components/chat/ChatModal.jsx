@@ -1,6 +1,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { useChat } from '../../context/ChatContext.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
+import ListingImage from '../ListingImage.jsx';
 import './Chat.css';
 
 export default function ChatModal() {
@@ -9,6 +10,8 @@ export default function ChatModal() {
     isMinimized,
     activeConversation,
     conversations,
+    composerDraft,
+    setComposerDraft,
     closeChat,
     toggleMinimize,
     openConversation,
@@ -18,7 +21,8 @@ export default function ChatModal() {
 
   const { user } = useAuth() || {};
 
-  const [inputText, setInputText] = useState('');
+  const inputText = composerDraft || '';
+  const setInputText = setComposerDraft;
   const [searchQuery, setSearchQuery] = useState('');
   const [showSearch, setShowSearch] = useState(false);
   const [showListingDetails, setShowListingDetails] = useState(false);
@@ -282,10 +286,12 @@ export default function ChatModal() {
                       {/* Thumbnail / Avatar */}
                       <div className="unimart-chat-item-thumb-wrap">
                         {item.listing?.image ? (
-                          <img
+                          <ListingImage
                             src={item.listing.image}
                             alt={item.listing.title}
                             className="unimart-chat-item-thumb"
+                            fallbackIcon="storefront"
+                            iconSize={20}
                           />
                         ) : (
                           <div
@@ -351,10 +357,12 @@ export default function ChatModal() {
                     {/* Thumbnail Avatar with badge */}
                     <div className="unimart-chat-avatar-badge-wrap">
                       {conv.listing?.image ? (
-                        <img
+                        <ListingImage
                           src={conv.listing.image}
                           alt={conv.listing?.title}
                           className="unimart-chat-header-avatar-img"
+                          fallbackIcon="storefront"
+                          iconSize={20}
                         />
                       ) : (
                         <div
@@ -576,10 +584,12 @@ export default function ChatModal() {
 
               <div className="unimart-chat-drawer-body">
                 {conv.listing.image && (
-                  <img
+                  <ListingImage
                     src={conv.listing.image}
                     alt={conv.listing.title}
                     className="unimart-chat-drawer-img"
+                    fallbackIcon="storefront"
+                    iconSize={32}
                   />
                 )}
 
@@ -658,10 +668,12 @@ export default function ChatModal() {
           <div className="unimart-chat-companion-body">
             {conv.listing.image && (
               <div className="unimart-companion-img-wrap">
-                <img
+                <ListingImage
                   src={conv.listing.image}
                   alt={conv.listing.title}
                   className="unimart-chat-drawer-img"
+                  fallbackIcon="storefront"
+                  iconSize={32}
                 />
                 {conv.listing.condition && (
                   <span className="unimart-companion-condition-tag">

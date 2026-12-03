@@ -14,10 +14,15 @@ import {
 } from './store/slices/listingsSlice.js';
 import {
   selectVisibleListings,
-  selectMyListings
+  selectMyListings,
+  selectWishlistItems,
+  selectWishlistStatus
 } from './store/selectors.js';
+import { toggleWishlistItem } from './store/slices/wishlistSlice.js';
+import { savePendingAuthIntent, consumePendingAuthIntent } from './lib/pendingAuthIntent.js';
 import { useListingForm } from './hooks/useListingForm.js';
 import ToastAlert from './components/ToastAlert.jsx';
+import CampusInfoModal from './components/CampusInfoModal.jsx';
 
 import {
   CONDITION_OPTIONS,
@@ -64,20 +69,15 @@ export default function Dashboard({ onGoToLogin }) {
   const [searchParams, setSearchParams] = useSearchParams();
   const { openChatWithItem, closeChat } = useChat();
   const {
-    cartItems,
-    notifications,
     adminAlert,
     setAdminAlert,
     hideAdminAlert,
     handleAddToCart,
-    handleUpdateCartQty,
-    handleRemoveFromCart,
-    handleCheckout,
-    handleMarkAllNotificationsRead,
-    handleMarkNotificationRead
+    addNotification
   } = useCart();
 
   const [cardPhotoIndex, setCardPhotoIndex] = useState({});
+  const [infoTopic, setInfoTopic] = useState(null);
 
   const browseState = useMemo(
     () => parseBrowseParams(searchParams.toString()),
@@ -170,20 +170,40 @@ export default function Dashboard({ onGoToLogin }) {
     }
   };
 
-  // Listings from Redux store using centralized selectors
+  // Listings & wishlist from Redux store using centralized selectors
   const visibleListings = useSelector(selectVisibleListings(user));
   const myListings = useSelector(selectMyListings(user?.id));
-  const rawListings = useSelector((state) => state.listings.items) || [];
+  const rawListings = useSelector((state) => state.listings.items);
   const listingsStatus = useSelector((state) => state.listings.status);
   const listingsError = useSelector((state) => state.listings.error);
+  const wishlistIds = useSelector(selectWishlistItems);
+  const wishlistStatus = useSelector(selectWishlistStatus);
 
   // Form management via custom hook
   const listingForm = useListingForm({
     user,
     productList: rawListings,
     dispatch,
-    setAdminAlert
+    setAdminAlert,
+    onNotify: addNotification
   });
+
+  const redirectGuestToLogin = useCallback(
+    (action = null, targetPath = `${location.pathname}${location.search}`) => {
+      if (closeChat) closeChat();
+      savePendingAuthIntent({ returnTo: targetPath, action });
+      navigate('/login', { state: { from: targetPath } });
+    },
+    [closeChat, location.pathname, location.search, navigate]
+  );
+
+  const handleSellClickWithAuth = useCallback(() => {
+    if (!user) {
+      redirectGuestToLogin({ type: 'open_sell' }, '/');
+      return false;
+    }
+    return listingForm.openSellModal();
+  }, [user, redirectGuestToLogin, listingForm]);
 
   const handleGoToLogin = () => {
     if (closeChat) closeChat();
@@ -228,6 +248,74 @@ export default function Dashboard({ onGoToLogin }) {
   useEffect(() => {
     dispatch(fetchListings({ currentUser: user }));
   }, [dispatch, user]);
+
+  // Replay deferred guest action once after authentication and catalog/wishlist hydration
+  useEffect(() => {
+    if (!user || listingsStatus !== 'succeeded') return;
+    if (wishlistStatus !== 'succeeded' && wishlistStatus !== 'failed') return;
+
+    const intent = consumePendingAuthIntent();
+    if (!intent?.action) return;
+
+    const { type, listingId } = intent.action;
+    if (type === 'open_sell') {
+      listingForm.openSellModal();
+      return;
+    }
+    if (!listingId) return;
+
+    const target = rawListings.find((l) => String(l.id) === String(listingId));
+    if (!target) {
+      setAdminAlert({
+        type: 'warning',
+        text: 'That listing is no longer available.'
+      });
+      return;
+    }
+
+    if (type === 'save') {
+      if (wishlistIds.includes(String(target.id))) {
+        setAdminAlert({
+          type: 'info',
+          text: `"${target.title}" is already in your Saved Items.`
+        });
+      } else {
+        dispatch(toggleWishlistItem({ userId: user.id, listingId: target.id }));
+        setAdminAlert({
+          type: 'success',
+          text: `Saved "${target.title}" to your wishlist.`
+        });
+      }
+      return;
+    }
+
+    if (type === 'add_to_cart') {
+      handleAddToCart(target);
+      return;
+    }
+
+    if (type === 'open_chat') {
+      if (isUserListingOwner(target, user)) {
+        setAdminAlert({
+          type: 'info',
+          text: 'This is your own listing! You can manage it under "My Listings".'
+        });
+      } else {
+        openChatWithItem(target);
+      }
+    }
+  }, [
+    user,
+    listingsStatus,
+    wishlistStatus,
+    rawListings,
+    wishlistIds,
+    dispatch,
+    handleAddToCart,
+    openChatWithItem,
+    listingForm,
+    setAdminAlert
+  ]);
 
   // Listen for access denied redirect from /admin route
   useEffect(() => {
@@ -323,6 +411,12 @@ export default function Dashboard({ onGoToLogin }) {
     if (!confirmed) return;
 
     dispatch(deleteListingAction({ id: item.id, currentUser: user }));
+    addNotification?.({
+      eventKey: `delete_${item.id}_${Date.now()}`,
+      title: 'Listing Removed',
+      desc: `"${item.title}" was deleted from your listings.`,
+      icon: 'delete'
+    });
     setAdminAlert({
       type: 'success',
       text: 'Listing deleted'
@@ -341,6 +435,17 @@ export default function Dashboard({ onGoToLogin }) {
         currentUser: user
       })
     );
+    addNotification?.({
+      eventKey: `status_${item.id}_${nextStatus}_${Date.now()}`,
+      title: nextStatus === 'sold' ? 'Listing Marked as Sold' : 'Listing Relisted',
+      desc:
+        nextStatus === 'sold'
+          ? `"${item.title}" is now marked as Sold.`
+          : `"${item.title}" is available in the catalog again.`,
+      icon: nextStatus === 'sold' ? 'sell' : 'check_circle',
+      listingId: String(item.id),
+      linkTo: `/listing/${item.id}`
+    });
     setAdminAlert({
       type: 'success',
       text: nextStatus === 'sold' ? `"${item.title}" marked as Sold.` : `"${item.title}" marked as Available.`
@@ -348,29 +453,30 @@ export default function Dashboard({ onGoToLogin }) {
     setTimeout(() => setAdminAlert(null), 3000);
   };
 
-  const handleWishlistClick = (e) => {
-    e.stopPropagation();
+  const handleWishlistClick = async (e, item) => {
+    if (e) e.stopPropagation();
     if (!user) {
-      setAdminAlert({
-        type: 'danger',
-        text: 'Please sign in to add items to your wishlist.'
-      });
+      redirectGuestToLogin({ type: 'save', listingId: item?.id });
       return;
     }
-    setAdminAlert({
-      type: 'success',
-      text: 'Wishlist feature will be available in Phase 6.'
-    });
-    setTimeout(() => setAdminAlert(null), 2500);
+    if (!item) return;
+
+    const actionResult = await dispatch(toggleWishlistItem({ userId: user.id, listingId: item.id }));
+    if (toggleWishlistItem.fulfilled.match(actionResult)) {
+      const saved = actionResult.payload?.saved;
+      setAdminAlert({
+        type: saved ? 'success' : 'info',
+        text: saved ? `Saved "${item.title}" to your wishlist.` : `Removed "${item.title}" from Saved Items.`
+      });
+      setTimeout(() => setAdminAlert(null), 2500);
+    }
   };
 
   const handleChatClick = (e, item) => {
-    e.stopPropagation();
+    if (e) e.stopPropagation();
+    if (!item) return;
     if (!user) {
-      setAdminAlert({
-        type: 'danger',
-        text: 'Please sign in to chat with campus sellers.'
-      });
+      redirectGuestToLogin({ type: 'open_chat', listingId: item.id });
       return;
     }
     if (isUserListingOwner(item, user)) {
@@ -386,6 +492,10 @@ export default function Dashboard({ onGoToLogin }) {
   const handleBuyClick = (e, item) => {
     if (e) e.stopPropagation();
     if (!item) return;
+    if (!user) {
+      redirectGuestToLogin({ type: 'add_to_cart', listingId: item.id });
+      return;
+    }
     handleAddToCart(item);
   };
 
@@ -404,27 +514,14 @@ export default function Dashboard({ onGoToLogin }) {
         setSelectedCategory={setSelectedCategory}
         visibleListings={activeScopedProducts}
         onNavigateToListing={handleOpenListing}
-        cartItems={cartItems}
-        onUpdateCartQty={handleUpdateCartQty}
-        onRemoveFromCart={handleRemoveFromCart}
-        onCheckout={handleCheckout}
-        notifications={notifications}
-        onMarkAllNotificationsRead={handleMarkAllNotificationsRead}
-        onMarkNotificationRead={handleMarkNotificationRead}
-        handleSellClick={listingForm.openSellModal}
+        handleSellClick={handleSellClickWithAuth}
         onSearchSubmit={handleSearchSubmit}
         onSavedClick={() => {
           if (!user) {
-            setAdminAlert({
-              type: 'danger',
-              text: 'Please sign in to add items to your wishlist.'
-            });
+            redirectGuestToLogin(null, '/saved');
             return;
           }
-          setAdminAlert({
-            type: 'success',
-            text: 'Wishlist feature will be available in Phase 6.'
-          });
+          navigate('/saved');
         }}
         catalogTab={catalogTab}
         setCatalogTab={setCatalogTab}
@@ -555,7 +652,7 @@ export default function Dashboard({ onGoToLogin }) {
           categories={categories}
           user={user}
           handleGoToLogin={handleGoToLogin}
-          handleSellClick={listingForm.openSellModal}
+          handleSellClick={handleSellClickWithAuth}
           cardPhotoIndex={cardPhotoIndex}
           handlePrevPhoto={handlePrevPhoto}
           handleNextPhoto={handleNextPhoto}
@@ -583,7 +680,7 @@ export default function Dashboard({ onGoToLogin }) {
               <button 
                 type="button" 
                 className="btn btn-light rounded-pill px-4 py-2 fw-bold text-dark d-inline-flex align-items-center gap-2"
-                onClick={listingForm.openSellModal}
+                onClick={handleSellClickWithAuth}
               >
                 <span className="material-symbols-outlined">add_circle</span>
                 <span>Sell on Campus</span>
@@ -638,15 +735,29 @@ export default function Dashboard({ onGoToLogin }) {
           <div>
             <span className="fw-bold">UNIMART</span> — The Peer-to-Peer College E-Commerce Platform.
           </div>
-          <div className="d-flex gap-4">
+          <div className="d-flex flex-wrap justify-content-center gap-3 gap-md-4">
             <button type="button" className="btn btn-link p-0 text-muted small text-decoration-none" onClick={handleGoToLogin}>
               View Onboarding / Login
             </button>
-            <span className="text-muted small">Campus Meetup Safety</span>
-            <span className="text-muted small">Student Maker Guidelines</span>
+            <button
+              type="button"
+              className="btn btn-link p-0 text-muted small text-decoration-none"
+              onClick={() => setInfoTopic('safety')}
+            >
+              Campus Meetup Safety
+            </button>
+            <button
+              type="button"
+              className="btn btn-link p-0 text-muted small text-decoration-none"
+              onClick={() => setInfoTopic('makers')}
+            >
+              Student Maker Guidelines
+            </button>
           </div>
         </div>
       </footer>
+
+      <CampusInfoModal topic={infoTopic} onClose={() => setInfoTopic(null)} />
 
       {/* Real-time Campus Marketplace Chat */}
       <ChatModal />

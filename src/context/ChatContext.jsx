@@ -1,40 +1,73 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useContext, useState, useCallback } from 'react';
+import { useAuth } from './AuthContext.jsx';
+import { getAccountKey } from '../lib/accountStorage.js';
 
 const ChatContext = createContext(null);
 
-const STORAGE_KEY = 'unimart_chat_conversations_v6';
+const STORAGE_PREFIX = 'unimart_chat_conversations_v6_';
 
-// By default, a new user has not chatted ever (empty array)
-const INITIAL_CONVERSATIONS = [];
+function loadAccountConversations(acctKey) {
+  if (!acctKey) return [];
+  try {
+    const saved = localStorage.getItem(`${STORAGE_PREFIX}${acctKey}`);
+    if (saved) {
+      const parsed = JSON.parse(saved);
+      if (Array.isArray(parsed)) return parsed;
+    }
+  } catch (e) {
+    console.warn('Failed to load chat history', e);
+  }
+  return [];
+}
 
 export function ChatProvider({ children }) {
-  const [conversations, setConversations] = useState(() => {
-    try {
-      const saved = localStorage.getItem(STORAGE_KEY);
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed)) {
-          return parsed;
-        }
-      }
-    } catch (e) {
-      console.warn('Failed to load chat history', e);
-    }
-    return INITIAL_CONVERSATIONS;
-  });
+  const { user } = useAuth() || {};
+  const acctKey = getAccountKey(user);
+
+  const [chatStore, setChatStore] = useState(() => ({
+    ownerKey: acctKey,
+    conversations: loadAccountConversations(acctKey)
+  }));
 
   const [isOpen, setIsOpen] = useState(false);
   const [isMinimized, setIsMinimized] = useState(false);
   const [activeConversationId, setActiveConversationId] = useState(null);
+  const [composerDraft, setComposerDraft] = useState('');
 
-  // Persist to localStorage
-  useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(conversations));
-    } catch (e) {
-      console.warn('Failed to save chat conversations', e);
-    }
-  }, [conversations]);
+  // Immediately isolate chat state whenever authenticated account changes or logs out
+  if (chatStore.ownerKey !== acctKey) {
+    setChatStore({
+      ownerKey: acctKey,
+      conversations: loadAccountConversations(acctKey)
+    });
+    setActiveConversationId(null);
+    setComposerDraft('');
+    if (isOpen) setIsOpen(false);
+    if (isMinimized) setIsMinimized(false);
+  }
+
+  const conversations = chatStore.conversations;
+
+  const setConversations = useCallback(
+    (updater) => {
+      setChatStore((prev) => {
+        if (prev.ownerKey !== acctKey) return prev;
+        const nextList = typeof updater === 'function' ? updater(prev.conversations) : updater;
+        if (acctKey) {
+          try {
+            localStorage.setItem(`${STORAGE_PREFIX}${acctKey}`, JSON.stringify(nextList));
+          } catch (e) {
+            console.warn('Failed to save chat conversations', e);
+          }
+        }
+        return {
+          ownerKey: acctKey,
+          conversations: nextList
+        };
+      });
+    },
+    [acctKey]
+  );
 
   // Total unread count
   const unreadTotal = conversations.reduce((acc, conv) => acc + (conv.unreadCount || 0), 0);
@@ -54,17 +87,20 @@ export function ChatProvider({ children }) {
     );
   };
 
-  // Open chat directly for a specific item (from card)
-  const openChatWithItem = (item) => {
+  // Open chat directly for a specific item (from card, details page, or meetup review)
+  const openChatWithItem = (item, options = {}) => {
     if (!item) return;
 
     const existing = conversations.find(
-      (c) => c.listing?.id === item.id || (c.sellerId && c.sellerId === item.seller_id)
+      (c) => String(c.listing?.id) === String(item.id) || (c.sellerId && c.sellerId === item.seller_id)
     );
 
     if (existing) {
       setActiveConversationId(existing.id);
       markAsRead(existing.id);
+      if (options?.draftText) {
+        setComposerDraft(options.draftText);
+      }
       setIsOpen(true);
       setIsMinimized(false);
       return;
@@ -87,8 +123,7 @@ export function ChatProvider({ children }) {
         avatarBg: '#70182c',
         online: true,
         verified: true,
-        responseTime: '15 mins',
-        rating: '4.9 ★ (Verified Student)'
+        responseTime: '15 mins'
       },
       listing: {
         id: item.id,
@@ -99,7 +134,7 @@ export function ChatProvider({ children }) {
         image: item.image || (item.photos && item.photos[0]) || null,
         category: item.category || 'General',
         meetupSpot: item.notes || item.pickupSpot || item.meetupSpot || 'Library Entrance',
-        status: 'Available',
+        status: item.status === 'sold' ? 'Sold' : 'Available',
         sublabel: `${item.condition || 'Verified'} • ${item.category || 'Item'}`,
         dateLabel: 'Today'
       },
@@ -110,6 +145,9 @@ export function ChatProvider({ children }) {
 
     setConversations((prev) => [newConversation, ...prev]);
     setActiveConversationId(newConvId);
+    if (options?.draftText) {
+      setComposerDraft(options.draftText);
+    }
     setIsOpen(true);
     setIsMinimized(false);
   };
@@ -168,6 +206,7 @@ export function ChatProvider({ children }) {
         return c;
       })
     );
+    setComposerDraft('');
   };
 
   // Toggle reaction on a message (e.g. ❤️ or 👍)
@@ -199,9 +238,12 @@ export function ChatProvider({ children }) {
     setConversations([]);
     setActiveConversationId(null);
     setIsOpen(false);
-    try {
-      localStorage.removeItem(STORAGE_KEY);
-    } catch (_e) {}
+    setComposerDraft('');
+    if (acctKey) {
+      try {
+        localStorage.removeItem(`${STORAGE_PREFIX}${acctKey}`);
+      } catch (_e) {}
+    }
   };
 
   return (
@@ -213,6 +255,8 @@ export function ChatProvider({ children }) {
         isOpen,
         isMinimized,
         unreadTotal,
+        composerDraft,
+        setComposerDraft,
         openChatWithItem,
         openConversation,
         openInbox,

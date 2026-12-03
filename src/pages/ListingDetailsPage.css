@@ -253,6 +253,12 @@
   color: var(--unimart-maroon, #70182c);
 }
 
+.unimart-detail-wishlist-pill.is-wishlisted {
+  border-color: rgba(225, 29, 72, 0.32);
+  background: #fff1f2;
+  color: #be123c;
+}
+
 .unimart-detail-title {
   font-size: clamp(1.35rem, 2.2vw, 1.85rem);
   font-weight: 800;
@@ -552,6 +558,12 @@
   background: rgba(255, 255, 255, 0.06);
   border-color: rgba(255, 255, 255, 0.14);
   color: #cbd5e1;
+}
+
+[data-theme="dark"] .unimart-detail-wishlist-pill.is-wishlisted {
+  background: rgba(225, 29, 72, 0.2);
+  border-color: rgba(251, 113, 133, 0.4);
+  color: #fda4af;
 }
 
 [data-theme="dark"] .unimart-detail-chat-btn {

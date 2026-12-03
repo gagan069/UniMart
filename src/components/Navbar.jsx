@@ -1,8 +1,15 @@
 import React, { useState, useRef, useEffect } from 'react';
+import { Link } from 'react-router-dom';
+import { useSelector } from 'react-redux';
 import { isAdmin as checkIsAdmin } from '../lib/permissions.js';
+import { selectWishlistCount } from '../store/selectors.js';
 import { useChat } from '../context/ChatContext.jsx';
+import { useCart } from '../context/cartContextState.js';
+import { formatNotificationTime } from '../lib/accountStorage.js';
 import { useSearchAutocomplete } from '../hooks/useSearchAutocomplete.js';
 import SearchSuggestions from './SearchSuggestions.jsx';
+import ListingImage from './ListingImage.jsx';
+import MeetupReviewModal from './MeetupReviewModal.jsx';
 
 export default function Navbar({
   handleGoToLogin,
@@ -14,13 +21,7 @@ export default function Navbar({
   visibleListings = [],
   onNavigateToListing,
   hideMobileBottomNav = false,
-  cartItems = [],
-  onUpdateCartQty,
-  onRemoveFromCart,
-  onCheckout,
-  notifications = [],
-  onMarkAllNotificationsRead,
-  onMarkNotificationRead,
+  mobileNavActiveTab = 'explore',
   handleSellClick,
   onSearchSubmit,
   onSavedClick,
@@ -36,9 +37,46 @@ export default function Navbar({
   const [isUserMenuOpen, setIsUserMenuOpen] = useState(false);
   const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
   const [isCartOpen, setIsCartOpen] = useState(false);
-  const [mobileActiveTab, setMobileActiveTab] = useState('explore');
+  const [mobileActiveTab, setMobileActiveTab] = useState(mobileNavActiveTab);
+  const [prevNavTab, setPrevNavTab] = useState(mobileNavActiveTab);
+  const [prevUserId, setPrevUserId] = useState(() => user?.id || null);
 
-  const { isOpen: isChatOpen, unreadTotal = 0, toggleChat } = useChat() || {};
+  // Sync active tab when navigated from another route (e.g. /saved)
+  if (mobileNavActiveTab && mobileNavActiveTab !== prevNavTab) {
+    setPrevNavTab(mobileNavActiveTab);
+    setMobileActiveTab(mobileNavActiveTab);
+  }
+
+  // Close account popovers when switching users or signing out
+  const currentUserId = user?.id || null;
+  if (currentUserId !== prevUserId) {
+    setPrevUserId(currentUserId);
+    if (isUserMenuOpen) setIsUserMenuOpen(false);
+    if (isNotificationsOpen) setIsNotificationsOpen(false);
+    if (isCartOpen) setIsCartOpen(false);
+  }
+
+  const savedCount = useSelector(selectWishlistCount);
+  const {
+    isOpen: isChatOpen,
+    unreadTotal = 0,
+    toggleChat,
+    openChatWithItem
+  } = useChat() || {};
+
+  const {
+    cartItems = [],
+    eligibleCartItems = [],
+    cartSubtotal = 0,
+    notifications = [],
+    handleRemoveFromCart,
+    isMeetupReviewOpen = false,
+    openMeetupReview,
+    closeMeetupReview,
+    handleMarkAllNotificationsRead,
+    handleMarkNotificationRead,
+    handleClearNotifications
+  } = useCart() || {};
 
   const {
     containerRef: searchBoxRef,
@@ -122,8 +160,7 @@ export default function Navbar({
   };
 
   const unreadCount = notifications.filter((n) => !n.read).length;
-  const totalCartCount = cartItems.reduce((acc, item) => acc + (item.qty || 1), 0);
-  const cartSubtotal = cartItems.reduce((acc, item) => acc + (item.price || 0) * (item.qty || 1), 0);
+  const totalCartCount = cartItems.length;
 
   return (
     <>
@@ -294,18 +331,49 @@ export default function Navbar({
               >
                 <div className="unimart-popover-header">
                   <div className="fw-bold fs-6">Campus Alerts</div>
-                  {unreadCount > 0 ? (
-                    <button
-                      type="button"
-                      className="btn btn-sm btn-link p-0 text-decoration-none small text-danger fw-semibold"
-                      onClick={onMarkAllNotificationsRead}
-                    >
-                      Mark all read
-                    </button>
-                  ) : (
-                    <span className="small text-muted">All caught up</span>
-                  )}
+                  <div className="d-flex align-items-center gap-2">
+                    {unreadCount > 0 ? (
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-link p-0 text-decoration-none small text-danger fw-semibold"
+                        onClick={handleMarkAllNotificationsRead}
+                      >
+                        Mark all read
+                      </button>
+                    ) : notifications.length > 0 ? (
+                      <span className="small text-muted">All read</span>
+                    ) : null}
+                    {notifications.length > 0 && (
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-link p-0 text-decoration-none small text-muted fw-semibold"
+                        onClick={handleClearNotifications}
+                        aria-label="Clear notification history"
+                      >
+                        Clear
+                      </button>
+                    )}
+                  </div>
                 </div>
+
+                {unreadTotal > 0 && (
+                  <button
+                    type="button"
+                    className="unimart-notif-chat-strip w-100 text-start border-bottom"
+                    onClick={() => {
+                      setIsNotificationsOpen(false);
+                      if (toggleChat) toggleChat();
+                    }}
+                  >
+                    <span className="material-symbols-outlined" style={{ fontSize: '17px', color: 'var(--unimart-maroon)' }}>
+                      mark_chat_unread
+                    </span>
+                    <span className="small fw-semibold flex-grow-1">
+                      {unreadTotal} unread chat {unreadTotal === 1 ? 'message' : 'messages'}
+                    </span>
+                    <span className="small text-danger fw-semibold">Open</span>
+                  </button>
+                )}
 
                 <div className="unimart-notif-list">
                   {notifications && notifications.length > 0 ? (
@@ -313,12 +381,23 @@ export default function Navbar({
                       <div
                         key={notif.id}
                         className={`unimart-notif-item ${notif.read ? '' : 'unread'}`}
-                        onClick={() => onMarkNotificationRead && onMarkNotificationRead(notif.id)}
+                        onClick={() => {
+                          if (handleMarkNotificationRead) handleMarkNotificationRead(notif.id);
+                          if (notif.linkTo && navigate) {
+                            setIsNotificationsOpen(false);
+                            navigate(notif.linkTo);
+                          }
+                        }}
                         role="button"
                         tabIndex={0}
                         onKeyDown={(e) => {
                           if (e.key === 'Enter' || e.key === ' ') {
-                            if (onMarkNotificationRead) onMarkNotificationRead(notif.id);
+                            e.preventDefault();
+                            if (handleMarkNotificationRead) handleMarkNotificationRead(notif.id);
+                            if (notif.linkTo && navigate) {
+                              setIsNotificationsOpen(false);
+                              navigate(notif.linkTo);
+                            }
                           }
                         }}
                       >
@@ -331,7 +410,7 @@ export default function Navbar({
                           <div className="d-flex justify-content-between align-items-center">
                             <span className="fw-bold small text-dark text-truncate">{notif.title}</span>
                             <span className="text-muted ms-2 flex-shrink-0" style={{ fontSize: '0.68rem' }}>
-                              {notif.time}
+                              {notif.time || formatNotificationTime(notif.createdAt)}
                             </span>
                           </div>
                           <p className="mb-0 text-muted small mt-1" style={{ fontSize: '0.78rem', lineHeight: '1.3' }}>
@@ -341,7 +420,11 @@ export default function Navbar({
                       </div>
                     ))
                   ) : (
-                    <div className="text-center py-4 text-muted small">No notifications yet.</div>
+                    <div className="text-center py-4 px-3 text-muted small">
+                      {user
+                        ? 'No alerts yet. Activity from your listings and local reviews will appear here.'
+                        : 'Sign in to view listing alerts and activity updates.'}
+                    </div>
                   )}
                 </div>
               </div>
@@ -392,88 +475,110 @@ export default function Navbar({
                     <span className="material-symbols-outlined d-block mb-2" style={{ fontSize: '32px' }}>
                       remove_shopping_cart
                     </span>
-                    <p className="small mb-2">Your cart is currently empty.</p>
+                    <p className="small mb-2 px-2">
+                      {!user
+                        ? 'Sign in with your Chitkara account to add listings to your campus cart.'
+                        : 'Your campus cart is currently empty.'}
+                    </p>
                     <button
                       type="button"
                       className="btn btn-sm btn-outline-danger rounded-pill px-3"
                       onClick={() => {
                         setIsCartOpen(false);
-                        if (onSearchSubmit) onSearchSubmit('');
+                        if (!user) {
+                          handleGoToLogin();
+                        } else if (navigate) {
+                          navigate('/');
+                        } else if (onSearchSubmit) {
+                          onSearchSubmit('');
+                        }
                       }}
                     >
-                      Explore Marketplace
+                      {!user ? 'Sign In' : 'Explore Marketplace'}
                     </button>
                   </div>
                 ) : (
                   <>
                     <div className="unimart-cart-list">
                       {cartItems.map((item) => (
-                        <div key={item.id} className="unimart-cart-row">
-                          <div className="unimart-notif-icon-wrap" style={{ width: '38px', height: '38px' }}>
-                            <span className="material-symbols-outlined" style={{ fontSize: '19px' }}>
-                              {item.icon || 'shopping_bag'}
-                            </span>
-                          </div>
+                        <div key={item.id} className={`unimart-cart-row ${!item.isAvailable ? 'is-unavailable' : ''}`}>
+                          <Link
+                            to={`/listing/${item.id}`}
+                            onClick={() => setIsCartOpen(false)}
+                            className="flex-shrink-0 text-decoration-none"
+                            aria-label={`View ${item.title}`}
+                          >
+                            <ListingImage
+                              src={item.image}
+                              alt={item.title}
+                              className="unimart-cart-item-thumb"
+                              fallbackIcon={item.icon || 'shopping_bag'}
+                              iconSize={18}
+                            />
+                          </Link>
                           <div className="flex-grow-1" style={{ minWidth: 0 }}>
-                            <div className="fw-semibold small text-truncate" title={item.title}>
+                            <Link
+                              to={`/listing/${item.id}`}
+                              onClick={() => setIsCartOpen(false)}
+                              className="fw-semibold small text-truncate d-block text-decoration-none unimart-cart-title-link"
+                              title={item.title}
+                            >
                               {item.title}
+                            </Link>
+                            <div className="text-muted small text-truncate" style={{ fontSize: '0.72rem' }}>
+                              <strong style={{ color: 'var(--unimart-maroon)' }}>
+                                {item.price === 0 ? 'Free' : `₹${Number(item.price || 0).toLocaleString('en-IN')}`}
+                              </strong>
+                              {item.seller ? ` • ${item.seller}` : ''}
                             </div>
-                            <div className="text-muted small" style={{ fontSize: '0.72rem' }}>
-                              ₹{Number(item.price || 0).toLocaleString('en-IN')} each
+                            <div className="text-muted d-flex align-items-center gap-1 flex-wrap" style={{ fontSize: '0.68rem' }}>
+                              {item.unavailableReason ? (
+                                <span className="badge bg-secondary-subtle text-secondary-emphasis rounded-pill px-2 py-0">
+                                  {item.unavailableReason}
+                                </span>
+                              ) : item.meetupSpot ? (
+                                <span className="text-truncate">{item.meetupSpot}</span>
+                              ) : null}
                             </div>
                           </div>
-                          <div className="d-flex align-items-center gap-1">
-                            <button
-                              type="button"
-                              className="unimart-cart-qty-btn"
-                              onClick={() => onUpdateCartQty && onUpdateCartQty(item.id, -1)}
-                              title="Decrease quantity"
-                              aria-label="Decrease quantity"
-                            >
-                              -
-                            </button>
-                            <span className="px-1 small fw-bold">{item.qty || 1}</span>
-                            <button
-                              type="button"
-                              className="unimart-cart-qty-btn"
-                              onClick={() => onUpdateCartQty && onUpdateCartQty(item.id, 1)}
-                              title="Increase quantity"
-                              aria-label="Increase quantity"
-                            >
-                              +
-                            </button>
-                            <button
-                              type="button"
-                              className="btn btn-link text-danger p-0 ms-1"
-                              onClick={() => onRemoveFromCart && onRemoveFromCart(item.id)}
-                              title="Remove item"
-                              aria-label="Remove item"
-                            >
-                              <span className="material-symbols-outlined" style={{ fontSize: '18px' }}>delete</span>
-                            </button>
-                          </div>
+                          <button
+                            type="button"
+                            className="btn btn-link text-danger p-1 flex-shrink-0"
+                            onClick={() => handleRemoveFromCart && handleRemoveFromCart(item.id)}
+                            title="Remove from cart"
+                            aria-label={`Remove ${item.title} from cart`}
+                          >
+                            <span className="material-symbols-outlined" style={{ fontSize: '18px' }}>delete</span>
+                          </button>
                         </div>
                       ))}
                     </div>
 
                     <div className="pt-2 border-top">
                       <div className="d-flex justify-content-between align-items-center mb-3">
-                        <span className="text-muted small">Total Meetup Amount:</span>
+                        <span className="text-muted small">
+                          Estimated Total ({eligibleCartItems.length} available):
+                        </span>
                         <span className="fw-bolder fs-5" style={{ color: 'var(--unimart-maroon)' }}>
                           ₹{cartSubtotal.toLocaleString('en-IN')}
                         </span>
                       </div>
                       <button
                         type="button"
+                        id="cart-review-meetup-btn"
                         className="unimart-sell-btn w-100 justify-content-center py-2"
-                        onClick={onCheckout}
+                        disabled={eligibleCartItems.length === 0}
+                        onClick={() => {
+                          setIsCartOpen(false);
+                          if (openMeetupReview) openMeetupReview();
+                        }}
                       >
-                        <span className="material-symbols-outlined" style={{ fontSize: '18px' }}>check_circle</span>
-                        <span>Arrange Campus Meetup</span>
+                        <span className="material-symbols-outlined" style={{ fontSize: '18px' }}>handshake</span>
+                        <span>Review Meetup Plan</span>
                       </button>
                       <div className="text-center mt-2">
                         <span className="text-muted" style={{ fontSize: '0.68rem' }}>
-                          Pay in-person at Central Library via UPI or Cash
+                          Pay in-person via UPI or Cash during campus meetup
                         </span>
                       </div>
                     </div>
@@ -544,6 +649,28 @@ export default function Navbar({
                   <div className="text-muted" style={{ fontSize: '0.72rem' }}>
                     {user.email}
                   </div>
+                </div>
+
+                {/* Saved Listings link */}
+                <div className="py-1 border-bottom">
+                  <button
+                    type="button"
+                    id="nav-dropdown-saved-btn"
+                    className="dropdown-item d-flex align-items-center justify-content-between gap-2 px-3 py-2 fw-semibold"
+                    style={{ fontSize: '0.8rem' }}
+                    onClick={() => {
+                      setIsUserMenuOpen(false);
+                      if (navigate) navigate('/saved');
+                    }}
+                  >
+                    <span className="d-inline-flex align-items-center gap-2">
+                      <span className="material-symbols-outlined" style={{ fontSize: '16px', color: 'var(--unimart-maroon)' }}>
+                        favorite
+                      </span>
+                      <span>Saved Items</span>
+                    </span>
+                    <span className="badge rounded-pill bg-light text-dark border">{savedCount}</span>
+                  </button>
                 </div>
 
                 {/* Admin route link if admin */}
@@ -646,6 +773,18 @@ export default function Navbar({
               </button>
             )}
 
+            <button
+              type="button"
+              className="btn btn-light border rounded-pill py-2 px-3 d-flex align-items-center justify-content-center gap-2 fw-semibold"
+              onClick={() => {
+                setIsUserMenuOpen(false);
+                if (navigate) navigate('/saved');
+              }}
+            >
+              <span className="material-symbols-outlined" style={{ fontSize: '18px', color: 'var(--unimart-maroon)' }}>favorite</span>
+              <span>Saved Items ({savedCount})</span>
+            </button>
+
             {checkIsAdmin(user) && (
               <button
                 type="button"
@@ -705,6 +844,8 @@ export default function Navbar({
           const el = document.getElementById('marketplace-catalog');
           if (el) {
             el.scrollIntoView({ behavior: 'smooth' });
+          } else if (navigate) {
+            navigate('/');
           } else {
             window.scrollTo({ top: 0, behavior: 'smooth' });
           }
@@ -726,9 +867,15 @@ export default function Navbar({
           setIsCartOpen(false);
           if (onSavedClick) onSavedClick();
         }}
-        aria-label="Saved Items"
+        aria-label={`Saved Items${savedCount > 0 ? `, ${savedCount} saved` : ''}`}
+        aria-current={!isChatOpen && !isUserMenuOpen && mobileActiveTab === 'saved' ? 'page' : undefined}
       >
-        <span className="material-symbols-outlined">favorite</span>
+        <span className="unimart-mobile-nav-icon-wrap">
+          <span className="material-symbols-outlined">favorite</span>
+          {user && savedCount > 0 && (
+            <span className="unimart-mobile-nav-badge">{savedCount > 9 ? '9+' : savedCount}</span>
+          )}
+        </span>
         <span className="unimart-mobile-nav-label">Saved</span>
       </button>
 
@@ -792,6 +939,19 @@ export default function Navbar({
       </button>
     </nav>
     )}
+
+    <MeetupReviewModal
+      isOpen={isMeetupReviewOpen}
+      onClose={closeMeetupReview}
+      eligibleItems={eligibleCartItems}
+      subtotal={cartSubtotal}
+      onOpenSellerChat={(targetItem, draftText) => {
+        if (closeMeetupReview) closeMeetupReview();
+        if (openChatWithItem && targetItem) {
+          openChatWithItem(targetItem, { draftText });
+        }
+      }}
+    />
     </>
   );
 }
