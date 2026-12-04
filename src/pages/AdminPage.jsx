@@ -24,7 +24,7 @@ import AdminConfirmModal from '../components/admin/AdminConfirmModal.jsx';
 import AdminEditDiffViewer from '../components/admin/AdminEditDiffViewer.jsx';
 import Pagination from '../components/Pagination.jsx';
 import { categories } from '../lib/categories.js';
-import { resolveCategoryId } from '../lib/constants.js';
+import { CATEGORY_THEME_MAP, resolveCategoryId } from '../lib/constants.js';
 import { formatAdminTimestamp } from '../lib/adminReviewUtils.js';
 import { resetDatabase } from '../api/db.js';
 import { appendNotificationForUserId } from '../lib/accountStorage.js';
@@ -492,8 +492,8 @@ export default function AdminPage() {
     activeView === 'pending'
       ? 'Evaluate new student submissions and proposed listing updates before publishing.'
       : activeView === 'catalog'
-      ? 'Browse, verify status, inspect, or remove campus listings.'
-      : 'Campus moderation queue and catalog directory for verified student listings.';
+      ? 'Browse, check status, inspect, or remove campus listings.'
+      : 'Campus moderation queue and listing catalog for student submissions.';
 
   const showPendingSection = activeView === 'overview' || activeView === 'pending';
   const showCatalogSection = activeView === 'overview' || activeView === 'catalog';
@@ -683,12 +683,16 @@ export default function AdminPage() {
                     <p className="adm-state-desc mb-0">Loading moderation queue...</p>
                   </div>
                 ) : pendingQueue.length === 0 ? (
-                  <div className="adm-state-panel">
-                    <span className="material-symbols-outlined adm-state-icon is-sage" aria-hidden="true">task_alt</span>
-                    <h3 className="adm-state-title">All caught up</h3>
-                    <p className="adm-state-desc">
-                      No new student submissions or edited listings are waiting for review right now.
-                    </p>
+                  <div className="adm-queue-empty" role="status">
+                    <div className="adm-queue-empty-icon" aria-hidden="true">
+                      <span className="material-symbols-outlined" style={{ fontSize: '20px' }}>task_alt</span>
+                    </div>
+                    <div className="adm-queue-empty-text">
+                      <h3 className="adm-queue-empty-title">All caught up</h3>
+                      <p className="adm-queue-empty-desc">
+                        No new student submissions or edited listings are awaiting review right now.
+                      </p>
+                    </div>
                   </div>
                 ) : visiblePendingQueue.length === 0 ? (
                   <div className="adm-state-panel">
@@ -718,6 +722,7 @@ export default function AdminPage() {
                           const isEdit = Boolean(item.hasPendingEdit);
                           const isDiffOpen = expandedDiffId === item.id;
                           const isSelected = String(selectedItem?.id) === String(item.id);
+                          const rowThemeClass = CATEGORY_THEME_MAP[resolveCategoryId(item)] || 'theme-academic';
                           const hasProposedPrice =
                             isEdit &&
                             item.pendingEdit?.price !== undefined &&
@@ -726,7 +731,7 @@ export default function AdminPage() {
                           return (
                             <React.Fragment key={item.id}>
                               <tr
-                                className={`adm-row unimart-pending-row unimart-clickable-row ${isSelected ? 'is-selected' : ''}`}
+                                className={`adm-row ${rowThemeClass} unimart-pending-row unimart-clickable-row ${isSelected ? 'is-selected' : ''}`}
                                 tabIndex={0}
                                 onClick={(e) => handleSelectRow(item, e.currentTarget)}
                                 onKeyDown={(e) => {
@@ -827,7 +832,7 @@ export default function AdminPage() {
                                   <div className="adm-row-actions">
                                     <button
                                       type="button"
-                                      className="adm-btn adm-btn-sm adm-btn-primary"
+                                      className="adm-btn adm-btn-sm adm-btn-success"
                                       disabled={isModerating}
                                       onClick={(e) => {
                                         e.stopPropagation();
@@ -874,10 +879,11 @@ export default function AdminPage() {
                     {visiblePendingQueue.map((item) => {
                       const isEdit = Boolean(item.hasPendingEdit);
                       const isDiffOpen = expandedDiffId === item.id;
+                      const rowThemeClass = CATEGORY_THEME_MAP[resolveCategoryId(item)] || 'theme-academic';
                       return (
                         <article
                           key={item.id}
-                          className="adm-mobile-card unimart-pending-row"
+                          className={`adm-mobile-card ${rowThemeClass} unimart-pending-row`}
                           onClick={() => handleSelectRow(item)}
                         >
                           <div className="adm-mobile-card-top">
@@ -935,7 +941,7 @@ export default function AdminPage() {
                             </button>
                             <button
                               type="button"
-                              className="adm-btn adm-btn-sm adm-btn-primary"
+                              className="adm-btn adm-btn-sm adm-btn-success"
                               disabled={isModerating}
                               onClick={() => requestApprove(item)}
                               id={`admin-approve-btn-${item.id}`}
@@ -1038,10 +1044,11 @@ export default function AdminPage() {
                         {paginatedListings.map((item) => {
                           const isSelected = String(selectedItem?.id) === String(item.id);
                           const canQuickApprove = item.status === 'pending' || item.hasPendingEdit;
+                          const rowThemeClass = CATEGORY_THEME_MAP[resolveCategoryId(item)] || 'theme-academic';
                           return (
                             <tr
                               key={item.id}
-                              className={`adm-row unimart-clickable-row ${isSelected ? 'is-selected' : ''}`}
+                              className={`adm-row ${rowThemeClass} unimart-clickable-row ${isSelected ? 'is-selected' : ''}`}
                               tabIndex={0}
                               onClick={(e) => handleSelectRow(item, e.currentTarget)}
                               onKeyDown={(e) => {
@@ -1110,7 +1117,7 @@ export default function AdminPage() {
                                   {canQuickApprove && (
                                     <button
                                       type="button"
-                                      className="adm-btn adm-btn-sm adm-btn-primary"
+                                      className="adm-btn adm-btn-sm adm-btn-success"
                                       disabled={isModerating}
                                       onClick={(e) => {
                                         e.stopPropagation();
@@ -1147,10 +1154,11 @@ export default function AdminPage() {
                   <div className="adm-mobile-list" id="admin-listings-table">
                     {paginatedListings.map((item) => {
                       const canQuickApprove = item.status === 'pending' || item.hasPendingEdit;
+                      const rowThemeClass = CATEGORY_THEME_MAP[resolveCategoryId(item)] || 'theme-academic';
                       return (
                         <article
                           key={item.id}
-                          className="adm-mobile-card"
+                          className={`adm-mobile-card ${rowThemeClass}`}
                           onClick={() => handleSelectRow(item)}
                         >
                           <div className="adm-mobile-card-top">
@@ -1188,7 +1196,7 @@ export default function AdminPage() {
                             {canQuickApprove && (
                               <button
                                 type="button"
-                                className="adm-btn adm-btn-sm adm-btn-primary"
+                                className="adm-btn adm-btn-sm adm-btn-success"
                                 disabled={isModerating}
                                 onClick={() => requestApprove(item)}
                                 id={`admin-table-approve-btn-${item.id}`}

@@ -31,7 +31,7 @@ const AdminSummaryStrip = memo(function AdminSummaryStrip({
       <div className="adm-metrics-grid">
         <button
           type="button"
-          className={`adm-metric-cell adm-metric-priority ${pendingCount > 0 ? 'has-pending' : ''}`}
+          className={`adm-metric-cell metric-pending adm-metric-priority ${pendingCount > 0 ? 'has-pending' : ''}`}
           onClick={() => onSelectStatus('Pending')}
         >
           <span className="adm-metric-label">Needs review</span>
@@ -47,7 +47,7 @@ const AdminSummaryStrip = memo(function AdminSummaryStrip({
 
         <button
           type="button"
-          className="adm-metric-cell"
+          className="adm-metric-cell metric-total"
           onClick={() => onSelectStatus('All')}
         >
           <span className="adm-metric-label">Total listings</span>
@@ -56,7 +56,7 @@ const AdminSummaryStrip = memo(function AdminSummaryStrip({
 
         <button
           type="button"
-          className="adm-metric-cell"
+          className="adm-metric-cell metric-approved"
           onClick={() => onSelectStatus('Approved')}
         >
           <span className="adm-metric-label">Approved</span>
@@ -65,7 +65,7 @@ const AdminSummaryStrip = memo(function AdminSummaryStrip({
 
         <button
           type="button"
-          className="adm-metric-cell"
+          className="adm-metric-cell metric-rejected"
           onClick={() => onSelectStatus('Rejected')}
         >
           <span className="adm-metric-label">Rejected</span>
@@ -74,14 +74,14 @@ const AdminSummaryStrip = memo(function AdminSummaryStrip({
 
         <button
           type="button"
-          className="adm-metric-cell"
+          className="adm-metric-cell metric-sold"
           onClick={() => onSelectStatus('Sold')}
         >
           <span className="adm-metric-label">Sold</span>
           <span className="adm-metric-value">{soldCount}</span>
         </button>
 
-        <div className="adm-metric-cell adm-metric-static">
+        <div className="adm-metric-cell metric-value adm-metric-static">
           <span className="adm-metric-label">Approved value</span>
           <span className="adm-metric-value">₹{totalMarketValue.toLocaleString('en-IN')}</span>
         </div>

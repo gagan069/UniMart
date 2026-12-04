@@ -361,7 +361,7 @@ export default function AdminPreviewModal({
 
               <button
                 type="button"
-                className="adm-btn adm-btn-primary"
+                className="adm-btn adm-btn-success"
                 onClick={() => onApprove(item)}
                 id="admin-preview-approve-btn"
               >

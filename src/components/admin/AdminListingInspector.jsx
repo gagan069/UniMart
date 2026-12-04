@@ -8,6 +8,7 @@ import {
   isBooksCategory,
   resolveListingSellerMeta
 } from '../../lib/adminReviewUtils.js';
+import { CATEGORY_THEME_MAP, resolveCategoryId } from '../../lib/constants.js';
 
 export default function AdminListingInspector({
   item,
@@ -44,6 +45,7 @@ export default function AdminListingInspector({
 
   const seller = resolveListingSellerMeta(item);
   const diff = isEdit ? computeListingDiff(item) : null;
+  const themeClass = CATEGORY_THEME_MAP[resolveCategoryId(item)] || 'theme-academic';
   const proposedPrice =
     isEdit && item.pendingEdit?.price !== undefined && Number(item.pendingEdit.price) !== Number(item.price)
       ? Number(item.pendingEdit.price)
@@ -62,7 +64,7 @@ export default function AdminListingInspector({
 
   return (
     <aside
-      className="adm-inspector"
+      className={`adm-inspector ${themeClass}`}
       aria-label={`Listing inspector for ${item.title}`}
       id="admin-listing-inspector"
     >
@@ -275,7 +277,7 @@ export default function AdminListingInspector({
             </button>
             <button
               type="button"
-              className="adm-btn adm-btn-primary"
+              className="adm-btn adm-btn-success"
               disabled={isModerating}
               onClick={() => onApprove(item)}
               id="admin-preview-approve-btn"

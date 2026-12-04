@@ -47,7 +47,7 @@ export default function AdminConfirmModal({
   let message = `Approve "${item.title}"? It will be published immediately to the campus marketplace.`;
   let confirmBtnText = 'Approve & Publish';
   let tone = 'tone-approve';
-  let confirmVariant = 'adm-btn-primary';
+  let confirmVariant = 'adm-btn-success';
 
   if (type === 'approve') {
     if (isEdit) {

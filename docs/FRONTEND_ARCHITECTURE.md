@@ -33,7 +33,7 @@
 - Filtered marketplace query state (`category`, `q`, `minPrice`, `maxPrice`, `conditions`, `meetupSpot`, `sort`, `page`, `tab`) lives synchronously in URL search parameters (`src/lib/listingUtils.js`).
 - `src/lib/pendingAuthIntent.js` stores sanitized internal `returnTo`, optional `returnFrom` marketplace route (e.g., `/?sort=price-asc`), and deferred guest action (`save`, `add_to_cart`, `open_chat`, `open_sell`), preserving `"Back to Marketplace"` filter continuity across login redirects.
 
-## 3. Admin Review Center Architecture (Phase 7)
+## 3. Admin Review Center Architecture (Phase 7 / 7.1)
 
 - **Component Structure**:
   - `src/pages/AdminPage.jsx`: Orchestrates Redux listing moderation state, view navigation (`Overview`, `Pending review`, `All listings`, `Approved`, `Rejected`, `Sold`), filtering, pagination, and modal/inspector coordination.
@@ -43,7 +43,7 @@
   - `src/components/admin/AdminPreviewModal.jsx`: Lazily loaded full review & side-by-side edit comparison modal used for `< 1200px` tablet/mobile inspection and desktop expand view.
   - `src/components/admin/AdminEditDiffViewer.jsx` & `src/components/admin/AdminConfirmModal.jsx`: Shared `computeListingDiff` comparison table and focus-managed confirmation dialog.
   - `src/lib/adminReviewUtils.js`: Shared pure helpers (`resolveListingSellerMeta`, `computeListingDiff`, `getListingPhotos`, `formatAdminTimestamp`) ensuring consistent logic across inline diffs, inspector, and preview modal.
-- **Scoped Styling & Responsiveness**: All admin tokens and layout rules live strictly under `.adm-shell` inside `src/pages/AdminPage.css` (warm stone / deep sage light theme and deep charcoal / soft sage dark theme), using HTML tables at `>= 992px` and stacked review cards at `< 992px`.
+- **Scoped Styling & Responsiveness**: All admin tokens and layout rules live strictly under `.adm-shell` inside `src/pages/AdminPage.css` (warm cream / deep maroon light theme and warm plum-charcoal / rose-gold dark theme, plus subtle category-inspired row hover highlights wired via `CATEGORY_THEME_MAP`), using HTML tables at `>= 992px` and stacked review cards at `< 992px`.
 
 ## 4. Running Verification & Regression Tests
 
