@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, lazy, Suspense } from 'react';
+import React, { useState, useEffect, useRef, useMemo, useCallback, useSyncExternalStore, lazy, Suspense } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useSelector, useDispatch } from 'react-redux';
 import { useAuth } from '../context/authContextState.js';
@@ -9,58 +9,127 @@ import {
   rejectListing as rejectListingAction,
   deleteListing as deleteListingAction
 } from '../store/slices/listingsSlice.js';
+import {
+  selectAllListings,
+  selectListingsStatus,
+  selectListingsError
+} from '../store/selectors.js';
 import { useToast } from '../hooks/useToast.js';
 import ToastAlert from '../components/ToastAlert.jsx';
 import ListingImage from '../components/ListingImage.jsx';
+import AdminSidebar from '../components/admin/AdminSidebar.jsx';
+import AdminSummaryStrip from '../components/admin/AdminSummaryStrip.jsx';
+import AdminListingInspector from '../components/admin/AdminListingInspector.jsx';
 import AdminConfirmModal from '../components/admin/AdminConfirmModal.jsx';
 import AdminEditDiffViewer from '../components/admin/AdminEditDiffViewer.jsx';
 import Pagination from '../components/Pagination.jsx';
-
-const AdminPreviewModal = lazy(() => import('../components/admin/AdminPreviewModal.jsx'));
 import { categories } from '../lib/categories.js';
 import { resolveCategoryId } from '../lib/constants.js';
+import { formatAdminTimestamp } from '../lib/adminReviewUtils.js';
 import { resetDatabase } from '../api/db.js';
 import { appendNotificationForUserId } from '../lib/accountStorage.js';
 import '../Dashboard.css';
 import './AdminPage.css';
 
+const AdminPreviewModal = lazy(() => import('../components/admin/AdminPreviewModal.jsx'));
+
+const ADMIN_PAGE_SIZE = 25;
+
+function useMediaQuery(query) {
+  return useSyncExternalStore(
+    (onStoreChange) => {
+      if (typeof window === 'undefined') return () => {};
+      const mql = window.matchMedia(query);
+      mql.addEventListener('change', onStoreChange);
+      return () => mql.removeEventListener('change', onStoreChange);
+    },
+    () => (typeof window !== 'undefined' ? window.matchMedia(query).matches : true),
+    () => true
+  );
+}
+
+function StatusTag({ item }) {
+  if (item.status === 'pending') {
+    return (
+      <span className="adm-status-chip badge-pending">
+        <span className="material-symbols-outlined" style={{ fontSize: '13px' }} aria-hidden="true">schedule</span>
+        <span>Pending review</span>
+      </span>
+    );
+  }
+  if (item.hasPendingEdit) {
+    return (
+      <span className="adm-status-chip badge-pending">
+        <span className="material-symbols-outlined" style={{ fontSize: '13px' }} aria-hidden="true">edit_note</span>
+        <span>Edit pending</span>
+      </span>
+    );
+  }
+  if (item.status === 'rejected') {
+    return (
+      <span className="adm-status-chip badge-rejected">
+        <span className="material-symbols-outlined" style={{ fontSize: '13px' }} aria-hidden="true">cancel</span>
+        <span>Rejected</span>
+      </span>
+    );
+  }
+  if (item.status === 'sold') {
+    return (
+      <span className="adm-status-chip badge-sold">
+        <span className="material-symbols-outlined" style={{ fontSize: '13px' }} aria-hidden="true">sell</span>
+        <span>Sold</span>
+      </span>
+    );
+  }
+  return (
+    <span className="adm-status-chip badge-approved">
+      <span className="material-symbols-outlined" style={{ fontSize: '13px' }} aria-hidden="true">check_circle</span>
+      <span>Approved</span>
+    </span>
+  );
+}
+
 export default function AdminPage() {
-  const { user } = useAuth();
+  const { user, logout } = useAuth();
   const dispatch = useDispatch();
-  const productList = useSelector((state) => state.listings.items);
+  const productList = useSelector(selectAllListings);
+  const listingsStatus = useSelector(selectListingsStatus);
+  const listingsError = useSelector(selectListingsError);
   const { theme, toggleTheme } = useTheme();
   const navigate = useNavigate();
 
+  const isWideDesktop = useMediaQuery('(min-width: 1200px)');
+  const isTableLayout = useMediaQuery('(min-width: 992px)');
+
   const { toast, showToast, hideToast } = useToast(3500);
 
+  const [activeView, setActiveView] = useState('overview'); // 'overview' | 'pending' | 'catalog'
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('All'); // 'All' | 'Approved' | 'Pending' | 'Rejected' | 'Sold'
   const [categoryFilter, setCategoryFilter] = useState('All');
   const [expandedDiffId, setExpandedDiffId] = useState(null);
+  const [selectedId, setSelectedId] = useState(null);
+  const [isMobileNavOpen, setIsMobileNavOpen] = useState(false);
   const [isModerating, setIsModerating] = useState(false);
   const isModeratingRef = useRef(false);
+  const lastTriggerRef = useRef(null);
 
-  // Pagination state (25 listings per page)
   const [adminPage, setAdminPage] = useState(1);
-  const ADMIN_PAGE_SIZE = 25;
 
-  // Reset page when filter or search changes (render-phase adjustment)
   const [prevAdminFilterKey, setPrevAdminFilterKey] = useState(
-    () => `${statusFilter}__${categoryFilter}__${searchQuery}`
+    () => `${activeView}__${statusFilter}__${categoryFilter}__${searchQuery}`
   );
-  const currentAdminFilterKey = `${statusFilter}__${categoryFilter}__${searchQuery}`;
+  const currentAdminFilterKey = `${activeView}__${statusFilter}__${categoryFilter}__${searchQuery}`;
   if (currentAdminFilterKey !== prevAdminFilterKey) {
     setPrevAdminFilterKey(currentAdminFilterKey);
     setAdminPage(1);
   }
 
-  // Preview Modal state
   const [previewModalItem, setPreviewModalItem] = useState(null);
 
-  // Modal confirm state
   const [confirmModal, setConfirmModal] = useState({
     isOpen: false,
-    type: null, // 'approve' | 'reject' | 'remove'
+    type: null,
     item: null
   });
 
@@ -68,19 +137,118 @@ export default function AdminPage() {
     dispatch(fetchListings({ currentUser: user }));
   }, [dispatch, user]);
 
-  // Pending queue includes brand-new pending listings and approved listings with pending edits
-  const pendingQueue = productList.filter((item) => item.status === 'pending' || item.hasPendingEdit);
+  useEffect(() => {
+    if (!selectedId || confirmModal.isOpen || previewModalItem || isMobileNavOpen) return;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        setSelectedId(null);
+        if (lastTriggerRef.current && typeof lastTriggerRef.current.focus === 'function') {
+          setTimeout(() => lastTriggerRef.current?.focus(), 0);
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [selectedId, confirmModal.isOpen, previewModalItem, isMobileNavOpen]);
 
-  // Status counts for filters and stats
+  // Derived moderation & catalog metrics from authoritative Redux list
+  const {
+    pendingQueue,
+    pendingNewCount,
+    pendingEditCount,
+    approvedCount,
+    rejectedCount,
+    soldCount,
+    totalMarketValue
+  } = useMemo(() => {
+    const pending = [];
+    let newCnt = 0;
+    let editCnt = 0;
+    let approved = 0;
+    let rejected = 0;
+    let sold = 0;
+    let valueSum = 0;
+
+    for (const item of productList) {
+      if (item.status === 'pending' || item.hasPendingEdit) {
+        pending.push(item);
+        if (item.hasPendingEdit) editCnt += 1;
+        else newCnt += 1;
+      }
+      if (item.status === 'approved') {
+        approved += 1;
+        valueSum += Number(item.price) || 0;
+      } else if (item.status === 'rejected') {
+        rejected += 1;
+      } else if (item.status === 'sold') {
+        sold += 1;
+      }
+    }
+
+    return {
+      pendingQueue: pending,
+      pendingNewCount: newCnt,
+      pendingEditCount: editCnt,
+      approvedCount: approved,
+      rejectedCount: rejected,
+      soldCount: sold,
+      totalMarketValue: valueSum
+    };
+  }, [productList]);
+
   const totalCount = productList.length;
   const pendingCount = pendingQueue.length;
-  const approvedCount = productList.filter((item) => item.status === 'approved').length;
-  const rejectedCount = productList.filter((item) => item.status === 'rejected').length;
-  const soldCount = productList.filter((item) => item.status === 'sold').length;
 
-  const totalMarketValue = productList
-    .filter((item) => item.status === 'approved')
-    .reduce((acc, curr) => acc + (Number(curr.price) || 0), 0);
+  const matchesSearchAndCategory = useCallback(
+    (item) => {
+      if (categoryFilter !== 'All') {
+        const itemCatId = resolveCategoryId(item);
+        if (itemCatId !== categoryFilter) return false;
+      }
+
+      const q = searchQuery.trim().toLowerCase();
+      if (!q) return true;
+      return (
+        (item.title && item.title.toLowerCase().includes(q)) ||
+        (item.seller && item.seller.toLowerCase().includes(q)) ||
+        (item.category && item.category.toLowerCase().includes(q)) ||
+        (item.condition && item.condition.toLowerCase().includes(q)) ||
+        (item.description && item.description.toLowerCase().includes(q)) ||
+        (item.notes && item.notes.toLowerCase().includes(q)) ||
+        String(item.id).includes(q)
+      );
+    },
+    [categoryFilter, searchQuery]
+  );
+
+  const visiblePendingQueue = useMemo(
+    () => pendingQueue.filter(matchesSearchAndCategory),
+    [pendingQueue, matchesSearchAndCategory]
+  );
+
+  const filteredListings = useMemo(() => {
+    return productList.filter((item) => {
+      if (statusFilter === 'Approved' && item.status !== 'approved') return false;
+      if (statusFilter === 'Pending' && !(item.status === 'pending' || item.hasPendingEdit)) return false;
+      if (statusFilter === 'Rejected' && item.status !== 'rejected') return false;
+      if (statusFilter === 'Sold' && item.status !== 'sold') return false;
+      return matchesSearchAndCategory(item);
+    });
+  }, [productList, statusFilter, matchesSearchAndCategory]);
+
+  // Ensure selected listing stays consistent with current view & filters (prevents stale selections)
+  const selectedItem = useMemo(() => {
+    if (!selectedId) return null;
+    const target = productList.find((i) => String(i.id) === String(selectedId));
+    if (!target) return null;
+    if (activeView === 'pending') {
+      return visiblePendingQueue.some((i) => String(i.id) === String(selectedId)) ? target : null;
+    }
+    const inCatalog = filteredListings.some((i) => String(i.id) === String(selectedId));
+    const inPendingOverview =
+      activeView === 'overview' && visiblePendingQueue.some((i) => String(i.id) === String(selectedId));
+    return inCatalog || inPendingOverview ? target : null;
+  }, [selectedId, productList, activeView, visiblePendingQueue, filteredListings]);
 
   const getStatusCount = (statusKey) => {
     switch (statusKey) {
@@ -98,72 +266,87 @@ export default function AdminPage() {
     }
   };
 
-  // Filter all-listings table by status pill, category, and search query
-  const filteredListings = productList.filter((item) => {
-    // 1. Status Filter
-    if (statusFilter === 'Approved' && item.status !== 'approved') return false;
-    if (statusFilter === 'Pending' && !(item.status === 'pending' || item.hasPendingEdit)) return false;
-    if (statusFilter === 'Rejected' && item.status !== 'rejected') return false;
-    if (statusFilter === 'Sold' && item.status !== 'sold') return false;
+  const handleSelectSidebarView = useCallback((nextView, nextStatus = 'All') => {
+    setActiveView(nextView);
+    setStatusFilter(nextStatus);
+  }, []);
 
-    // 2. Category Filter
-    if (categoryFilter !== 'All') {
-      const itemCatId = resolveCategoryId(item);
-      if (itemCatId !== categoryFilter) return false;
+  const handleStatusPillSelect = useCallback((nextStatus) => {
+    setStatusFilter(nextStatus);
+    if (nextStatus === 'Pending' && activeView === 'catalog') {
+      setActiveView('overview');
     }
+  }, [activeView]);
 
-    // 3. Search Query
-    const q = searchQuery.trim().toLowerCase();
-    if (!q) return true;
-    return (
-      (item.title && item.title.toLowerCase().includes(q)) ||
-      (item.seller && item.seller.toLowerCase().includes(q)) ||
-      (item.category && item.category.toLowerCase().includes(q)) ||
-      (item.condition && item.condition.toLowerCase().includes(q)) ||
-      (item.description && item.description.toLowerCase().includes(q)) ||
-      (item.notes && item.notes.toLowerCase().includes(q))
-    );
-  });
+  const handleResetFilters = useCallback(() => {
+    setSearchQuery('');
+    setCategoryFilter('All');
+    setStatusFilter(activeView === 'pending' ? 'Pending' : 'All');
+  }, [activeView]);
 
   // Action Triggers with Confirmation Modal (guarded against rapid duplicate opens)
-  const requestApprove = (item) => {
+  const requestApprove = useCallback((item) => {
     if (isModeratingRef.current) return;
     setConfirmModal({ isOpen: true, type: 'approve', item });
-  };
+  }, []);
 
-  const requestReject = (item) => {
+  const requestReject = useCallback((item) => {
     if (isModeratingRef.current) return;
     setConfirmModal({ isOpen: true, type: 'reject', item });
-  };
+  }, []);
 
-  const requestRemove = (item) => {
+  const requestRemove = useCallback((item) => {
     if (isModeratingRef.current) return;
     setConfirmModal({ isOpen: true, type: 'remove', item });
-  };
+  }, []);
 
-  const closeConfirmModal = () => {
+  const closeConfirmModal = useCallback(() => {
     if (isModeratingRef.current) return;
     setConfirmModal({ isOpen: false, type: null, item: null });
-  };
+  }, []);
 
-  // Preview Modal Handlers
-  const handleOpenPreview = (item) => {
+  const handleOpenPreview = useCallback((item) => {
     setPreviewModalItem(item);
-  };
+  }, []);
 
-  const handleClosePreview = () => {
+  const handleClosePreview = useCallback(() => {
     setPreviewModalItem(null);
-  };
+  }, []);
 
-  const handleApproveFromPreview = (item) => {
-    handleClosePreview();
-    requestApprove(item);
-  };
+  const handleSelectRow = useCallback(
+    (item, triggerEl = null) => {
+      if (triggerEl) lastTriggerRef.current = triggerEl;
+      if (isWideDesktop) {
+        setSelectedId((prev) => (String(prev) === String(item.id) ? String(item.id) : String(item.id)));
+      } else {
+        setPreviewModalItem(item);
+      }
+    },
+    [isWideDesktop]
+  );
 
-  const handleRejectFromPreview = (item) => {
-    handleClosePreview();
-    requestReject(item);
-  };
+  const handleCloseInspector = useCallback(() => {
+    setSelectedId(null);
+    if (lastTriggerRef.current && typeof lastTriggerRef.current.focus === 'function') {
+      setTimeout(() => lastTriggerRef.current?.focus(), 0);
+    }
+  }, []);
+
+  const handleApproveFromPreview = useCallback(
+    (item) => {
+      setPreviewModalItem(null);
+      requestApprove(item);
+    },
+    [requestApprove]
+  );
+
+  const handleRejectFromPreview = useCallback(
+    (item) => {
+      setPreviewModalItem(null);
+      requestReject(item);
+    },
+    [requestReject]
+  );
 
   const handleModalConfirm = async (item) => {
     if (isModeratingRef.current) return;
@@ -197,6 +380,7 @@ export default function AdminPage() {
               : `Listing "${updatedItem.title}" approved and live in catalog!`
           });
           if (String(expandedDiffId) === String(item.id)) setExpandedDiffId(null);
+          if (String(selectedId) === String(item.id)) setSelectedId(null);
           setConfirmModal({ isOpen: false, type: null, item: null });
         } else {
           showToast({
@@ -228,6 +412,7 @@ export default function AdminPage() {
               : `Listing "${item.title}" rejected (owner can edit & resubmit).`
           });
           if (String(expandedDiffId) === String(item.id)) setExpandedDiffId(null);
+          if (String(selectedId) === String(item.id)) setSelectedId(null);
           setConfirmModal({ isOpen: false, type: null, item: null });
         } else {
           showToast({
@@ -243,6 +428,7 @@ export default function AdminPage() {
             text: `Listing "${item.title}" deleted permanently.`
           });
           if (String(expandedDiffId) === String(item.id)) setExpandedDiffId(null);
+          if (String(selectedId) === String(item.id)) setSelectedId(null);
           setConfirmModal({ isOpen: false, type: null, item: null });
         } else {
           showToast({
@@ -258,6 +444,7 @@ export default function AdminPage() {
           text: 'All demo listings and conversations have been reset to factory defaults.'
         });
         if (expandedDiffId) setExpandedDiffId(null);
+        setSelectedId(null);
         setConfirmModal({ isOpen: false, type: null, item: null });
       }
     } finally {
@@ -266,569 +453,827 @@ export default function AdminPage() {
     }
   };
 
-  const handleResetDemoClick = () => {
+  const handleResetDemoClick = useCallback(() => {
     setConfirmModal({
       isOpen: true,
       type: 'reset_data',
       item: { title: 'UniMart Demo Data' }
     });
-  };
+  }, []);
+
+  const handleSignOut = useCallback(async () => {
+    if (logout) await logout();
+    navigate('/login');
+  }, [logout, navigate]);
 
   const toggleViewChanges = (id) => {
     setExpandedDiffId((prev) => (prev === id ? null : id));
   };
 
-  // Paginated listings slice (25 items per page)
+  // Pagination for catalog table
   const adminTotalPages = Math.max(1, Math.ceil(filteredListings.length / ADMIN_PAGE_SIZE));
   const activeAdminPage = Math.min(Math.max(1, adminPage), adminTotalPages);
   const adminStartIndex = (activeAdminPage - 1) * ADMIN_PAGE_SIZE;
   const paginatedListings = filteredListings.slice(adminStartIndex, adminStartIndex + ADMIN_PAGE_SIZE);
 
-  return (
-    <div className="unimart-admin-page py-4 px-3 px-lg-5">
-      <div className="unimart-admin-container">
-        
-        {/* Top Navigation Bar */}
-        <div className="d-flex align-items-center justify-content-between mb-4 flex-wrap gap-3">
-          <div className="d-flex align-items-center gap-3">
-            <div
-              className="unimart-logo-group cursor-pointer"
-              onClick={() => navigate('/')}
-              role="button"
-              tabIndex={0}
-              title="Return to Marketplace"
-              style={{ cursor: 'pointer' }}
-            >
-              <div className="unimart-logo-badge" style={{ background: 'linear-gradient(135deg, #dc2626 0%, #991b1b 100%)' }}>
-                <span className="material-symbols-outlined text-white">admin_panel_settings</span>
-              </div>
-              <span className="fw-bold fs-5">UNIMART Admin</span>
-            </div>
-            <span className="badge bg-danger bg-opacity-10 text-danger border border-danger border-opacity-25 px-3 py-1 rounded-pill small fw-semibold">
-              Admin Portal
-            </span>
-          </div>
+  const hasActiveFilters =
+    categoryFilter !== 'All' || searchQuery.trim() !== '' || (activeView !== 'pending' && statusFilter !== 'All');
 
-          <div className="d-flex align-items-center flex-wrap gap-2">
+  const viewTitle =
+    activeView === 'pending'
+      ? 'Pending approvals'
+      : activeView === 'catalog'
+      ? statusFilter === 'All'
+        ? 'All marketplace listings'
+        : `${statusFilter} listings`
+      : 'Review center';
+
+  const viewSubtitle =
+    activeView === 'pending'
+      ? 'Evaluate new student submissions and proposed listing updates before publishing.'
+      : activeView === 'catalog'
+      ? 'Browse, verify status, inspect, or remove campus listings.'
+      : 'Campus moderation queue and catalog directory for verified student listings.';
+
+  const showPendingSection = activeView === 'overview' || activeView === 'pending';
+  const showCatalogSection = activeView === 'overview' || activeView === 'catalog';
+  const showInspectorPane = isWideDesktop && Boolean(selectedItem);
+
+  return (
+    <div className="adm-shell">
+      <AdminSidebar
+        activeView={activeView}
+        statusFilter={statusFilter}
+        counts={{
+          total: totalCount,
+          pending: pendingCount,
+          approved: approvedCount,
+          rejected: rejectedCount,
+          sold: soldCount
+        }}
+        onSelectView={handleSelectSidebarView}
+        onReturnMarketplace={() => navigate('/')}
+        onResetDemo={handleResetDemoClick}
+        onToggleTheme={toggleTheme}
+        onSignOut={handleSignOut}
+        theme={theme}
+        user={user}
+        isMobileOpen={isMobileNavOpen}
+        onCloseMobile={() => setIsMobileNavOpen(false)}
+      />
+
+      <div className="adm-main-area">
+        {/* Compact Operational Header Bar */}
+        <header className="adm-topbar">
+          <div className="adm-topbar-left">
             <button
               type="button"
-              className="unimart-admin-top-btn unimart-admin-btn-outline"
+              className="adm-icon-btn d-lg-none"
+              onClick={() => setIsMobileNavOpen(true)}
+              aria-label="Open navigation menu"
+              id="adm-mobile-menu-btn"
+            >
+              <span className="material-symbols-outlined">menu</span>
+            </button>
+
+            <div className="adm-breadcrumb">
+              <button
+                type="button"
+                className="adm-breadcrumb-link"
+                onClick={() => navigate('/')}
+              >
+                UniMart
+              </button>
+              <span className="adm-breadcrumb-sep" aria-hidden="true">/</span>
+              <span className="adm-breadcrumb-curr">{viewTitle}</span>
+            </div>
+          </div>
+
+          <div className="adm-topbar-right">
+            <div className="adm-search-field">
+              <span className="material-symbols-outlined adm-search-icon" aria-hidden="true">search</span>
+              <input
+                type="text"
+                className="adm-search-input"
+                placeholder="Search title, seller, #ID..."
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                aria-label="Filter listings or sellers"
+                id="admin-search-input"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  className="adm-search-clear"
+                  onClick={() => setSearchQuery('')}
+                  aria-label="Clear search filter"
+                  title="Clear search filter"
+                >
+                  <span className="material-symbols-outlined" style={{ fontSize: '16px' }}>close</span>
+                </button>
+              )}
+            </div>
+
+            <button
+              type="button"
+              className="adm-icon-btn d-lg-none"
               onClick={toggleTheme}
-              title="Toggle theme"
+              aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+              title={theme === 'dark' ? 'Light theme' : 'Dark theme'}
             >
               <span className="material-symbols-outlined" style={{ fontSize: '18px' }}>
                 {theme === 'dark' ? 'light_mode' : 'dark_mode'}
               </span>
-              <span>{theme === 'dark' ? 'Light Mode' : 'Dark Mode'}</span>
             </button>
 
             <button
               type="button"
-              className="unimart-admin-top-btn unimart-admin-btn-outline"
-              onClick={handleResetDemoClick}
-              title="Reset all demo listings, edits, and conversations back to factory defaults"
-            >
-              <span className="material-symbols-outlined" style={{ fontSize: '18px', color: '#ef4444' }}>restart_alt</span>
-              <span>Reset Demo Data</span>
-            </button>
-
-            <button
-              type="button"
-              className="unimart-admin-top-btn unimart-admin-btn-primary shadow-sm"
+              className="adm-btn adm-btn-outline adm-topbar-mkt-btn"
               onClick={() => navigate('/')}
               id="return-to-marketplace-btn"
             >
-              <span className="material-symbols-outlined" style={{ fontSize: '18px' }}>storefront</span>
-              <span>Return to Marketplace</span>
+              <span className="material-symbols-outlined" style={{ fontSize: '16px' }}>storefront</span>
+              <span className="adm-topbar-mkt-label">Marketplace</span>
             </button>
           </div>
-        </div>
+        </header>
 
-        {/* Timer-Safe Toast Alert */}
         <ToastAlert toast={toast} onClose={hideToast} />
 
-        {/* Header Summary Banner with 5 Real Stat Cards */}
-        <div className="unimart-admin-panel unimart-admin-header-panel">
-          <div className="row align-items-center g-3">
-            <div className="col-lg-5">
-              <div className="d-inline-flex align-items-center gap-2 text-danger small fw-bold mb-1">
-                <span className="material-symbols-outlined" style={{ fontSize: '18px' }}>verified_user</span>
-                <span>Campus Marketplace Administration</span>
-              </div>
-              <h2 className="fw-bold mb-1">Admin Dashboard</h2>
-              <p className="text-muted small mb-0">
-                Logged in as <strong>{user?.name || 'Campus Admin'}</strong> ({user?.email || 'admin@chitkara.edu.in'}). You have full privileges to review submissions, inspect proposed edits, and manage campus listings.
-              </p>
-            </div>
-            <div className="col-lg-7">
-              <div className="unimart-admin-stats-grid d-flex align-items-center justify-content-lg-end gap-2 flex-wrap">
-                <div className="unimart-stat-card stat-danger flex-grow-1" style={{ minWidth: '110px' }}>
-                  <div className="unimart-stat-card-label">TOTAL</div>
-                  <div className="fs-5 fw-bold text-danger">{totalCount}</div>
-                </div>
-                <div className="unimart-stat-card stat-warning flex-grow-1" style={{ minWidth: '110px' }}>
-                  <div className="unimart-stat-card-label">PENDING</div>
-                  <div className="fs-5 fw-bold text-warning">{pendingCount}</div>
-                </div>
-                <div className="unimart-stat-card stat-success flex-grow-1" style={{ minWidth: '110px' }}>
-                  <div className="unimart-stat-card-label">APPROVED</div>
-                  <div className="fs-5 fw-bold text-success">{approvedCount}</div>
-                </div>
-                <div className="unimart-stat-card stat-info flex-grow-1" style={{ minWidth: '110px' }}>
-                  <div className="unimart-stat-card-label">SOLD</div>
-                  <div className="fs-5 fw-bold text-info">{soldCount}</div>
-                </div>
-                <div className="unimart-stat-card stat-success flex-grow-1" style={{ minWidth: '140px' }}>
-                  <div className="unimart-stat-card-label">APPROVED VALUE</div>
-                  <div className="fs-5 fw-bold text-success">₹{totalMarketValue.toLocaleString('en-IN')}</div>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        {/* ================= PENDING APPROVALS SECTION ================= */}
-        <div className="unimart-admin-panel unimart-admin-pending-panel" id="admin-pending-approvals-section">
-          <div className="p-3 px-4 border-bottom d-flex align-items-center justify-content-between flex-wrap gap-2">
-            <div className="d-flex align-items-center gap-3">
-              <div className="unimart-pending-icon-bubble">
-                <span className="material-symbols-outlined unimart-timer-pulse" style={{ fontSize: '20px', color: '#d97706' }}>
-                  schedule
-                </span>
-              </div>
+        {/* Main Workspace + Contextual Inspector Grid */}
+        <div className={`adm-workspace-split ${showInspectorPane ? 'has-inspector' : ''}`}>
+          <main className="adm-content">
+            {/* Editorial Workspace Header */}
+            <div className="adm-page-head">
               <div>
-                <div className="d-flex align-items-center flex-wrap gap-2 mb-1">
-                  <h5 className="fw-bold mb-0">Pending Approvals Queue</h5>
-                  <span className="badge rounded-pill bg-warning text-dark fw-bold px-3 py-1" style={{ fontSize: '0.75rem' }}>
-                    {pendingQueue.length} {pendingQueue.length === 1 ? 'Request' : 'Requests'}
+                <h1 className="adm-page-title">{viewTitle}</h1>
+                <p className="adm-page-subtitle">{viewSubtitle}</p>
+              </div>
+              {activeView === 'overview' && pendingCount > 0 && (
+                <div className="adm-head-status">
+                  <span className="adm-status-chip badge-pending">
+                    {pendingCount} awaiting moderation
                   </span>
                 </div>
-                <span className="text-muted small">New submissions and proposed student edits awaiting campus admin review</span>
-              </div>
-            </div>
-          </div>
-
-          {pendingQueue.length === 0 ? (
-            <div className="text-center py-4 px-3">
-              <div className="unimart-empty-bubble unimart-empty-bubble-success mb-2">
-                <span className="material-symbols-outlined" style={{ fontSize: '24px' }}>task_alt</span>
-              </div>
-              <h6 className="fw-bold mb-1 unimart-panel-heading">All Caught Up!</h6>
-              <p className="text-muted small mb-0">
-                There are currently no listings or edits pending approval. New submissions and edited products will appear here.
-              </p>
-            </div>
-          ) : (
-            <div className="unimart-admin-table-responsive">
-              <table className="table unimart-admin-table align-middle mb-0" id="admin-pending-table">
-                <thead className="table-light text-uppercase text-muted" style={{ fontSize: '0.72rem', letterSpacing: '0.5px' }}>
-                  <tr>
-                    <th scope="col" style={{ width: '90px' }} className="ps-4">Photo</th>
-                    <th scope="col">Title & Category</th>
-                    <th scope="col">Type</th>
-                    <th scope="col">Seller</th>
-                    <th scope="col">Price</th>
-                    <th scope="col" className="text-end pe-4">Review Action</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {pendingQueue.map((item) => {
-                    const isEdit = Boolean(item.hasPendingEdit);
-                    const isDiffOpen = expandedDiffId === item.id;
-
-                    return (
-                      <React.Fragment key={item.id}>
-                        <tr
-                          className="unimart-pending-row unimart-clickable-row"
-                          onClick={() => handleOpenPreview(item)}
-                          title="Click row to preview listing & review submission"
-                        >
-                          <td className="ps-4 py-3 position-relative">
-                            <ListingImage
-                              src={item.image}
-                              alt={item.title}
-                              className="unimart-admin-thumb"
-                              fallbackIcon={item.icon || 'storefront'}
-                              iconSize={22}
-                            />
-                            {item.photos && item.photos.length > 1 && (
-                              <span className="badge bg-dark position-absolute bottom-0 start-0 ms-4 mb-2 rounded-pill px-2 py-1" style={{ fontSize: '0.62rem' }}>
-                                {item.photos.length} 📷
-                              </span>
-                            )}
-                          </td>
-                          <td>
-                            <div className="fw-bold text-dark mb-1" style={{ fontSize: '0.92rem' }}>
-                              {item.title}
-                            </div>
-                            <div className="d-flex align-items-center gap-1 flex-wrap">
-                              <span className="badge bg-light text-dark border rounded-pill px-2 py-1" style={{ fontSize: '0.72rem' }}>
-                                {item.category}
-                              </span>
-                              <span className="badge bg-light text-muted border rounded-pill px-2 py-1" style={{ fontSize: '0.72rem' }}>
-                                {item.condition}
-                              </span>
-                              {item.notes && (
-                                <span className="badge bg-light text-muted border rounded-pill px-2 py-1" style={{ fontSize: '0.7rem' }}>
-                                  📍 {item.notes}
-                                </span>
-                              )}
-                            </div>
-                            {item.description && (
-                              <div className="text-muted small mt-1 text-truncate unimart-admin-desc-preview" style={{ fontSize: '0.78rem' }}>
-                                {item.description}
-                              </div>
-                            )}
-                          </td>
-                          <td>
-                            {isEdit ? (
-                              <div className="d-inline-flex align-items-center gap-2 flex-wrap">
-                                <span className="badge bg-warning bg-opacity-15 text-dark border border-warning rounded-pill px-2 py-1 small fw-semibold d-inline-flex align-items-center gap-1">
-                                  <span className="material-symbols-outlined" style={{ fontSize: '13px' }}>edit</span>
-                                  <span>Edit</span>
-                                </span>
-                                <button
-                                  type="button"
-                                  className="btn btn-sm btn-outline-secondary rounded-pill px-2 py-1 d-inline-flex align-items-center gap-1"
-                                  style={{ fontSize: '0.72rem' }}
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    toggleViewChanges(item.id);
-                                  }}
-                                  title="Compare current and proposed values"
-                                  id={`admin-view-changes-btn-${item.id}`}
-                                >
-                                  <span className="material-symbols-outlined" style={{ fontSize: '14px' }}>
-                                    {isDiffOpen ? 'expand_less' : 'compare_arrows'}
-                                  </span>
-                                  <span>{isDiffOpen ? 'Hide changes' : 'View changes'}</span>
-                                </button>
-                              </div>
-                            ) : (
-                              <span className="badge bg-info bg-opacity-15 text-primary border border-info rounded-pill px-2 py-1 small fw-semibold d-inline-flex align-items-center gap-1">
-                                <span className="material-symbols-outlined" style={{ fontSize: '13px' }}>add_circle</span>
-                                <span>New listing</span>
-                              </span>
-                            )}
-                          </td>
-                          <td>
-                            <div className="d-flex align-items-center flex-wrap gap-2 mb-1">
-                              <div className="unimart-seller-avatar">
-                                {item.seller ? item.seller.charAt(0).toUpperCase() : 'S'}
-                              </div>
-                              <div>
-                                <div className="fw-semibold seller-name" style={{ fontSize: '0.84rem' }}>{item.seller}</div>
-                                <div className="text-muted seller-id" style={{ fontSize: '0.7rem' }}>ID: {item.seller_id || 'N/A'}</div>
-                              </div>
-                            </div>
-                          </td>
-                          <td>
-                            <div className="fw-bold text-success" style={{ fontSize: '0.95rem' }}>
-                              ₹{Number(item.price).toLocaleString('en-IN')}
-                            </div>
-                            {isEdit && item.pendingEdit?.price && Number(item.pendingEdit.price) !== Number(item.price) && (
-                              <div className="small fw-semibold text-warning" style={{ fontSize: '0.75rem' }}>
-                                Proposed: ₹{Number(item.pendingEdit.price).toLocaleString('en-IN')}
-                              </div>
-                            )}
-                          </td>
-                          <td className="text-end pe-4">
-                            <div className="d-inline-flex align-items-center gap-2">
-                              <button
-                                type="button"
-                                className="btn btn-sm btn-success rounded-pill px-3 py-1 d-inline-flex align-items-center gap-1 shadow-sm"
-                                style={{ fontSize: '0.78rem', fontWeight: 600 }}
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  requestApprove(item);
-                                }}
-                                title={`Approve ${item.title}`}
-                                id={`admin-approve-btn-${item.id}`}
-                              >
-                                <span className="material-symbols-outlined" style={{ fontSize: '16px' }}>check</span>
-                                <span>Approve</span>
-                              </button>
-                              <button
-                                type="button"
-                                className="btn btn-sm btn-outline-danger rounded-pill px-3 py-1 d-inline-flex align-items-center gap-1"
-                                style={{ fontSize: '0.78rem' }}
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  requestReject(item);
-                                }}
-                                title={`Reject ${item.title}`}
-                                id={`admin-reject-btn-${item.id}`}
-                              >
-                                <span className="material-symbols-outlined" style={{ fontSize: '16px' }}>close</span>
-                                <span>Reject</span>
-                              </button>
-                            </div>
-                          </td>
-                        </tr>
-
-                        {/* View Changes Sub-Row */}
-                        {isEdit && isDiffOpen && (
-                          <tr className="unimart-diff-row" id={`admin-diff-row-${item.id}`}>
-                            <td colSpan="6">
-                              <AdminEditDiffViewer item={item} />
-                            </td>
-                          </tr>
-                        )}
-                      </React.Fragment>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </div>
-
-        {/* ================= ALL LISTINGS TABLE SECTION ================= */}
-        <div className="unimart-admin-panel unimart-admin-table-panel">
-          <div className="p-3 px-4 border-bottom d-flex align-items-center justify-content-between flex-wrap gap-3">
-            <div>
-              <h5 className="fw-bold mb-0">All Marketplace Listings</h5>
-              <span className="text-muted small">Manage pre-owned textbooks, tech, handcrafted goods & scents</span>
+              )}
             </div>
 
-            {/* Status Filter Tabs (All / Approved / Pending / Rejected / Sold) */}
-            <div className="d-flex align-items-center gap-2 flex-wrap" role="tablist">
-              {['All', 'Approved', 'Pending', 'Rejected', 'Sold'].map((statusKey) => (
+            {/* Restrained Horizontal Statistics Band */}
+            <AdminSummaryStrip
+              totalCount={totalCount}
+              pendingCount={pendingCount}
+              pendingNewCount={pendingNewCount}
+              pendingEditCount={pendingEditCount}
+              approvedCount={approvedCount}
+              rejectedCount={rejectedCount}
+              soldCount={soldCount}
+              totalMarketValue={totalMarketValue}
+              isLoading={listingsStatus === 'loading'}
+              onSelectStatus={handleStatusPillSelect}
+            />
+
+            {/* Error State */}
+            {listingsStatus === 'failed' && (
+              <div className="adm-panel adm-state-panel" role="alert">
+                <span className="material-symbols-outlined adm-state-icon is-danger" aria-hidden="true">error</span>
+                <h2 className="adm-state-title">Unable to load listings</h2>
+                <p className="adm-state-desc">{listingsError || 'Please retry loading the campus catalog.'}</p>
                 <button
-                  key={statusKey}
                   type="button"
-                  className={`unimart-admin-filter-pill ${statusFilter === statusKey ? 'active' : ''}`}
-                  onClick={() => setStatusFilter(statusKey)}
-                  id={`admin-filter-${statusKey.toLowerCase()}`}
+                  className="adm-btn adm-btn-primary"
+                  onClick={() => dispatch(fetchListings({ currentUser: user }))}
                 >
-                  {statusKey} ({getStatusCount(statusKey)})
+                  Retry
                 </button>
-              ))}
-            </div>
-            
-            {/* Category Filter & Live Search Filter */}
-            <div className="d-flex align-items-center flex-wrap gap-2">
-              <select
-                className="form-select form-select-sm rounded-pill unimart-admin-cat-select"
-                value={categoryFilter}
-                onChange={(e) => setCategoryFilter(e.target.value)}
-                aria-label="Filter listings by category"
-                id="admin-category-filter"
-              >
-                <option value="All">All Categories</option>
-                {categories.map((cat) => (
-                  <option key={cat.id} value={cat.id}>
-                    {cat.name}
-                  </option>
-                ))}
-              </select>
-
-              <div className="input-group input-group-sm unimart-admin-search-wrap">
-                <span className="input-group-text border-end-0">
-                  <span className="material-symbols-outlined" style={{ fontSize: '18px' }}>search</span>
-                </span>
-                <input
-                  type="text"
-                  className="form-control border-start-0 ps-0"
-                  placeholder="Filter listings or sellers..."
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  id="admin-search-input"
-                />
-                {searchQuery && (
-                  <button
-                    type="button"
-                    className="btn btn-clear border-start-0"
-                    onClick={() => setSearchQuery('')}
-                    title="Clear search filter"
-                  >
-                    ×
-                  </button>
-                )}
               </div>
-            </div>
-          </div>
+            )}
 
-          {filteredListings.length === 0 ? (
-            <div className="text-center py-5">
-              <div className="unimart-empty-bubble unimart-empty-bubble-danger mb-3">
-                <span className="material-symbols-outlined" style={{ fontSize: '28px' }}>inventory_2</span>
-              </div>
-              <h5 className="fw-bold unimart-panel-heading">No Listings Found</h5>
-              <p className="text-muted small mb-0">
-                {searchQuery
-                  ? `No listings match query "${searchQuery}" in ${statusFilter} status.`
-                  : `No listings currently match status "${statusFilter}".`}
-              </p>
-            </div>
-          ) : (
-            <div className="unimart-admin-table-responsive">
-              <table className="table unimart-admin-table table-hover align-middle mb-0" id="admin-listings-table">
-                <thead className="table-light text-uppercase text-muted" style={{ fontSize: '0.72rem', letterSpacing: '0.5px' }}>
-                  <tr>
-                    <th scope="col" style={{ width: '90px' }} className="ps-4">Photo</th>
-                    <th scope="col">Title & Category</th>
-                    <th scope="col">Seller</th>
-                    <th scope="col">Price</th>
-                    <th scope="col" className="text-end pe-4">Action</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {paginatedListings.map((item) => (
-                    <tr key={item.id}>
-                      {/* Photo */}
-                      <td className="ps-4 py-3">
-                        <ListingImage
-                          src={item.image}
-                          alt={item.title}
-                          className="unimart-admin-thumb"
-                          fallbackIcon={item.icon || 'storefront'}
-                          iconSize={22}
-                        />
-                      </td>
+            {/* ================= PENDING APPROVALS QUEUE ================= */}
+            {showPendingSection && (
+              <section className="adm-panel" id="admin-pending-approvals-section" aria-labelledby="pending-queue-heading">
+                <div className="adm-panel-header">
+                  <div className="adm-panel-title-group">
+                    <h2 id="pending-queue-heading" className="adm-panel-title">Pending approvals queue</h2>
+                    <span className="adm-count-pill">
+                      {visiblePendingQueue.length}
+                      {visiblePendingQueue.length !== pendingQueue.length ? ` of ${pendingQueue.length}` : ''}
+                    </span>
+                  </div>
+                  <div className="adm-panel-actions">
+                    <select
+                      className="adm-select"
+                      value={categoryFilter}
+                      onChange={(e) => setCategoryFilter(e.target.value)}
+                      aria-label="Filter listings by category"
+                      id="admin-category-filter"
+                    >
+                      <option value="All">All categories</option>
+                      {categories.map((cat) => (
+                        <option key={cat.id} value={cat.id}>
+                          {cat.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
 
-                      {/* Title & Category & Badges */}
-                      <td>
-                        <div className="fw-bold text-dark mb-1" style={{ fontSize: '0.92rem' }}>
-                          {item.title}
-                        </div>
-                        <div className="d-flex align-items-center gap-1 flex-wrap">
-                          <span className="badge bg-light text-dark border rounded-pill px-2 py-1" style={{ fontSize: '0.72rem' }}>
-                            {item.category}
-                          </span>
-                          <span className="badge bg-light text-muted border rounded-pill px-2 py-1" style={{ fontSize: '0.72rem' }}>
-                            {item.condition}
-                          </span>
-                          
-                          {/* Status Indicators */}
-                          {item.status === 'pending' ? (
-                            <span className="badge bg-warning bg-opacity-15 text-dark border border-warning rounded-pill px-2 py-1" style={{ fontSize: '0.7rem' }}>
-                              ⏳ Pending Approval
-                            </span>
-                          ) : item.status === 'rejected' ? (
-                            <span className="badge bg-danger bg-opacity-15 text-danger border border-danger border-opacity-25 rounded-pill px-2 py-1" style={{ fontSize: '0.7rem' }}>
-                              ❌ Rejected
-                            </span>
-                          ) : item.status === 'sold' ? (
-                            <span className="badge bg-secondary text-white rounded-pill px-2 py-1" style={{ fontSize: '0.7rem' }}>
-                              🏷️ Sold
-                            </span>
-                          ) : item.hasPendingEdit ? (
-                            <span className="badge bg-warning bg-opacity-15 text-dark border border-warning rounded-pill px-2 py-1" style={{ fontSize: '0.7rem' }}>
-                              ✏️ Edit Pending
-                            </span>
-                          ) : null}
+                {listingsStatus === 'loading' && productList.length === 0 ? (
+                  <div className="adm-state-panel">
+                    <div className="spinner-border spinner-border-sm mb-2" role="status" aria-hidden="true" />
+                    <p className="adm-state-desc mb-0">Loading moderation queue...</p>
+                  </div>
+                ) : pendingQueue.length === 0 ? (
+                  <div className="adm-state-panel">
+                    <span className="material-symbols-outlined adm-state-icon is-sage" aria-hidden="true">task_alt</span>
+                    <h3 className="adm-state-title">All caught up</h3>
+                    <p className="adm-state-desc">
+                      No new student submissions or edited listings are waiting for review right now.
+                    </p>
+                  </div>
+                ) : visiblePendingQueue.length === 0 ? (
+                  <div className="adm-state-panel">
+                    <span className="material-symbols-outlined adm-state-icon" aria-hidden="true">filter_list_off</span>
+                    <h3 className="adm-state-title">No matching pending items</h3>
+                    <p className="adm-state-desc">
+                      No pending submissions match your current search or category filter.
+                    </p>
+                    <button type="button" className="adm-btn adm-btn-outline" onClick={handleResetFilters}>
+                      Reset filters
+                    </button>
+                  </div>
+                ) : isTableLayout ? (
+                  <div className="adm-table-wrap">
+                    <table className="adm-table" id="admin-pending-table">
+                      <thead>
+                        <tr>
+                          <th scope="col" className="col-listing">Listing</th>
+                          <th scope="col" className="col-type">Submission</th>
+                          <th scope="col" className="col-seller">Seller</th>
+                          <th scope="col" className="col-price text-end">Price</th>
+                          <th scope="col" className="col-actions text-end">Decision</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {visiblePendingQueue.map((item) => {
+                          const isEdit = Boolean(item.hasPendingEdit);
+                          const isDiffOpen = expandedDiffId === item.id;
+                          const isSelected = String(selectedItem?.id) === String(item.id);
+                          const hasProposedPrice =
+                            isEdit &&
+                            item.pendingEdit?.price !== undefined &&
+                            Number(item.pendingEdit.price) !== Number(item.price);
 
-                          {/* Existing Badge */}
-                          {item.badge && item.status !== 'pending' && item.status !== 'rejected' && item.status !== 'sold' && (
-                            <span className="badge bg-danger bg-opacity-10 text-danger rounded-pill px-2 py-1" style={{ fontSize: '0.7rem' }}>
-                              {item.badge}
-                            </span>
-                          )}
-                        </div>
-                      </td>
+                          return (
+                            <React.Fragment key={item.id}>
+                              <tr
+                                className={`adm-row unimart-pending-row unimart-clickable-row ${isSelected ? 'is-selected' : ''}`}
+                                tabIndex={0}
+                                onClick={(e) => handleSelectRow(item, e.currentTarget)}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter' || e.key === ' ') {
+                                    e.preventDefault();
+                                    handleSelectRow(item, e.currentTarget);
+                                  }
+                                }}
+                                aria-selected={isSelected}
+                              >
+                                <td className="col-listing">
+                                  <div className="adm-item-cell">
+                                    <div className="adm-thumb-frame">
+                                      <ListingImage
+                                        src={item.image}
+                                        alt={item.title}
+                                        className="adm-thumb"
+                                        fallbackIcon={item.icon || 'storefront'}
+                                        iconSize={20}
+                                      />
+                                      {item.photos && item.photos.length > 1 && (
+                                        <span className="adm-thumb-count">{item.photos.length}</span>
+                                      )}
+                                    </div>
+                                    <div className="adm-item-text">
+                                      <div className="adm-item-title">{item.title}</div>
+                                      <div className="adm-item-meta">
+                                        <span>#{item.id}</span>
+                                        <span aria-hidden="true">·</span>
+                                        <span>{item.category}</span>
+                                        {item.condition && (
+                                          <>
+                                            <span aria-hidden="true">·</span>
+                                            <span>{item.condition}</span>
+                                          </>
+                                        )}
+                                        {item.notes && (
+                                          <>
+                                            <span aria-hidden="true">·</span>
+                                            <span>{item.notes}</span>
+                                          </>
+                                        )}
+                                      </div>
+                                    </div>
+                                  </div>
+                                </td>
 
-                      {/* Seller */}
-                      <td>
-                        <div className="d-flex align-items-center flex-wrap gap-2 mb-1">
-                          <div className="unimart-seller-avatar">
-                            {item.seller ? item.seller.charAt(0).toUpperCase() : 'S'}
+                                <td className="col-type">
+                                  <div className="adm-type-stack">
+                                    <span className={`adm-status-chip ${isEdit ? 'badge-pending' : 'badge-neutral'}`}>
+                                      {isEdit ? 'Edit request' : 'New submission'}
+                                    </span>
+                                    <span className="adm-time-sub">
+                                      {formatAdminTimestamp(isEdit ? item.pendingEditCreatedAt || item.created_at : item.created_at, 'Today')}
+                                    </span>
+                                    {isEdit && (
+                                      <button
+                                        type="button"
+                                        className="adm-inline-link"
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          toggleViewChanges(item.id);
+                                        }}
+                                        aria-expanded={isDiffOpen}
+                                        id={`admin-view-changes-btn-${item.id}`}
+                                      >
+                                        <span className="material-symbols-outlined" style={{ fontSize: '14px' }}>
+                                          {isDiffOpen ? 'expand_less' : 'compare_arrows'}
+                                        </span>
+                                        <span>{isDiffOpen ? 'Hide changes' : 'View changes'}</span>
+                                      </button>
+                                    )}
+                                  </div>
+                                </td>
+
+                                <td className="col-seller">
+                                  <div className="adm-seller-cell">
+                                    <div className="adm-mini-avatar" aria-hidden="true">
+                                      {item.seller ? item.seller.charAt(0).toUpperCase() : 'S'}
+                                    </div>
+                                    <div className="adm-seller-info">
+                                      <div className="adm-seller-name">{item.seller}</div>
+                                      <div className="adm-seller-id">ID {item.seller_id || 'N/A'}</div>
+                                    </div>
+                                  </div>
+                                </td>
+
+                                <td className="col-price text-end">
+                                  <div className="adm-price-val">₹{Number(item.price).toLocaleString('en-IN')}</div>
+                                  {hasProposedPrice && (
+                                    <div className="adm-price-prop">
+                                      to ₹{Number(item.pendingEdit.price).toLocaleString('en-IN')}
+                                    </div>
+                                  )}
+                                </td>
+
+                                <td className="col-actions text-end">
+                                  <div className="adm-row-actions">
+                                    <button
+                                      type="button"
+                                      className="adm-btn adm-btn-sm adm-btn-primary"
+                                      disabled={isModerating}
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        requestApprove(item);
+                                      }}
+                                      title={`Approve ${item.title}`}
+                                      id={`admin-approve-btn-${item.id}`}
+                                    >
+                                      Approve
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="adm-btn adm-btn-sm adm-btn-outline"
+                                      disabled={isModerating}
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        requestReject(item);
+                                      }}
+                                      title={`Reject ${item.title}`}
+                                      id={`admin-reject-btn-${item.id}`}
+                                    >
+                                      Reject
+                                    </button>
+                                  </div>
+                                </td>
+                              </tr>
+
+                              {isEdit && isDiffOpen && (
+                                <tr className="adm-diff-subrow" id={`admin-diff-row-${item.id}`}>
+                                  <td colSpan="5">
+                                    <AdminEditDiffViewer item={item} />
+                                  </td>
+                                </tr>
+                              )}
+                            </React.Fragment>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : (
+                  /* Mobile & Tablet Responsive Review Cards (< 992px) */
+                  <div className="adm-mobile-list" id="admin-pending-table">
+                    {visiblePendingQueue.map((item) => {
+                      const isEdit = Boolean(item.hasPendingEdit);
+                      const isDiffOpen = expandedDiffId === item.id;
+                      return (
+                        <article
+                          key={item.id}
+                          className="adm-mobile-card unimart-pending-row"
+                          onClick={() => handleSelectRow(item)}
+                        >
+                          <div className="adm-mobile-card-top">
+                            <div className="adm-thumb-frame">
+                              <ListingImage
+                                src={item.image}
+                                alt={item.title}
+                                className="adm-thumb"
+                                fallbackIcon={item.icon || 'storefront'}
+                                iconSize={20}
+                              />
+                            </div>
+                            <div className="adm-mobile-card-meta">
+                              <div className="adm-mobile-card-row1">
+                                <span className={`adm-status-chip ${isEdit ? 'badge-pending' : 'badge-neutral'}`}>
+                                  {isEdit ? 'Edit request' : 'New submission'}
+                                </span>
+                                <span className="adm-price-val">₹{Number(item.price).toLocaleString('en-IN')}</span>
+                              </div>
+                              <h3 className="adm-mobile-card-title">{item.title}</h3>
+                              <div className="adm-item-meta">
+                                <span>{item.seller}</span>
+                                <span aria-hidden="true">·</span>
+                                <span>{item.category}</span>
+                              </div>
+                            </div>
                           </div>
-                          <div>
-                            <div className="fw-semibold seller-name" style={{ fontSize: '0.84rem' }}>{item.seller}</div>
-                            <div className="text-muted seller-id" style={{ fontSize: '0.7rem' }}>ID: {item.seller_id || 'N/A'}</div>
-                          </div>
-                        </div>
-                      </td>
 
-                      {/* Price */}
-                      <td>
-                        <div className="fw-bold text-success" style={{ fontSize: '0.95rem' }}>
-                          ₹{Number(item.price).toLocaleString('en-IN')}
-                        </div>
-                        {item.origPrice && (
-                          <div className="text-muted text-decoration-line-through" style={{ fontSize: '0.75rem' }}>
-                            ₹{Number(item.origPrice).toLocaleString('en-IN')}
-                          </div>
-                        )}
-                      </td>
-
-                      {/* Actions */}
-                      <td className="text-end pe-4">
-                        <div className="d-inline-flex align-items-center gap-2">
-                          {(item.status === 'pending' || item.hasPendingEdit) && (
+                          <div className="adm-mobile-card-actions" onClick={(e) => e.stopPropagation()}>
+                            {isEdit && (
+                              <button
+                                type="button"
+                                className="adm-btn adm-btn-sm adm-btn-outline"
+                                onClick={() => toggleViewChanges(item.id)}
+                                id={`admin-view-changes-btn-${item.id}`}
+                              >
+                                {isDiffOpen ? 'Hide changes' : 'View changes'}
+                              </button>
+                            )}
                             <button
                               type="button"
-                              className="btn btn-sm btn-success rounded-pill px-3 py-1 d-inline-flex align-items-center gap-1 shadow-sm"
-                              style={{ fontSize: '0.75rem' }}
-                              onClick={() => requestApprove(item)}
-                              title={`Approve ${item.title}`}
-                              id={`admin-table-approve-btn-${item.id}`}
+                              className="adm-btn adm-btn-sm adm-btn-outline"
+                              onClick={() => handleOpenPreview(item)}
                             >
-                              <span className="material-symbols-outlined" style={{ fontSize: '15px' }}>check</span>
-                              <span>Approve</span>
+                              Inspect
                             </button>
-                          )}
-                          <button
-                            type="button"
-                            className="btn btn-sm btn-outline-danger rounded-pill px-3 py-1 d-inline-flex align-items-center gap-1 shadow-sm"
-                            style={{ fontSize: '0.78rem' }}
-                            onClick={() => requestRemove(item)}
-                            title={`Remove ${item.title}`}
-                            id={`admin-remove-btn-${item.id}`}
-                          >
-                            <span className="material-symbols-outlined" style={{ fontSize: '16px' }}>delete</span>
-                            <span>Remove</span>
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
+                            <button
+                              type="button"
+                              className="adm-btn adm-btn-sm adm-btn-outline"
+                              disabled={isModerating}
+                              onClick={() => requestReject(item)}
+                              id={`admin-reject-btn-${item.id}`}
+                            >
+                              Reject
+                            </button>
+                            <button
+                              type="button"
+                              className="adm-btn adm-btn-sm adm-btn-primary"
+                              disabled={isModerating}
+                              onClick={() => requestApprove(item)}
+                              id={`admin-approve-btn-${item.id}`}
+                            >
+                              Approve
+                            </button>
+                          </div>
 
-          {/* Table Pagination (25 items per page) */}
-          {filteredListings.length > 0 && (
-            <div className="px-4 pb-3">
-              <Pagination
-                currentPage={activeAdminPage}
-                totalItems={filteredListings.length}
-                pageSize={ADMIN_PAGE_SIZE}
-                onPageChange={setAdminPage}
-                itemLabel="listings"
-                targetScrollId="admin-listings-table"
+                          {isEdit && isDiffOpen && (
+                            <div
+                              className="adm-mobile-diff-wrap"
+                              id={`admin-diff-row-${item.id}`}
+                              onClick={(e) => e.stopPropagation()}
+                            >
+                              <AdminEditDiffViewer item={item} compact />
+                            </div>
+                          )}
+                        </article>
+                      );
+                    })}
+                  </div>
+                )}
+              </section>
+            )}
+
+            {/* ================= ALL MARKETPLACE LISTINGS CATALOG ================= */}
+            {showCatalogSection && (
+              <section className="adm-panel" aria-labelledby="all-listings-heading">
+                <div className="adm-panel-header adm-catalog-toolbar">
+                  <div className="adm-panel-title-group">
+                    <h2 id="all-listings-heading" className="adm-panel-title">Marketplace catalog</h2>
+                    <span className="adm-count-pill">{filteredListings.length}</span>
+                  </div>
+
+                  <div className="adm-toolbar-controls">
+                    <div className="adm-status-tabs" role="tablist" aria-label="Filter catalog by status">
+                      {['All', 'Approved', 'Pending', 'Rejected', 'Sold'].map((statusKey) => (
+                        <button
+                          key={statusKey}
+                          type="button"
+                          role="tab"
+                          aria-selected={statusFilter === statusKey}
+                          className={`adm-status-tab ${statusFilter === statusKey ? 'is-active' : ''}`}
+                          onClick={() => setStatusFilter(statusKey)}
+                          id={`admin-filter-${statusKey.toLowerCase()}`}
+                        >
+                          <span>{statusKey}</span>
+                          <span className="adm-tab-num">{getStatusCount(statusKey)}</span>
+                        </button>
+                      ))}
+                    </div>
+
+                    {!showPendingSection && (
+                      <select
+                        className="adm-select"
+                        value={categoryFilter}
+                        onChange={(e) => setCategoryFilter(e.target.value)}
+                        aria-label="Filter listings by category"
+                        id="admin-category-filter"
+                      >
+                        <option value="All">All categories</option>
+                        {categories.map((cat) => (
+                          <option key={cat.id} value={cat.id}>
+                            {cat.name}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                  </div>
+                </div>
+
+                {filteredListings.length === 0 ? (
+                  <div className="adm-state-panel">
+                    <span className="material-symbols-outlined adm-state-icon" aria-hidden="true">inventory_2</span>
+                    <h3 className="adm-state-title">No listings found</h3>
+                    <p className="adm-state-desc">
+                      {searchQuery
+                        ? `No listings match "${searchQuery}" in ${statusFilter} status.`
+                        : `No listings currently match ${statusFilter} status.`}
+                    </p>
+                    {hasActiveFilters && (
+                      <button type="button" className="adm-btn adm-btn-outline" onClick={handleResetFilters}>
+                        Reset filters
+                      </button>
+                    )}
+                  </div>
+                ) : isTableLayout ? (
+                  <div className="adm-table-wrap">
+                    <table className="adm-table" id="admin-listings-table">
+                      <thead>
+                        <tr>
+                          <th scope="col" className="col-listing">Listing</th>
+                          <th scope="col" className="col-status">Status</th>
+                          <th scope="col" className="col-seller">Seller</th>
+                          <th scope="col" className="col-price text-end">Price</th>
+                          <th scope="col" className="col-actions text-end">Actions</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {paginatedListings.map((item) => {
+                          const isSelected = String(selectedItem?.id) === String(item.id);
+                          const canQuickApprove = item.status === 'pending' || item.hasPendingEdit;
+                          return (
+                            <tr
+                              key={item.id}
+                              className={`adm-row unimart-clickable-row ${isSelected ? 'is-selected' : ''}`}
+                              tabIndex={0}
+                              onClick={(e) => handleSelectRow(item, e.currentTarget)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter' || e.key === ' ') {
+                                  e.preventDefault();
+                                  handleSelectRow(item, e.currentTarget);
+                                }
+                              }}
+                              aria-selected={isSelected}
+                            >
+                              <td className="col-listing">
+                                <div className="adm-item-cell">
+                                  <div className="adm-thumb-frame">
+                                    <ListingImage
+                                      src={item.image}
+                                      alt={item.title}
+                                      className="adm-thumb"
+                                      fallbackIcon={item.icon || 'storefront'}
+                                      iconSize={20}
+                                    />
+                                  </div>
+                                  <div className="adm-item-text">
+                                    <div className="adm-item-title">{item.title}</div>
+                                    <div className="adm-item-meta">
+                                      <span>#{item.id}</span>
+                                      <span aria-hidden="true">·</span>
+                                      <span>{item.category}</span>
+                                      {item.condition && (
+                                        <>
+                                          <span aria-hidden="true">·</span>
+                                          <span>{item.condition}</span>
+                                        </>
+                                      )}
+                                    </div>
+                                  </div>
+                                </div>
+                              </td>
+
+                              <td className="col-status">
+                                <StatusTag item={item} />
+                              </td>
+
+                              <td className="col-seller">
+                                <div className="adm-seller-cell">
+                                  <div className="adm-mini-avatar" aria-hidden="true">
+                                    {item.seller ? item.seller.charAt(0).toUpperCase() : 'S'}
+                                  </div>
+                                  <div className="adm-seller-info">
+                                    <div className="adm-seller-name">{item.seller}</div>
+                                    <div className="adm-seller-id">ID {item.seller_id || 'N/A'}</div>
+                                  </div>
+                                </div>
+                              </td>
+
+                              <td className="col-price text-end">
+                                <div className="adm-price-val">₹{Number(item.price).toLocaleString('en-IN')}</div>
+                                {item.origPrice && Number(item.origPrice) > Number(item.price) && (
+                                  <div className="adm-price-strike">
+                                    ₹{Number(item.origPrice).toLocaleString('en-IN')}
+                                  </div>
+                                )}
+                              </td>
+
+                              <td className="col-actions text-end">
+                                <div className="adm-row-actions">
+                                  {canQuickApprove && (
+                                    <button
+                                      type="button"
+                                      className="adm-btn adm-btn-sm adm-btn-primary"
+                                      disabled={isModerating}
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        requestApprove(item);
+                                      }}
+                                      title={`Approve ${item.title}`}
+                                      id={`admin-table-approve-btn-${item.id}`}
+                                    >
+                                      Approve
+                                    </button>
+                                  )}
+                                  <button
+                                    type="button"
+                                    className="adm-btn adm-btn-sm adm-btn-danger-outline"
+                                    disabled={isModerating}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      requestRemove(item);
+                                    }}
+                                    title={`Remove ${item.title}`}
+                                    id={`admin-remove-btn-${item.id}`}
+                                  >
+                                    Remove
+                                  </button>
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : (
+                  <div className="adm-mobile-list" id="admin-listings-table">
+                    {paginatedListings.map((item) => {
+                      const canQuickApprove = item.status === 'pending' || item.hasPendingEdit;
+                      return (
+                        <article
+                          key={item.id}
+                          className="adm-mobile-card"
+                          onClick={() => handleSelectRow(item)}
+                        >
+                          <div className="adm-mobile-card-top">
+                            <div className="adm-thumb-frame">
+                              <ListingImage
+                                src={item.image}
+                                alt={item.title}
+                                className="adm-thumb"
+                                fallbackIcon={item.icon || 'storefront'}
+                                iconSize={20}
+                              />
+                            </div>
+                            <div className="adm-mobile-card-meta">
+                              <div className="adm-mobile-card-row1">
+                                <StatusTag item={item} />
+                                <span className="adm-price-val">₹{Number(item.price).toLocaleString('en-IN')}</span>
+                              </div>
+                              <h3 className="adm-mobile-card-title">{item.title}</h3>
+                              <div className="adm-item-meta">
+                                <span>{item.seller}</span>
+                                <span aria-hidden="true">·</span>
+                                <span>{item.category}</span>
+                              </div>
+                            </div>
+                          </div>
+
+                          <div className="adm-mobile-card-actions" onClick={(e) => e.stopPropagation()}>
+                            <button
+                              type="button"
+                              className="adm-btn adm-btn-sm adm-btn-outline"
+                              onClick={() => handleOpenPreview(item)}
+                            >
+                              Inspect
+                            </button>
+                            {canQuickApprove && (
+                              <button
+                                type="button"
+                                className="adm-btn adm-btn-sm adm-btn-primary"
+                                disabled={isModerating}
+                                onClick={() => requestApprove(item)}
+                                id={`admin-table-approve-btn-${item.id}`}
+                              >
+                                Approve
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              className="adm-btn adm-btn-sm adm-btn-danger-outline"
+                              disabled={isModerating}
+                              onClick={() => requestRemove(item)}
+                              id={`admin-remove-btn-${item.id}`}
+                            >
+                              Remove
+                            </button>
+                          </div>
+                        </article>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {filteredListings.length > ADMIN_PAGE_SIZE && (
+                  <div className="adm-pagination-bar">
+                    <Pagination
+                      currentPage={activeAdminPage}
+                      totalItems={filteredListings.length}
+                      pageSize={ADMIN_PAGE_SIZE}
+                      onPageChange={setAdminPage}
+                      itemLabel="listings"
+                      targetScrollId="admin-listings-table"
+                    />
+                  </div>
+                )}
+              </section>
+            )}
+          </main>
+
+          {/* Contextual Desktop Listing Inspector (Docked >= 1440px, Slide-over 1200-1439px) */}
+          {showInspectorPane && (
+            <>
+              <div
+                className="adm-inspector-backdrop"
+                aria-hidden="true"
+                onClick={handleCloseInspector}
               />
-            </div>
+              <AdminListingInspector
+                key={selectedItem.id}
+                item={selectedItem}
+                isModerating={isModerating}
+                onClose={handleCloseInspector}
+                onExpandPreview={handleOpenPreview}
+                onApprove={requestApprove}
+                onReject={requestReject}
+                onRemove={requestRemove}
+              />
+            </>
           )}
         </div>
-
-        {/* Small Confirm Modal styled with UNIMART sell modal look */}
-        <AdminConfirmModal
-          isOpen={confirmModal.isOpen}
-          type={confirmModal.type}
-          item={confirmModal.item}
-          isProcessing={isModerating}
-          onConfirm={handleModalConfirm}
-          onCancel={closeConfirmModal}
-        />
-
-        {/* Full Admin Preview Popup for Pending Queue */}
-        {previewModalItem && (
-          <Suspense fallback={null}>
-            <AdminPreviewModal
-              key={`${previewModalItem.id}_${previewModalItem.hasPendingEdit ? 'edit' : 'new'}`}
-              isOpen={Boolean(previewModalItem)}
-              item={previewModalItem}
-              onClose={handleClosePreview}
-              onApprove={handleApproveFromPreview}
-              onReject={handleRejectFromPreview}
-            />
-          </Suspense>
-        )}
-
       </div>
+
+      {/* Confirmation Dialog */}
+      <AdminConfirmModal
+        isOpen={confirmModal.isOpen}
+        type={confirmModal.type}
+        item={confirmModal.item}
+        isProcessing={isModerating}
+        onConfirm={handleModalConfirm}
+        onCancel={closeConfirmModal}
+      />
+
+      {/* Full Preview / Side-by-Side Comparison Modal (lazy loaded) */}
+      {previewModalItem && (
+        <Suspense fallback={null}>
+          <AdminPreviewModal
+            key={`${previewModalItem.id}_${previewModalItem.hasPendingEdit ? 'edit' : 'new'}`}
+            isOpen={Boolean(previewModalItem)}
+            item={previewModalItem}
+            onClose={handleClosePreview}
+            onApprove={handleApproveFromPreview}
+            onReject={handleRejectFromPreview}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

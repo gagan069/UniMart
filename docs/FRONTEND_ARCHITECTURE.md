@@ -33,7 +33,19 @@
 - Filtered marketplace query state (`category`, `q`, `minPrice`, `maxPrice`, `conditions`, `meetupSpot`, `sort`, `page`, `tab`) lives synchronously in URL search parameters (`src/lib/listingUtils.js`).
 - `src/lib/pendingAuthIntent.js` stores sanitized internal `returnTo`, optional `returnFrom` marketplace route (e.g., `/?sort=price-asc`), and deferred guest action (`save`, `add_to_cart`, `open_chat`, `open_sell`), preserving `"Back to Marketplace"` filter continuity across login redirects.
 
-## 3. Running Verification & Regression Tests
+## 3. Admin Review Center Architecture (Phase 7)
+
+- **Component Structure**:
+  - `src/pages/AdminPage.jsx`: Orchestrates Redux listing moderation state, view navigation (`Overview`, `Pending review`, `All listings`, `Approved`, `Rejected`, `Sold`), filtering, pagination, and modal/inspector coordination.
+  - `src/components/admin/AdminSidebar.jsx`: Compact desktop navigation rail and accessible `< 1024px` drawer overlay mapped exclusively to genuine listing status views, theme toggle, marketplace navigation, demo reset, and sign-out.
+  - `src/components/admin/AdminSummaryStrip.jsx`: Single horizontal metrics band derived live from Redux store counts (`Pending`, `Total`, `Approved`, `Rejected`, `Sold`, `Approved Value`) plus proportional distribution bar.
+  - `src/components/admin/AdminListingInspector.jsx`: Contextual listing inspector docked at `>= 1440px` and slide-over drawer at `1200px–1439px` with photo switcher, enlargement lightbox, `AdminEditDiffViewer`, seller account details, and moderation controls.
+  - `src/components/admin/AdminPreviewModal.jsx`: Lazily loaded full review & side-by-side edit comparison modal used for `< 1200px` tablet/mobile inspection and desktop expand view.
+  - `src/components/admin/AdminEditDiffViewer.jsx` & `src/components/admin/AdminConfirmModal.jsx`: Shared `computeListingDiff` comparison table and focus-managed confirmation dialog.
+  - `src/lib/adminReviewUtils.js`: Shared pure helpers (`resolveListingSellerMeta`, `computeListingDiff`, `getListingPhotos`, `formatAdminTimestamp`) ensuring consistent logic across inline diffs, inspector, and preview modal.
+- **Scoped Styling & Responsiveness**: All admin tokens and layout rules live strictly under `.adm-shell` inside `src/pages/AdminPage.css` (warm stone / deep sage light theme and deep charcoal / soft sage dark theme), using HTML tables at `>= 992px` and stacked review cards at `< 992px`.
+
+## 4. Running Verification & Regression Tests
 
 1. Build or start the app:
    ```bash
