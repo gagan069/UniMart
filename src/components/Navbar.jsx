@@ -171,10 +171,17 @@ const Navbar = memo(function Navbar({
           <div
             className="unimart-logo-group"
             onClick={handleGoToLogin}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                if (handleGoToLogin) handleGoToLogin();
+              }
+            }}
             role="button"
             tabIndex={0}
             style={{ cursor: 'pointer' }}
             title="Return to UNIMART Landing Page"
+            aria-label="Return to UNIMART Landing Page"
           >
             <div className="unimart-logo-badge">
               <span className="material-symbols-outlined">local_mall</span>

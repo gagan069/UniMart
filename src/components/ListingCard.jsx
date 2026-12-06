@@ -316,7 +316,10 @@ const ListingCard = memo(function ListingCard({
         </div>
 
         {/* Expanded Details Section */}
-        <div className="unimart-expanded-details" style={{ '--card-img': `url(${currentImg})` }}>
+        <div
+          className="unimart-expanded-details"
+          style={currentImg ? { '--card-img': `url(${currentImg})` } : undefined}
+        >
           <h6 className="unimart-expanded-title" title={item.title}>
             <Link
               to={detailUrl}

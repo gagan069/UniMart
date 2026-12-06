@@ -1,8 +1,25 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { authApi } from '../api/authApi.js';
 import { SEEDED_USERS } from '../lib/mockUsers.js';
 import { isAdmin as checkIsAdmin } from '../lib/permissions.js';
 import { AuthContext } from './authContextState.js';
+
+function resolveUserFromQuery(search) {
+  if (!search) return null;
+  const params = new URLSearchParams(search);
+  const asParam = params.get('as');
+  if (!asParam || asParam === 'guest') return null;
+
+  let match = null;
+  if (asParam === 'admin') match = SEEDED_USERS[0];
+  else if (asParam === 'satkar') match = SEEDED_USERS[1];
+  else if (asParam === 'priya') match = SEEDED_USERS[2];
+  else match = SEEDED_USERS.find((u) => u.id === asParam || u.email === asParam) || null;
+
+  if (!match) return null;
+  const { password: _p, ...safeUser } = match;
+  return safeUser;
+}
 
 export function AuthProvider({ children }) {
   // First check localStorage session, then URL query param for quick debug, or null
@@ -12,16 +29,7 @@ export function AuthProvider({ children }) {
       if (raw) return JSON.parse(raw);
 
       if (typeof window !== 'undefined' && window.location.search) {
-        const params = new URLSearchParams(window.location.search);
-        const asParam = params.get('as');
-        if (asParam === 'guest') return null;
-        if (asParam === 'admin') return SEEDED_USERS[0];
-        if (asParam === 'satkar') return SEEDED_USERS[1];
-        if (asParam === 'priya') return SEEDED_USERS[2];
-        if (asParam) {
-          const match = SEEDED_USERS.find((u) => u.id === asParam || u.email === asParam);
-          if (match) return match;
-        }
+        return resolveUserFromQuery(window.location.search);
       }
       // Swallow corrupted localStorage JSON gracefully
     } catch {
@@ -31,11 +39,33 @@ export function AuthProvider({ children }) {
   });
 
   const [loading, setLoading] = useState(false);
+  const authMutationVersionRef = useRef(0);
 
   useEffect(() => {
     let mounted = true;
+    const mountVersion = authMutationVersionRef.current;
+
+    try {
+      const raw = localStorage.getItem('unimart_active_session_user_v1');
+      if (!raw && typeof window !== 'undefined' && window.location.search) {
+        const querySeedUser = resolveUserFromQuery(window.location.search);
+        if (querySeedUser) {
+          authApi.setCurrentUser(querySeedUser);
+          return () => {
+            mounted = false;
+          };
+        }
+      }
+    } catch {
+      // Ignore storage access errors
+    }
+
     authApi.getCurrentUser().then((res) => {
-      if (mounted && res?.data !== undefined) {
+      if (
+        mounted &&
+        authMutationVersionRef.current === mountVersion &&
+        res?.data
+      ) {
         setUser(res.data);
       }
     });
@@ -45,6 +75,7 @@ export function AuthProvider({ children }) {
   }, []);
 
   const login = useCallback(async (credentialsOrUser) => {
+    authMutationVersionRef.current += 1;
     setLoading(true);
     try {
       // If full user object passed directly (e.g. from Google SSO or seed user)
@@ -63,6 +94,7 @@ export function AuthProvider({ children }) {
   }, []);
 
   const register = useCallback(async (userData) => {
+    authMutationVersionRef.current += 1;
     setLoading(true);
     try {
       const res = await authApi.register(userData);
@@ -74,6 +106,7 @@ export function AuthProvider({ children }) {
   }, []);
 
   const logout = useCallback(async () => {
+    authMutationVersionRef.current += 1;
     setLoading(true);
     try {
       await authApi.logout();
@@ -85,6 +118,7 @@ export function AuthProvider({ children }) {
 
   const switchAccount = useCallback(
     (accountKey) => {
+      authMutationVersionRef.current += 1;
       if (accountKey === 'guest' || accountKey === null) {
         logout();
         return;

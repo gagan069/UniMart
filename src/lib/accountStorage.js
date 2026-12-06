@@ -1,3 +1,5 @@
+import { sanitizeInternalPath } from './pendingAuthIntent.js';
+
 const CART_PREFIX = 'unimart_cart_v1_';
 const NOTIF_PREFIX = 'unimart_notifs_v1_';
 export const MAX_NOTIFICATIONS = 30;
@@ -90,7 +92,7 @@ export function readPersistedNotifications(user) {
       read: Boolean(n.read),
       createdAt: n.createdAt || new Date().toISOString(),
       listingId: n.listingId != null ? String(n.listingId) : null,
-      linkTo: typeof n.linkTo === 'string' && n.linkTo.startsWith('/') ? n.linkTo : null
+      linkTo: typeof n.linkTo === 'string' ? sanitizeInternalPath(n.linkTo, null) : null
     });
   }
   return cleaned.slice(0, MAX_NOTIFICATIONS);
@@ -127,7 +129,7 @@ export function appendNotificationForUserId(targetUserId, notification) {
     read: false,
     createdAt: new Date().toISOString(),
     listingId: notification.listingId != null ? String(notification.listingId) : null,
-    linkTo: typeof notification.linkTo === 'string' && notification.linkTo.startsWith('/') ? notification.linkTo : null
+    linkTo: typeof notification.linkTo === 'string' ? sanitizeInternalPath(notification.linkTo, null) : null
   };
 
   safeWriteJson(storageKey, [nextEntry, ...list].slice(0, MAX_NOTIFICATIONS));

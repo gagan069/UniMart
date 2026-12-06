@@ -180,7 +180,22 @@ export default function Step1Details({
               formErrors.condition ? 'is-invalid border-danger' : ''
             }`}
             onClick={() => setIsConditionOpen(!isConditionOpen)}
+            onKeyDown={(e) => {
+              if (e.key === 'ArrowDown') {
+                e.preventDefault();
+                if (!isConditionOpen) {
+                  setIsConditionOpen(true);
+                } else {
+                  const firstOpt = conditionDropdownRef.current?.querySelector('[role="option"]');
+                  firstOpt?.focus();
+                }
+              } else if (e.key === 'Escape' && isConditionOpen) {
+                e.stopPropagation();
+                setIsConditionOpen(false);
+              }
+            }}
             onBlur={() => handleBlur('condition')}
+            aria-haspopup="listbox"
             aria-expanded={isConditionOpen}
             style={{
               cursor: 'pointer',
@@ -200,12 +215,38 @@ export default function Step1Details({
           </button>
 
           {isConditionOpen && (
-            <div className="unimart-condition-dropdown">
-              {CONDITION_OPTIONS.map((opt) => (
+            <div className="unimart-condition-dropdown" role="listbox" aria-label="Item condition options">
+              {CONDITION_OPTIONS.map((opt, idx) => (
                 <div
                   key={opt.value}
+                  role="option"
+                  tabIndex={0}
+                  aria-selected={formData.condition === opt.value}
                   className={`unimart-condition-item ${formData.condition === opt.value ? 'selected' : ''}`}
                   onMouseDown={(e) => { e.preventDefault(); handleSelectCondition(opt.value); }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      handleSelectCondition(opt.value);
+                    } else if (e.key === 'Escape') {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setIsConditionOpen(false);
+                      document.getElementById('listing-condition-trigger')?.focus();
+                    } else if (e.key === 'ArrowDown') {
+                      e.preventDefault();
+                      const opts = conditionDropdownRef.current?.querySelectorAll('[role="option"]');
+                      opts?.[Math.min(idx + 1, opts.length - 1)]?.focus();
+                    } else if (e.key === 'ArrowUp') {
+                      e.preventDefault();
+                      const opts = conditionDropdownRef.current?.querySelectorAll('[role="option"]');
+                      if (idx === 0) {
+                        document.getElementById('listing-condition-trigger')?.focus();
+                      } else {
+                        opts?.[idx - 1]?.focus();
+                      }
+                    }
+                  }}
                 >
                   <div className="unimart-condition-name">{opt.label}</div>
                   <div className="unimart-condition-hint">{opt.hint}</div>

@@ -38,6 +38,7 @@ export default function ChatModal() {
   const [prevConvId, setPrevConvId] = useState(() => activeConversation?.id || null);
 
   const messagesEndRef = useRef(null);
+  const exitDetailsTimerRef = useRef(null);
 
   // Sync mobile view during render when activeConversation changes
   const currentConvId = activeConversation?.id || null;
@@ -46,9 +47,16 @@ export default function ChatModal() {
     setMobileView(currentConvId ? 'chat' : 'list');
   }
 
+  useEffect(() => {
+    return () => {
+      if (exitDetailsTimerRef.current) clearTimeout(exitDetailsTimerRef.current);
+    };
+  }, []);
+
   const closeListingDetails = () => {
     setIsExitingListing(true);
-    setTimeout(() => {
+    if (exitDetailsTimerRef.current) clearTimeout(exitDetailsTimerRef.current);
+    exitDetailsTimerRef.current = setTimeout(() => {
       setShowListingDetails(false);
       setIsExitingListing(false);
     }, 260);

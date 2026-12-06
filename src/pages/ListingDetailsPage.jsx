@@ -304,49 +304,63 @@ export default function ListingDetailsPage() {
     setAdminAlert
   ]);
 
-  const handleToggleSoldClick = () => {
+  const handleToggleSoldClick = async () => {
     if (!item || !canManageListing(user, item)) return;
     const nextStatus = item.status === 'sold' ? 'approved' : 'sold';
-    dispatch(
+    const res = await dispatch(
       updateListingAction({
         id: item.id,
         updates: { status: nextStatus },
         currentUser: user
       })
     );
-    addNotification?.({
-      eventKey: `status_${item.id}_${nextStatus}_${Date.now()}`,
-      title: nextStatus === 'sold' ? 'Listing Marked as Sold' : 'Listing Relisted',
-      desc:
-        nextStatus === 'sold'
-          ? `"${item.title}" is now marked as Sold.`
-          : `"${item.title}" is available in the catalog again.`,
-      icon: nextStatus === 'sold' ? 'sell' : 'check_circle',
-      listingId: String(item.id),
-      linkTo: `/listing/${item.id}`
-    });
-    setAdminAlert({
-      type: 'success',
-      text: nextStatus === 'sold' ? `"${item.title}" marked as Sold.` : `"${item.title}" marked as Available.`
-    });
+    if (updateListingAction.fulfilled.match(res)) {
+      addNotification?.({
+        eventKey: `status_${item.id}_${nextStatus}_${Date.now()}`,
+        title: nextStatus === 'sold' ? 'Listing Marked as Sold' : 'Listing Relisted',
+        desc:
+          nextStatus === 'sold'
+            ? `"${item.title}" is now marked as Sold.`
+            : `"${item.title}" is available in the catalog again.`,
+        icon: nextStatus === 'sold' ? 'sell' : 'check_circle',
+        listingId: String(item.id),
+        linkTo: `/listing/${item.id}`
+      });
+      setAdminAlert({
+        type: 'success',
+        text: nextStatus === 'sold' ? `"${item.title}" marked as Sold.` : `"${item.title}" marked as Available.`
+      });
+    } else {
+      setAdminAlert({
+        type: 'danger',
+        text: res.payload || 'Unable to update listing status.'
+      });
+    }
   };
 
-  const handleDeleteClick = () => {
+  const handleDeleteClick = async () => {
     if (!item || !canManageListing(user, item)) return;
     const confirmed = window.confirm(`Delete '${item.title}'? This can't be undone.`);
     if (!confirmed) return;
-    dispatch(deleteListingAction({ id: item.id, currentUser: user }));
-    addNotification?.({
-      eventKey: `delete_${item.id}_${Date.now()}`,
-      title: 'Listing Removed',
-      desc: `"${item.title}" was deleted from your listings.`,
-      icon: 'delete'
-    });
-    setAdminAlert({
-      type: 'success',
-      text: 'Listing deleted'
-    });
-    navigate(backTarget);
+    const res = await dispatch(deleteListingAction({ id: item.id, currentUser: user }));
+    if (deleteListingAction.fulfilled.match(res)) {
+      addNotification?.({
+        eventKey: `delete_${item.id}_${Date.now()}`,
+        title: 'Listing Removed',
+        desc: `"${item.title}" was deleted from your listings.`,
+        icon: 'delete'
+      });
+      setAdminAlert({
+        type: 'success',
+        text: 'Listing deleted'
+      });
+      navigate(backTarget);
+    } else {
+      setAdminAlert({
+        type: 'danger',
+        text: res.payload || 'Failed to delete listing. Please try again.'
+      });
+    }
   };
 
   const relatedListings = useMemo(

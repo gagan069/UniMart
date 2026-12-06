@@ -95,6 +95,24 @@ video {
   max-width: 100%;
 }
 
+/* Bound Material Symbols icon box to 1em to avoid ligature-text expansion before font load */
+.material-symbols-outlined {
+  width: 1em;
+  height: 1em;
+  overflow: hidden;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  line-height: 1;
+  vertical-align: middle;
+  white-space: nowrap;
+}
+
+.material-symbols-outlined.d-block {
+  margin-inline: auto;
+}
+
 /* Accessible focus indicator */
 :focus-visible {
   outline: 2px solid var(--unimart-brand, #70182c);

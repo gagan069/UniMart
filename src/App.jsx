@@ -1,6 +1,7 @@
 import React, { lazy, Suspense } from "react";
 import { Routes, Route, Navigate, useNavigate } from "react-router-dom";
 import Layout from "./layouts/Layout.jsx";
+import ErrorBoundary from "./components/ErrorBoundary.jsx";
 import { useAuth } from "./context/authContextState.js";
 import { isAdmin } from "./lib/permissions.js";
 
@@ -64,46 +65,48 @@ function App() {
   const navigate = useNavigate();
 
   return (
-    <Suspense fallback={<RouteFallback />}>
-      <Routes>
-        <Route
-          path="/login"
-          element={<LoginPage onGoToDashboard={() => navigate("/")} />}
-        />
-        <Route
-          path="/register"
-          element={
-            <LoginPage
-              initialMode="register"
-              initialPage={2}
-              autoOpenModal={true}
-              onGoToDashboard={() => navigate("/")}
+    <ErrorBoundary>
+      <Suspense fallback={<RouteFallback />}>
+        <Routes>
+          <Route
+            path="/login"
+            element={<LoginPage onGoToDashboard={() => navigate("/")} />}
+          />
+          <Route
+            path="/register"
+            element={
+              <LoginPage
+                initialMode="register"
+                initialPage={2}
+                autoOpenModal={true}
+                onGoToDashboard={() => navigate("/")}
+              />
+            }
+          />
+          <Route path="/" element={<Layout />}>
+            <Route index element={<Dashboard onGoToLogin={() => navigate("/login")} />} />
+            <Route path="listing/:id" element={<ListingDetailsPage />} />
+            <Route
+              path="saved"
+              element={
+                <ProtectedAuthRoute targetPath="/saved">
+                  <SavedPage />
+                </ProtectedAuthRoute>
+              }
             />
-          }
-        />
-        <Route path="/" element={<Layout />}>
-          <Route index element={<Dashboard onGoToLogin={() => navigate("/login")} />} />
-          <Route path="listing/:id" element={<ListingDetailsPage />} />
-          <Route
-            path="saved"
-            element={
-              <ProtectedAuthRoute targetPath="/saved">
-                <SavedPage />
-              </ProtectedAuthRoute>
-            }
-          />
-          <Route
-            path="admin"
-            element={
-              <ProtectedAdminRoute>
-                <AdminPage />
-              </ProtectedAdminRoute>
-            }
-          />
-          <Route path="*" element={<NotFound />} />
-        </Route>
-      </Routes>
-    </Suspense>
+            <Route
+              path="admin"
+              element={
+                <ProtectedAdminRoute>
+                  <AdminPage />
+                </ProtectedAdminRoute>
+              }
+            />
+            <Route path="*" element={<NotFound />} />
+          </Route>
+        </Routes>
+      </Suspense>
+    </ErrorBoundary>
   );
 }
 

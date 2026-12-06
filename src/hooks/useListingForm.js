@@ -73,6 +73,20 @@ export function useListingForm({ user, productList = [], dispatch, setAdminAlert
     }
   }, [user]);
 
+  const [prevUserId, setPrevUserId] = useState(() => user?.id || null);
+  const currentUserId = user?.id || null;
+
+  // Immediately clear modal state if user signs out or switches accounts
+  if (currentUserId !== prevUserId) {
+    setPrevUserId(currentUserId);
+    if (isSellModalOpen) {
+      setIsSellModalOpen(false);
+    }
+    if (isSubmitting) {
+      setIsSubmitting(false);
+    }
+  }
+
   // Full reset whenever modal closes (blocked cleanly while async submission is in progress)
   const closeSellModal = useCallback(() => {
     if (isSubmittingRef.current) return;
@@ -683,7 +697,7 @@ export function useListingForm({ user, productList = [], dispatch, setAdminAlert
   };
 
   return {
-    isSellModalOpen,
+    isSellModalOpen: Boolean(user && isSellModalOpen),
     openSellModal,
     closeSellModal,
     currentStep,

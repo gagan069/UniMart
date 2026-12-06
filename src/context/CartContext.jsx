@@ -7,6 +7,7 @@ import { selectAllListings, selectListingsStatus } from '../store/selectors.js';
 import { fetchWishlist, clearWishlist } from '../store/slices/wishlistSlice.js';
 import { canViewListingDetails } from '../lib/listingUtils.js';
 import { isUserListingOwner } from '../lib/constants.js';
+import { sanitizeInternalPath } from '../lib/pendingAuthIntent.js';
 import {
   getAccountKey,
   readPersistedCart,
@@ -85,7 +86,7 @@ export function CartProvider({ children }) {
           read: false,
           createdAt: new Date().toISOString(),
           listingId: payload.listingId != null ? String(payload.listingId) : null,
-          linkTo: typeof payload.linkTo === 'string' && payload.linkTo.startsWith('/') ? payload.linkTo : null
+          linkTo: typeof payload.linkTo === 'string' ? sanitizeInternalPath(payload.linkTo, null) : null
         };
         const nextList = [entry, ...prev.entries].slice(0, MAX_NOTIFICATIONS);
         writePersistedNotifications(user, nextList);

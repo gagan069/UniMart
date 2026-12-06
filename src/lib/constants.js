@@ -55,10 +55,12 @@ export const resolveCategoryId = (item) => {
 
 export const isUserListingOwner = (item, currentUser) => {
   if (!currentUser || !item) return false;
-  if (item.seller_id && currentUser.id && item.seller_id === currentUser.id) return true;
+  if (item.seller_id && currentUser.id) {
+    return String(item.seller_id) === String(currentUser.id);
+  }
   const baseName = (item.seller || '').replace(/\s*\(You\)/i, '').trim().toLowerCase();
   const userName = (currentUser.name || '').trim().toLowerCase();
-  return Boolean(userName && (baseName === userName || baseName.startsWith(userName)));
+  return Boolean(userName && baseName && baseName === userName);
 };
 
 export const getDisplaySellerName = (item, currentUser) => {

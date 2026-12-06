@@ -317,7 +317,7 @@ export default function AdminPage() {
     (item, triggerEl = null) => {
       if (triggerEl) lastTriggerRef.current = triggerEl;
       if (isWideDesktop) {
-        setSelectedId((prev) => (String(prev) === String(item.id) ? String(item.id) : String(item.id)));
+        setSelectedId(String(item.id));
       } else {
         setPreviewModalItem(item);
       }

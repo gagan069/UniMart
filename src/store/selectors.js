@@ -64,7 +64,7 @@ export const selectVisibleListings = (user) => {
       cacheKey,
       createSelector([selectAllListings], (items) => {
         if (userRole === 'admin') {
-          return items;
+          return [...items];
         }
         if (!userId) {
           return items.filter(

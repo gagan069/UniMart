@@ -18,29 +18,36 @@ export const VIEWPORTS = [
 
 export const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-export function resolveBrowserBinary() {
+export function resolveBrowserBinary(preferredBrowser = process.env.UNIMART_BROWSER || 'auto') {
   if (process.env.CHROME_PATH && fs.existsSync(process.env.CHROME_PATH)) {
     return process.env.CHROME_PATH;
   }
-  const candidates =
+  const chromeCandidates =
     process.platform === 'win32'
       ? [
           'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
-          'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',
+          'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe'
+        ]
+      : process.platform === 'darwin'
+      ? ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome']
+      : ['/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser'];
+
+  const edgeCandidates =
+    process.platform === 'win32'
+      ? [
           'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
           'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe'
         ]
       : process.platform === 'darwin'
-      ? [
-          '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-          '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge'
-        ]
-      : [
-          '/usr/bin/google-chrome',
-          '/usr/bin/chromium',
-          '/usr/bin/chromium-browser',
-          '/usr/bin/microsoft-edge'
-        ];
+      ? ['/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge']
+      : ['/usr/bin/microsoft-edge'];
+
+  const candidates =
+    preferredBrowser === 'edge'
+      ? [...edgeCandidates, ...chromeCandidates]
+      : preferredBrowser === 'chrome'
+      ? [...chromeCandidates, ...edgeCandidates]
+      : [...chromeCandidates, ...edgeCandidates];
 
   const found = candidates.find((p) => fs.existsSync(p));
   if (!found) {
@@ -86,15 +93,27 @@ export class CdpClient {
     this.ws.addEventListener('message', (event) => {
       const msg = JSON.parse(event.data);
       if (msg.id && this.pending.has(msg.id)) {
-        const { resolve, reject } = this.pending.get(msg.id);
+        const { resolve, reject, timer } = this.pending.get(msg.id);
+        clearTimeout(timer);
         this.pending.delete(msg.id);
         if (msg.error) reject(new Error(msg.error.message));
         else resolve(msg.result);
       } else if (msg.method === 'Runtime.exceptionThrown') {
         const desc = msg.params?.exceptionDetails?.text || 'Runtime exception';
         this.pageErrors.push(desc);
+      } else if (msg.method === 'Page.javascriptDialogOpening') {
+        this.send('Page.handleJavaScriptDialog', { accept: true }).catch(() => {});
       }
     });
+    const rejectPending = (reason) => {
+      for (const [, entry] of this.pending.entries()) {
+        clearTimeout(entry.timer);
+        entry.reject(new Error(reason));
+      }
+      this.pending.clear();
+    };
+    this.ws.addEventListener('close', () => rejectPending('CDP WebSocket closed'));
+    this.ws.addEventListener('error', () => rejectPending('CDP WebSocket error'));
   }
 
   async connect() {
@@ -110,7 +129,11 @@ export class CdpClient {
   send(method, params = {}) {
     const id = ++this.id;
     return new Promise((resolve, reject) => {
-      this.pending.set(id, { resolve, reject });
+      const timer = setTimeout(() => {
+        this.pending.delete(id);
+        reject(new Error(`CDP timeout calling ${method}`));
+      }, 25000);
+      this.pending.set(id, { resolve, reject, timer });
       this.ws.send(JSON.stringify({ id, method, params }));
     });
   }
@@ -141,12 +164,27 @@ export class CdpClient {
     await wait(settleMs);
   }
 
+  async screenshot(filePath) {
+    const { data } = await this.send('Page.captureScreenshot', { format: 'png' });
+    fs.mkdirSync(path.dirname(filePath), { recursive: true });
+    fs.writeFileSync(filePath, Buffer.from(data, 'base64'));
+  }
+
   close() {
     this.ws.close();
   }
 }
 
-export async function withBrowserSession({ preview = false, baseUrl, port = Number(process.env.CDP_PORT || 9245) }, runFn) {
+export async function withBrowserSession(
+  {
+    preview = false,
+    baseUrl,
+    port = Number(process.env.CDP_PORT || 9245),
+    previewPort = Number(process.env.UNIMART_PREVIEW_PORT || 4173),
+    browser = process.env.UNIMART_BROWSER || 'auto'
+  },
+  runFn
+) {
   const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'unimart-e2e-'));
   let previewProc = null;
   let chromeProc = null;
@@ -155,7 +193,6 @@ export async function withBrowserSession({ preview = false, baseUrl, port = Numb
   try {
     let targetBaseUrl = baseUrl || process.env.UNIMART_URL || 'http://127.0.0.1:5173';
     if (preview) {
-      const previewPort = 4173;
       targetBaseUrl = `http://127.0.0.1:${previewPort}`;
       if (process.platform === 'win32') {
         previewProc = spawn('cmd.exe', ['/c', 'npx', 'vite', 'preview', '--host', '127.0.0.1', '--port', String(previewPort), '--strictPort'], {
@@ -173,7 +210,7 @@ export async function withBrowserSession({ preview = false, baseUrl, port = Numb
       await waitForHttp(targetBaseUrl, 15, 250);
     }
 
-    const browserBin = resolveBrowserBinary();
+    const browserBin = resolveBrowserBinary(browser);
     chromeProc = spawn(
       browserBin,
       [
@@ -193,7 +230,7 @@ export async function withBrowserSession({ preview = false, baseUrl, port = Numb
     client = new CdpClient(wsUrl);
     await client.connect();
 
-    await runFn({ client, baseUrl: targetBaseUrl });
+    await runFn({ client, baseUrl: targetBaseUrl, browserBin });
   } finally {
     if (client) client.close();
     if (chromeProc) chromeProc.kill('SIGKILL');

@@ -21,6 +21,7 @@ export default function SpotlightCard({
 
   const handleKeyDown = (e) => {
     if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
       handleClick();
     }
   };

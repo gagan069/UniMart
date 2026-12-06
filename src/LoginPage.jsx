@@ -115,9 +115,13 @@ export default function LoginPage({
     };
   }, [isModalOpen, forgotOpen]);
 
-  // Keyboard navigation: Left/Right arrows glide between pages, Escape closes modal
+  // Escape closes modals; Left/Right arrows glide between welcome/gateway pages
   useEffect(() => {
     const handleKeyDown = (e) => {
+      if (forgotOpen) {
+        if (e.key === 'Escape') setForgotOpen(false);
+        return;
+      }
       if (isModalOpen) {
         if (e.key === 'Escape') setIsModalOpen(false);
         return;
@@ -127,7 +131,7 @@ export default function LoginPage({
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [currentPage, isModalOpen]);
+  }, [currentPage, isModalOpen, forgotOpen]);
 
   const openAuth = (mode) => {
     setModalMode(mode);
@@ -293,7 +297,7 @@ export default function LoginPage({
     return Object.keys(errs).length === 0;
   };
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
     setAlertInfo(null);
 
@@ -302,29 +306,58 @@ export default function LoginPage({
       if (!isValid) return;
 
       setIsLoading(true);
-      setTimeout(() => {
-        setIsLoading(false);
-        const newStudent = registerNewStudent({
-          name: fullName,
-          email,
-          studentId,
-          password
-        });
-        if (auth?.login) auth.login(newStudent);
+      try {
+        let registeredUser;
+        if (auth?.register) {
+          registeredUser = await auth.register({
+            name: fullName.trim(),
+            email: email.trim().toLowerCase(),
+            student_id: studentId.trim(),
+            password
+          });
+        } else {
+          const fallbackStudent = registerNewStudent({
+            name: fullName,
+            email,
+            studentId,
+            password
+          });
+          const { password: _p, ...safeStudent } = fallbackStudent;
+          registeredUser = safeStudent;
+          if (auth?.login) await auth.login(safeStudent);
+        }
+
+        if (!findUserByEmail(email)) {
+          registerNewStudent({
+            id: registeredUser?.id,
+            name: registeredUser?.name || fullName,
+            email: registeredUser?.email || email,
+            studentId: registeredUser?.student_id || studentId,
+            password
+          });
+        }
 
         setAlertInfo({
           type: 'success',
-          message: `Registration successful! Welcome, ${newStudent.name}. Redirecting...`
+          message: `Registration successful! Welcome, ${registeredUser?.name || fullName.trim()}. Redirecting...`
         });
         setTimeout(() => {
-          completeAuthRedirect(newStudent);
-        }, 800);
-      }, 700);
+          completeAuthRedirect(registeredUser);
+        }, 550);
+      } catch (err) {
+        setAlertInfo({
+          type: 'danger',
+          message: err?.message || 'Unable to register with these details.'
+        });
+      } finally {
+        setIsLoading(false);
+      }
       return;
     }
 
     // Login mode
-    if (!email.trim() || !password) {
+    const trimmedEmail = email.trim().toLowerCase();
+    if (!trimmedEmail || !password) {
       setAlertInfo({
         type: 'danger',
         message: 'Please enter both your college email and password.'
@@ -333,31 +366,33 @@ export default function LoginPage({
     }
 
     setIsLoading(true);
-    setTimeout(() => {
-      setIsLoading(false);
-      const matched = findUserByCredentials(email, password);
-      let sessionUser = matched;
-
-      if (!sessionUser) {
-        // Fallback demo for custom student logins with valid chitkara email
-        if (email.trim().toLowerCase().endsWith('@chitkara.edu.in')) {
-          sessionUser = {
-            id: `student_${Date.now()}`,
-            name: email.split('@')[0],
-            email: email.trim().toLowerCase(),
-            studentId: '2110990696',
-            role: 'student'
-          };
-        } else {
-          setAlertInfo({
-            type: 'danger',
-            message: 'Invalid credentials. Please use seeded accounts (Admin / Student A / Student B) or register with @chitkara.edu.in.'
-          });
-          return;
+    try {
+      let sessionUser = null;
+      if (auth?.login) {
+        try {
+          sessionUser = await auth.login({ email: trimmedEmail, password });
+        } catch {
+          const mockMatched = findUserByCredentials(trimmedEmail, password);
+          if (mockMatched) {
+            const { password: _p, ...safeMatched } = mockMatched;
+            sessionUser = await auth.login(safeMatched);
+          }
+        }
+      } else {
+        const mockMatched = findUserByCredentials(trimmedEmail, password);
+        if (mockMatched) {
+          const { password: _p, ...safeMatched } = mockMatched;
+          sessionUser = safeMatched;
         }
       }
 
-      if (auth?.login) auth.login(sessionUser);
+      if (!sessionUser) {
+        setAlertInfo({
+          type: 'danger',
+          message: 'Invalid email or password. Use your registered @chitkara.edu.in credentials or a demo account.'
+        });
+        return;
+      }
 
       setAlertInfo({
         type: 'success',
@@ -365,8 +400,10 @@ export default function LoginPage({
       });
       setTimeout(() => {
         completeAuthRedirect(sessionUser);
-      }, 700);
-    }, 600);
+      }, 500);
+    } finally {
+      setIsLoading(false);
+    }
   };
 
   const handleSkip = () => {
@@ -397,10 +434,11 @@ export default function LoginPage({
       let sessionUser;
 
       if (existing) {
+        const { password: _p, ...safeExisting } = existing;
         sessionUser = {
-          ...existing,
-          avatar: profile.picture || existing.avatar,
-          name: existing.name || profile.name,
+          ...safeExisting,
+          avatar: profile.picture || safeExisting.avatar,
+          name: safeExisting.name || profile.name,
         };
       } else {
         sessionUser = {
@@ -408,7 +446,7 @@ export default function LoginPage({
           name: profile.name || normEmail.split('@')[0],
           email: normEmail,
           studentId: normEmail.split('@')[0].toUpperCase(),
-          role: normEmail.includes('admin') ? 'admin' : 'student',
+          role: 'student',
           avatar: profile.picture,
           picture: profile.picture,
           isGoogleUser: true,
@@ -761,11 +799,17 @@ export default function LoginPage({
       {isModalOpen && (
         <div
           className="unimart-popup-overlay"
+          role="presentation"
           onClick={(e) => {
             if (e.target === e.currentTarget) setIsModalOpen(false);
           }}
         >
-          <div className="unimart-popup-box">
+          <div
+            className="unimart-popup-box"
+            role="dialog"
+            aria-modal="true"
+            aria-label={modalMode === 'login' ? 'Sign In to UNIMART' : 'Create an Account'}
+          >
             {/* Close Button */}
             <button
               type="button"
@@ -959,6 +1003,7 @@ export default function LoginPage({
                     className="unimart-input-toggle"
                     onClick={() => setShowPassword(!showPassword)}
                     title={showPassword ? 'Hide password' : 'Show password'}
+                    aria-label={showPassword ? 'Hide password' : 'Show password'}
                   >
                     <span className="material-symbols-outlined">
                       {showPassword ? 'visibility_off' : 'visibility'}
@@ -1080,9 +1125,15 @@ export default function LoginPage({
       {forgotOpen && (
         <div
           className="unimart-popup-overlay"
+          role="presentation"
           onClick={(e) => { if (e.target === e.currentTarget) closeForgotPassword(); }}
         >
-          <div className="unimart-popup-box unimart-forgot-box">
+          <div
+            className="unimart-popup-box unimart-forgot-box"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Password recovery"
+          >
             {/* Close */}
             <button
               type="button"
@@ -1211,6 +1262,7 @@ export default function LoginPage({
                         type="text"
                         inputMode="numeric"
                         maxLength={1}
+                        aria-label={`OTP digit ${i + 1}`}
                         className={`unimart-otp-box ${val ? 'filled' : ''}`}
                         value={val}
                         ref={(el) => { otpInputRefs.current[i] = el; }}

@@ -160,37 +160,48 @@ export default function SavedPage() {
     handleAddToCart(item);
   };
 
-  const handleToggleSoldClick = (e, item) => {
+  const handleToggleSoldClick = async (e, item) => {
     if (e) e.stopPropagation();
     if (!canManageListing(user, item)) return;
     const nextStatus = item.status === 'sold' ? 'approved' : 'sold';
-    dispatch(
+    const res = await dispatch(
       updateListingAction({
         id: item.id,
         updates: { status: nextStatus },
         currentUser: user
       })
     );
-    addNotification?.({
-      eventKey: `status_${item.id}_${nextStatus}_${Date.now()}`,
-      title: nextStatus === 'sold' ? 'Listing marked as Sold' : 'Listing marked Available',
-      desc: `"${item.title}" status updated.`,
-      icon: nextStatus === 'sold' ? 'sell' : 'check_circle',
-      listingId: item.id,
-      linkTo: `/listing/${item.id}`
-    });
-    setAdminAlert({
-      type: 'success',
-      text: nextStatus === 'sold' ? `"${item.title}" marked as Sold.` : `"${item.title}" marked as Available.`
-    });
+    if (updateListingAction.fulfilled.match(res)) {
+      addNotification?.({
+        eventKey: `status_${item.id}_${nextStatus}_${Date.now()}`,
+        title: nextStatus === 'sold' ? 'Listing marked as Sold' : 'Listing marked Available',
+        desc: `"${item.title}" status updated.`,
+        icon: nextStatus === 'sold' ? 'sell' : 'check_circle',
+        listingId: item.id,
+        linkTo: `/listing/${item.id}`
+      });
+      setAdminAlert({
+        type: 'success',
+        text: nextStatus === 'sold' ? `"${item.title}" marked as Sold.` : `"${item.title}" marked as Available.`
+      });
+    } else {
+      setAdminAlert({
+        type: 'danger',
+        text: res.payload || 'Unable to update listing status.'
+      });
+    }
   };
 
-  const handleDeleteListingClick = (e, item) => {
+  const handleDeleteListingClick = async (e, item) => {
     if (e) e.stopPropagation();
     if (!canManageListing(user, item)) return;
     if (!window.confirm(`Delete '${item.title}'? This can't be undone.`)) return;
-    dispatch(deleteListingAction({ id: item.id, currentUser: user }));
-    setAdminAlert({ type: 'success', text: 'Listing deleted' });
+    const res = await dispatch(deleteListingAction({ id: item.id, currentUser: user }));
+    if (deleteListingAction.fulfilled.match(res)) {
+      setAdminAlert({ type: 'success', text: 'Listing deleted' });
+    } else {
+      setAdminAlert({ type: 'danger', text: res.payload || 'Failed to delete listing.' });
+    }
   };
 
   const selectedCategoryObj = categories.find((c) => c.id === listingForm.formData.category_id);
