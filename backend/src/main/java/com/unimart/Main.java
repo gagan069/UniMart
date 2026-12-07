@@ -9,17 +9,32 @@ import com.unimart.http.HealthHandlers;
 
 import java.io.IOException;
 import java.net.InetSocketAddress;
+import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
 
 /**
  * Application entry point for the UniMart Java HTTP backend.
  */
 public final class Main {
-  private static final int SERVER_THREAD_POOL_SIZE = 16;
+  static final int SERVER_CORE_THREADS = 4;
+  static final int SERVER_MAX_THREADS = 16;
+  static final int SERVER_QUEUE_CAPACITY = 128;
 
   private Main() {}
+
+  public static ThreadPoolExecutor createBoundedExecutor() {
+    return new ThreadPoolExecutor(
+        SERVER_CORE_THREADS,
+        SERVER_MAX_THREADS,
+        60L,
+        TimeUnit.SECONDS,
+        new ArrayBlockingQueue<>(SERVER_QUEUE_CAPACITY),
+        new ThreadPoolExecutor.AbortPolicy()
+    );
+  }
 
   public static HttpServer startServer(
       AppConfig config,
@@ -49,7 +64,7 @@ public final class Main {
   public static void main(String[] args) throws IOException {
     AppConfig config = AppConfig.load();
     DatabaseManager dbManager = new DatabaseManager(config);
-    ExecutorService executor = Executors.newFixedThreadPool(SERVER_THREAD_POOL_SIZE);
+    ExecutorService executor = createBoundedExecutor();
 
     HttpServer server = startServer(config, dbManager::checkReadiness, executor);
     int boundPort = server.getAddress().getPort();

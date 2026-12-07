@@ -25,8 +25,11 @@ SHOW TABLES FROM unimart;
    ```powershell
    mysql -h 127.0.0.1 -P 3306 -u root -p -e "CREATE DATABASE IF NOT EXISTS unimart CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci; CREATE DATABASE IF NOT EXISTS unimart_test CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"
    ```
-3. Create a least-privilege application account instead of running the Java backend as `root`:
+3. Create a least-privilege application account (for both `127.0.0.1` TCP and `localhost`) instead of running the Java backend as `root`:
    ```sql
+   CREATE USER IF NOT EXISTS 'unimart_app'@'127.0.0.1' IDENTIFIED BY '<YOUR_STRONG_PASSWORD>';
+   GRANT SELECT, INSERT, UPDATE, DELETE ON unimart.* TO 'unimart_app'@'127.0.0.1';
+   GRANT SELECT, INSERT, UPDATE, DELETE ON unimart_test.* TO 'unimart_app'@'127.0.0.1';
    CREATE USER IF NOT EXISTS 'unimart_app'@'localhost' IDENTIFIED BY '<YOUR_STRONG_PASSWORD>';
    GRANT SELECT, INSERT, UPDATE, DELETE ON unimart.* TO 'unimart_app'@'localhost';
    GRANT SELECT, INSERT, UPDATE, DELETE ON unimart_test.* TO 'unimart_app'@'localhost';

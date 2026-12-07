@@ -12,6 +12,9 @@ CREATE DATABASE IF NOT EXISTS unimart
 --   COLLATE utf8mb4_unicode_ci;
 
 -- Recommended least-privilege application account (uncomment and supply a strong password):
+-- CREATE USER IF NOT EXISTS 'unimart_app'@'127.0.0.1' IDENTIFIED BY 'REPLACE_WITH_STRONG_PASSWORD';
+-- GRANT SELECT, INSERT, UPDATE, DELETE ON unimart.* TO 'unimart_app'@'127.0.0.1';
+-- GRANT SELECT, INSERT, UPDATE, DELETE ON unimart_test.* TO 'unimart_app'@'127.0.0.1';
 -- CREATE USER IF NOT EXISTS 'unimart_app'@'localhost' IDENTIFIED BY 'REPLACE_WITH_STRONG_PASSWORD';
 -- GRANT SELECT, INSERT, UPDATE, DELETE ON unimart.* TO 'unimart_app'@'localhost';
 -- GRANT SELECT, INSERT, UPDATE, DELETE ON unimart_test.* TO 'unimart_app'@'localhost';

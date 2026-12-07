@@ -104,6 +104,15 @@ class ApiRouterAndHealthTest {
     assertEquals(405, methodNotAllowed.statusCode());
     assertEquals("GET", methodNotAllowed.headers().firstValue("Allow").orElse(""));
     assertEquals("Method Not Allowed", JsonParser.parseString(methodNotAllowed.body()).getAsJsonObject().get("error").getAsString());
+
+    // 6. Verify bounded server executor uses an explicit bounded task queue
+    var boundedExec = Main.createBoundedExecutor();
+    try {
+      assertEquals(128, boundedExec.getQueue().remainingCapacity());
+      assertEquals(16, boundedExec.getMaximumPoolSize());
+    } finally {
+      boundedExec.shutdownNow();
+    }
   }
 
   @Test
