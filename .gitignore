@@ -12,6 +12,12 @@ dist
 dist-ssr
 *.local
 
+# Backend build output, local secrets, and Java artifacts
+backend/target/
+backend/.env
+backend/.env.local
+*.class
+
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json
