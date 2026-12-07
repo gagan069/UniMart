@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { useFocusTrap } from '../hooks/useFocusTrap.js';
 
 export default function ProductImageGallery({
   photos = [],
@@ -15,6 +16,7 @@ export default function ProductImageGallery({
   const touchStartX = useRef(null);
   const triggerBtnRef = useRef(null);
   const closeModalBtnRef = useRef(null);
+  const lightboxRef = useRef(null);
   const prevOverflowRef = useRef('');
 
   // Reset active index when product photos change
@@ -32,6 +34,11 @@ export default function ProductImageGallery({
   const currentUrl = total > 0 ? validPhotos[safeIndex] : null;
   const isCurrentBroken = !currentUrl || Boolean(brokenUrls[currentUrl]);
   const hasMultiple = total > 1;
+
+  useFocusTrap(Boolean(isFullscreen && !isCurrentBroken), lightboxRef, {
+    initialFocusRef: closeModalBtnRef,
+    restoreFocus: false
+  });
 
   const handlePrev = () => {
     if (total <= 1) return;
@@ -193,7 +200,7 @@ export default function ProductImageGallery({
 
       {/* Thumbnail Strip (shown only when > 1 image exists) */}
       {hasMultiple && (
-        <div className="unimart-gallery-thumbs" role="list" aria-label="Product thumbnails">
+        <div className="unimart-gallery-thumbs" role="group" aria-label="Product thumbnails">
           {validPhotos.map((url, idx) => {
             const isSelected = idx === safeIndex;
             const isThumbBroken = Boolean(brokenUrls[url]);
@@ -228,6 +235,7 @@ export default function ProductImageGallery({
       {/* Fullscreen Accessible Image Preview Modal */}
       {isFullscreen && !isCurrentBroken && (
         <div
+          ref={lightboxRef}
           className="unimart-lightbox-overlay"
           role="dialog"
           aria-modal="true"

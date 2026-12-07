@@ -90,6 +90,7 @@ const AdminSummaryStrip = memo(function AdminSummaryStrip({
       {totalCount > 0 && (
         <div
           className="adm-distribution-bar"
+          role="img"
           aria-label={`Catalog distribution: ${approvedCount} approved, ${pendingCount} pending, ${rejectedCount} rejected, ${soldCount} sold`}
         >
           {pctApproved > 0 && <span className="adm-dist-seg seg-approved" style={{ width: `${pctApproved}%` }} />}

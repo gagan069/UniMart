@@ -78,9 +78,8 @@ export function useSearchAutocomplete({
       setActiveIndex(-1);
       if (setSearchQuery) setSearchQuery('');
       if (onSelectCategory) onSelectCategory(catId);
-      if (onSearchSubmit) onSearchSubmit('');
     },
-    [setSearchQuery, onSelectCategory, onSearchSubmit]
+    [setSearchQuery, onSelectCategory]
   );
 
   const triggerSelectRecent = useCallback(

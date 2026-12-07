@@ -13,6 +13,33 @@
 
 import { getTable, setTable, delay } from './db.js';
 import { categories } from '../lib/categories.js';
+import imgCalcBook from '../assets/products/calculus.jpg';
+import imgMatchaMug from '../assets/products/matcha_mug.jpg';
+import imgGraphCalc from '../assets/products/graphing_calc.jpg';
+import imgRoomSpray from '../assets/products/room_spray.jpg';
+import imgOrgChem from '../assets/products/organic_chem.jpg';
+import imgToteBag from '../assets/products/tote_bag.jpg';
+import imgArduinoKit from '../assets/products/arduino_kit.jpg';
+import imgSolidPerfume from '../assets/products/solid_perfume.jpg';
+import thumbCalcBook from '../assets/products/thumbs/calculus.webp';
+import thumbMatchaMug from '../assets/products/thumbs/matcha_mug.webp';
+import thumbGraphCalc from '../assets/products/thumbs/graphing_calc.webp';
+import thumbRoomSpray from '../assets/products/thumbs/room_spray.webp';
+import thumbOrgChem from '../assets/products/thumbs/organic_chem.webp';
+import thumbToteBag from '../assets/products/thumbs/tote_bag.webp';
+import thumbArduinoKit from '../assets/products/thumbs/arduino_kit.webp';
+import thumbSolidPerfume from '../assets/products/thumbs/solid_perfume.webp';
+
+const THUMB_BY_PHOTO = {
+  [imgCalcBook]: thumbCalcBook,
+  [imgMatchaMug]: thumbMatchaMug,
+  [imgGraphCalc]: thumbGraphCalc,
+  [imgRoomSpray]: thumbRoomSpray,
+  [imgOrgChem]: thumbOrgChem,
+  [imgToteBag]: thumbToteBag,
+  [imgArduinoKit]: thumbArduinoKit,
+  [imgSolidPerfume]: thumbSolidPerfume
+};
 
 function populateListing(item, photosTable, usersTable, pendingEditsTable) {
   if (!item) return null;
@@ -36,6 +63,7 @@ function populateListing(item, photosTable, usersTable, pendingEditsTable) {
     ...item,
     photos,
     image: photos[0] || null,
+    thumb: (photos[0] && THUMB_BY_PHOTO[photos[0]]) || photos[0] || null,
     seller: sellerDisplayName,
     seller_name: seller ? seller.name : 'Campus Student',
     seller_department: seller?.department || null,
@@ -152,7 +180,10 @@ export const listingsApi = {
     const users = getTable('users') || [];
     const pendingEdits = getTable('listing_pending_edits') || [];
 
-    const newId = Date.now();
+    const prevListings = [...listings];
+    const prevPhotos = [...photosTable];
+
+    const newId = Math.max(Date.now(), ...listings.map((l) => Number(l.id) || 0)) + 1;
     const newListing = {
       id: newId,
       seller_id: currentUser.id,
@@ -173,19 +204,30 @@ export const listingsApi = {
     };
 
     listings.unshift(newListing);
-    setTable('listings', listings);
 
-    // Save photos to listing_photos table
+    // Prepare photos for listing_photos table before writing atomically
     const uploadedPhotos = Array.isArray(data.photos) ? data.photos : [];
     uploadedPhotos.forEach((url, idx) => {
       photosTable.push({
-        id: Date.now() + idx,
+        id: newId * 100 + idx,
         listing_id: newId,
         url,
         sort_order: idx
       });
     });
-    setTable('listing_photos', photosTable);
+
+    try {
+      setTable('listing_photos', photosTable);
+      setTable('listings', listings);
+    } catch (err) {
+      try {
+        setTable('listings', prevListings);
+        setTable('listing_photos', prevPhotos);
+      } catch {
+        // Ignore rollback failure when storage is full
+      }
+      throw err;
+    }
 
     const populated = populateListing(newListing, photosTable, users, pendingEdits);
     return { data: populated, message: 'Listing submitted for campus admin approval.' };
@@ -297,6 +339,17 @@ export const listingsApi = {
       !isNonPriceContentChanged &&
       (isPriceChanged || isOrigPriceChanged);
 
+    if (updates.status !== undefined && !isAdmin) {
+      const from = existingItem.status;
+      const to = updates.status;
+      const isAllowedOwnerTransition =
+        (from === 'approved' && to === 'sold') ||
+        (from === 'sold' && to === 'approved');
+      if (!isAllowedOwnerTransition) {
+        throw new Error('Only approved or sold listings can change availability status.');
+      }
+    }
+
     if (isStatusOnly || isAdmin) {
       // Direct status or admin updates apply immediately
       listings[itemIndex] = {
@@ -330,6 +383,10 @@ export const listingsApi = {
     // "A NEW listing that hasn't been approved yet: editing it just updates it in place and keeps it pending (there's no live version to protect)."
     // "The owner sees it in My Listings with the existing 'Rejected' badge, and can edit it to resubmit (it goes back to pending) or delete it."
     if (existingItem.status === 'pending' || existingItem.status === 'rejected') {
+      const prevListings = [...listings];
+      const prevPhotos = [...photosTable];
+      const prevPendingEdits = [...pendingEditsTable];
+
       listings[itemIndex] = {
         ...existingItem,
         title: updates.title !== undefined ? updates.title.trim() : existingItem.title,
@@ -346,25 +403,38 @@ export const listingsApi = {
         badge: 'Waiting for Approval',
         updated_at: new Date().toISOString()
       };
-      setTable('listings', listings);
 
-      // If photos provided, update listing_photos
+      let nextPhotos = photosTable;
       if (Array.isArray(updates.photos)) {
-        let remainingPhotos = photosTable.filter((p) => Number(p.listing_id) !== Number(existingItem.id));
+        nextPhotos = photosTable.filter((p) => Number(p.listing_id) !== Number(existingItem.id));
         updates.photos.forEach((url, idx) => {
-          remainingPhotos.push({
-            id: Date.now() + idx,
+          nextPhotos.push({
+            id: Date.now() * 100 + idx,
             listing_id: existingItem.id,
             url,
             sort_order: idx
           });
         });
-        setTable('listing_photos', remainingPhotos);
       }
 
-      // Remove any pending edit record if one somehow existed
       pendingEditsTable = pendingEditsTable.filter((pe) => Number(pe.listing_id) !== Number(existingItem.id));
-      setTable('listing_pending_edits', pendingEditsTable);
+
+      try {
+        if (Array.isArray(updates.photos)) {
+          setTable('listing_photos', nextPhotos);
+        }
+        setTable('listings', listings);
+        setTable('listing_pending_edits', pendingEditsTable);
+      } catch (err) {
+        try {
+          setTable('listings', prevListings);
+          setTable('listing_photos', prevPhotos);
+          setTable('listing_pending_edits', prevPendingEdits);
+        } catch {
+          // Ignore rollback failure when storage is full
+        }
+        throw err;
+      }
 
       const currentPhotos = getTable('listing_photos') || [];
       const populated = populateListing(listings[itemIndex], currentPhotos, users, pendingEditsTable);
@@ -377,13 +447,32 @@ export const listingsApi = {
 
     // CASE B: Price-only change on approved listing
     if (isPriceOnly) {
+      const nextOrigPrice =
+        updates.origPrice !== undefined
+          ? (updates.origPrice ? Number(updates.origPrice) : null)
+          : existingItem.original_price;
       listings[itemIndex] = {
         ...existingItem,
         price: newPrice,
-        original_price: updates.origPrice !== undefined ? (updates.origPrice ? Number(updates.origPrice) : null) : existingItem.original_price,
+        original_price: nextOrigPrice,
         updated_at: new Date().toISOString()
       };
       setTable('listings', listings);
+
+      const pendingIdx = pendingEditsTable.findIndex(
+        (pe) => Number(pe.listing_id) === Number(existingItem.id)
+      );
+      if (pendingIdx !== -1 && pendingEditsTable[pendingIdx]?.proposed_changes) {
+        pendingEditsTable[pendingIdx] = {
+          ...pendingEditsTable[pendingIdx],
+          proposed_changes: {
+            ...pendingEditsTable[pendingIdx].proposed_changes,
+            price: newPrice,
+            original_price: nextOrigPrice
+          }
+        };
+        setTable('listing_pending_edits', pendingEditsTable);
+      }
 
       const populated = populateListing(listings[itemIndex], photosTable, users, pendingEditsTable);
       return {
@@ -443,7 +532,7 @@ export const listingsApi = {
    * - If pending edit: copies proposed fields onto the live listing and deletes the pending edit.
    * - If new listing: marks status 'approved' and keeps each listing's own badge. Brand-new student listings get 'Verified'.
    */
-  async approveListing(id, currentUser) {
+  async approveListing(id, currentUser, options = {}) {
     await delay(250);
     if (currentUser?.role !== 'admin') {
       throw new Error('Only campus administrators can approve marketplace listings.');
@@ -460,6 +549,19 @@ export const listingsApi = {
     const item = listings[itemIndex];
     const pendingEdit = pendingEdits.find((pe) => Number(pe.listing_id) === Number(item.id));
 
+    if (
+      options?.expectedUpdatedAt !== undefined &&
+      item.updated_at !== options.expectedUpdatedAt
+    ) {
+      throw new Error('Listing was modified since you opened it. Please review the refreshed version.');
+    }
+    if (
+      options?.expectedPendingEditCreatedAt !== undefined &&
+      (pendingEdit?.created_at || null) !== (options.expectedPendingEditCreatedAt || null)
+    ) {
+      throw new Error('Pending edit changed since you opened it. Please review the latest edits.');
+    }
+
     if (pendingEdit && pendingEdit.proposed_changes) {
       // Approve proposed edit: copy proposed fields onto the live listing and delete the pending edit
       const prop = pendingEdit.proposed_changes;
@@ -474,7 +576,7 @@ export const listingsApi = {
         meetup_spot: prop.meetup_spot !== undefined ? prop.meetup_spot : item.meetup_spot,
         description: prop.description !== undefined ? prop.description : item.description,
         has_notes: prop.has_notes !== undefined ? prop.has_notes : item.has_notes,
-        status: 'approved',
+        status: item.status === 'sold' ? 'sold' : 'approved',
         updated_at: new Date().toISOString()
       };
 
@@ -529,7 +631,7 @@ export const listingsApi = {
    * - If pending edit: deletes the pending edit only; the live listing is untouched.
    * - If new listing: sets status 'rejected' instead of deleting it. Owner sees it in My Listings.
    */
-  async rejectListing(id, currentUser) {
+  async rejectListing(id, currentUser, options = {}) {
     await delay(250);
     if (currentUser?.role !== 'admin') {
       throw new Error('Only campus administrators can reject marketplace listings.');
@@ -545,6 +647,19 @@ export const listingsApi = {
 
     const item = listings[itemIndex];
     const pendingEdit = pendingEdits.find((pe) => Number(pe.listing_id) === Number(item.id));
+
+    if (
+      options?.expectedUpdatedAt !== undefined &&
+      item.updated_at !== options.expectedUpdatedAt
+    ) {
+      throw new Error('Listing was modified since you opened it. Please review the refreshed version.');
+    }
+    if (
+      options?.expectedPendingEditCreatedAt !== undefined &&
+      (pendingEdit?.created_at || null) !== (options.expectedPendingEditCreatedAt || null)
+    ) {
+      throw new Error('Pending edit changed since you opened it. Please review the latest edits.');
+    }
 
     // Case 1: Rejecting an edit on an approved listing
     // "Reject an edit: delete the pending edit only; the live listing is untouched."
@@ -585,6 +700,8 @@ export const listingsApi = {
 
     let listings = getTable('listings') || [];
     let photos = getTable('listing_photos') || [];
+    let pendingEdits = getTable('listing_pending_edits') || [];
+    let wishlist = getTable('wishlist') || [];
     const item = listings.find((l) => Number(l.id) === Number(id));
 
     if (!item) throw new Error('Listing not found');
@@ -594,8 +711,12 @@ export const listingsApi = {
 
     listings = listings.filter((l) => Number(l.id) !== Number(id));
     photos = photos.filter((p) => Number(p.listing_id) !== Number(id));
+    pendingEdits = pendingEdits.filter((pe) => Number(pe.listing_id) !== Number(id));
+    wishlist = wishlist.filter((w) => Number(w.listing_id) !== Number(id));
     setTable('listings', listings);
     setTable('listing_photos', photos);
+    setTable('listing_pending_edits', pendingEdits);
+    setTable('wishlist', wishlist);
 
     return { success: true, message: 'Listing deleted.' };
   }

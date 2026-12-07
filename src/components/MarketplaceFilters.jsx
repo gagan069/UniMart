@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { useFocusTrap } from '../hooks/useFocusTrap.js';
 
 export default function MarketplaceFilters({
   categories = [],
@@ -14,6 +15,9 @@ export default function MarketplaceFilters({
   onResetFilters
 }) {
   const [isOpen, setIsOpen] = useState(false);
+  const [isMobileViewport, setIsMobileViewport] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth < 768 : false
+  );
   const [draftCategory, setDraftCategory] = useState(selectedCategory);
   const [draftMinPrice, setDraftMinPrice] = useState(minPrice);
   const [draftMaxPrice, setDraftMaxPrice] = useState(maxPrice);
@@ -23,6 +27,18 @@ export default function MarketplaceFilters({
 
   const containerRef = useRef(null);
   const triggerRef = useRef(null);
+  const mobileDialogRef = useRef(null);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const mq = window.matchMedia('(max-width: 767.98px)');
+    const onChange = () => setIsMobileViewport(mq.matches);
+    onChange();
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
+
+  useFocusTrap(Boolean(isOpen && isMobileViewport), mobileDialogRef);
 
   // Sync draft state whenever panel opens or external filters reset
   const syncDrafts = () => {
@@ -297,26 +313,28 @@ export default function MarketplaceFilters({
         )}
       </button>
 
-      {/* Desktop Popover (>= 768px) */}
-      {isOpen && (
+      {/* Desktop Popover (>= 768px) — only mounted on non-mobile viewports */}
+      {isOpen && !isMobileViewport && (
         <div
           id="marketplace-filters-panel"
           role="dialog"
           aria-label="Filter Marketplace Listings"
-          className="unimart-popover-menu unimart-filters-popover d-none d-md-block p-3"
+          className="unimart-popover-menu unimart-filters-popover p-3"
         >
           {filterFormContent}
         </div>
       )}
 
-      {/* Mobile Bottom Sheet (< 768px) */}
-      {isOpen && (
+      {/* Mobile Bottom Sheet (< 768px) — only mounted on mobile viewports */}
+      {isOpen && isMobileViewport && (
         <div
-          className="unimart-mobile-sheet-backdrop d-md-none"
+          className="unimart-mobile-sheet-backdrop"
           onClick={() => setIsOpen(false)}
           role="presentation"
         >
           <div
+            ref={mobileDialogRef}
+            id="marketplace-filters-panel"
             role="dialog"
             aria-modal="true"
             aria-label="Filter Marketplace Listings"

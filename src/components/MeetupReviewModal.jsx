@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import ListingImage from './ListingImage.jsx';
+import { useFocusTrap } from '../hooks/useFocusTrap.js';
 
 export default function MeetupReviewModal({
   isOpen,
@@ -10,16 +11,14 @@ export default function MeetupReviewModal({
   onOpenSellerChat
 }) {
   const closeBtnRef = useRef(null);
+  const dialogRef = useRef(null);
+
+  useFocusTrap(Boolean(isOpen), dialogRef, { initialFocusRef: closeBtnRef });
 
   useEffect(() => {
     if (!isOpen) return;
     const prevOverflow = document.body.style.overflow;
-    const opener = document.activeElement;
     document.body.style.overflow = 'hidden';
-
-    const focusTimer = setTimeout(() => {
-      closeBtnRef.current?.focus();
-    }, 10);
 
     const handleKeyDown = (e) => {
       if (e.key === 'Escape') {
@@ -29,12 +28,8 @@ export default function MeetupReviewModal({
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => {
-      clearTimeout(focusTimer);
       document.body.style.overflow = prevOverflow;
       window.removeEventListener('keydown', handleKeyDown);
-      if (opener && typeof opener.focus === 'function') {
-        setTimeout(() => opener.focus(), 0);
-      }
     };
   }, [isOpen, onClose]);
 
@@ -81,6 +76,7 @@ export default function MeetupReviewModal({
       }}
     >
       <div
+        ref={dialogRef}
         className="unimart-sell-modal-box unimart-meetup-modal-box"
         role="dialog"
         aria-modal="true"

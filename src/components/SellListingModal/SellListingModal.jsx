@@ -1,6 +1,23 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef, useState, useCallback } from 'react';
 import Step1Details from './Step1Details.jsx';
 import Step2Photos from './Step2Photos.jsx';
+import { useFocusTrap } from '../../hooks/useFocusTrap.js';
+
+function snapshotForm(data) {
+  return JSON.stringify({
+    title: data?.title || '',
+    category_id: data?.category_id || '',
+    subcategory_id: data?.subcategory_id || null,
+    price: String(data?.price ?? ''),
+    origPrice: String(data?.origPrice ?? ''),
+    condition: data?.condition || '',
+    hasNotes: Boolean(data?.hasNotes),
+    meetupSpot: data?.meetupSpot || '',
+    customMeetupSpot: data?.customMeetupSpot || '',
+    description: data?.description || '',
+    photos: Array.isArray(data?.photos) ? data.photos : []
+  });
+}
 
 export default function SellListingModal({
   isOpen,
@@ -38,43 +55,116 @@ export default function SellListingModal({
   isSubmitting = false,
   submitError = ''
 }) {
+  const modalBoxRef = useRef(null);
+  const [initialSnapshot, setInitialSnapshot] = useState(null);
+  const [wasOpen, setWasOpen] = useState(false);
+  const [showDiscardConfirm, setShowDiscardConfirm] = useState(false);
+
+  if (isOpen && !wasOpen) {
+    setWasOpen(true);
+    setInitialSnapshot(snapshotForm(formData));
+    setShowDiscardConfirm(false);
+  } else if (!isOpen && wasOpen) {
+    setWasOpen(false);
+    setInitialSnapshot(null);
+    setShowDiscardConfirm(false);
+  }
+
+  const isDirty =
+    Boolean(isOpen) &&
+    !isPublishedSuccess &&
+    !isSubmitting &&
+    initialSnapshot !== null &&
+    snapshotForm(formData) !== initialSnapshot;
+
+  const requestClose = useCallback(() => {
+    if (isSubmitting) return;
+    if (isDirty) {
+      setShowDiscardConfirm(true);
+      return;
+    }
+    setShowDiscardConfirm(false);
+    onClose();
+  }, [isSubmitting, isDirty, onClose]);
+
+  useFocusTrap(Boolean(isOpen), modalBoxRef);
+
   useEffect(() => {
     if (!isOpen) return;
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
 
     const handleKeyDown = (e) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') {
+        if (showDiscardConfirm) {
+          setShowDiscardConfirm(false);
+        } else {
+          requestClose();
+        }
+      }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => {
       document.body.style.overflow = prevOverflow;
       window.removeEventListener('keydown', handleKeyDown);
     };
-  }, [isOpen, onClose]);
+  }, [isOpen, requestClose, showDiscardConfirm]);
 
   if (!isOpen) return null;
 
   return (
-    <div 
+    <div
       className="unimart-sell-modal-overlay"
       onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
+        if (e.target === e.currentTarget) requestClose();
       }}
       role="dialog"
       aria-modal="true"
       aria-label={isEditing ? 'Edit Listing' : 'List an Item on UNIMART'}
     >
-      <div className="unimart-sell-modal-box">
-        <button 
-          type="button" 
-          className="unimart-close-btn" 
+      <div ref={modalBoxRef} className="unimart-sell-modal-box">
+        <button
+          type="button"
+          className="unimart-close-btn"
           style={{ position: 'absolute', top: '1rem', right: '1rem', minWidth: '40px', minHeight: '40px' }}
-          onClick={onClose}
+          onClick={requestClose}
           aria-label="Close listing modal"
         >
           <span className="material-symbols-outlined" style={{ fontSize: '20px' }}>close</span>
         </button>
+
+        {showDiscardConfirm && (
+          <div
+            className="alert alert-warning d-flex flex-column flex-sm-row align-items-sm-center justify-content-between gap-2 py-2 px-3 mb-3 rounded-3"
+            role="alert"
+            id="sell-unsaved-warning"
+          >
+            <div className="small fw-semibold">
+              Discard your unsaved listing changes?
+            </div>
+            <div className="d-flex align-items-center gap-2 flex-shrink-0">
+              <button
+                type="button"
+                className="btn btn-sm btn-outline-secondary rounded-pill px-3"
+                onClick={() => setShowDiscardConfirm(false)}
+                id="sell-keep-editing-btn"
+              >
+                Keep Editing
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm btn-danger rounded-pill px-3"
+                onClick={() => {
+                  setShowDiscardConfirm(false);
+                  onClose();
+                }}
+                id="sell-discard-confirm-btn"
+              >
+                Discard
+              </button>
+            </div>
+          </div>
+        )}
 
         <div className="d-flex align-items-center gap-2 mb-3">
           <div className="unimart-logo-badge" style={{ width: '32px', height: '32px' }}>
@@ -111,6 +201,7 @@ export default function SellListingModal({
             formData={formData}
             setFormData={setFormData}
             formErrors={formErrors}
+            isEditing={isEditing}
             categories={categories}
             selectedCategoryObj={selectedCategoryObj}
             isBooksCategory={isBooksCategory}
@@ -127,7 +218,7 @@ export default function SellListingModal({
         ) : isPublishedSuccess ? (
           editResultType === 'price_only' ? (
             <div className="text-center py-4">
-              <div 
+              <div
                 className="rounded-circle d-inline-flex align-items-center justify-content-center mb-3"
                 style={{ width: '72px', height: '72px', background: 'rgba(16, 185, 129, 0.15)', color: '#059669' }}
               >
@@ -157,7 +248,7 @@ export default function SellListingModal({
             </div>
           ) : (
             <div className="text-center py-4">
-              <div 
+              <div
                 className="rounded-circle d-inline-flex align-items-center justify-content-center mb-3"
                 style={{ width: '72px', height: '72px', background: 'rgba(245, 158, 11, 0.15)', color: '#d97706' }}
               >

@@ -5,6 +5,7 @@ import { useChat } from '../../context/chatContextState.js';
 import { useAuth } from '../../context/authContextState.js';
 import { selectAllListings, selectListingsStatus } from '../../store/selectors.js';
 import { canViewListingDetails } from '../../lib/listingUtils.js';
+import { useFocusTrap } from '../../hooks/useFocusTrap.js';
 import ListingImage from '../ListingImage.jsx';
 import './Chat.css';
 
@@ -39,6 +40,9 @@ export default function ChatModal() {
 
   const messagesEndRef = useRef(null);
   const exitDetailsTimerRef = useRef(null);
+  const chatWindowRef = useRef(null);
+
+  useFocusTrap(Boolean(isOpen && !isMinimized), chatWindowRef);
 
   // Sync mobile view during render when activeConversation changes
   const currentConvId = activeConversation?.id || null;
@@ -173,6 +177,7 @@ export default function ChatModal() {
       <div className={`unimart-chat-floating-cluster ${hasFloatingCompanion ? 'has-companion' : ''} ${isFullScreen ? 'is-fullscreen' : ''}`}>
         {/* Floating or Full Screen Window Card */}
         <div
+          ref={chatWindowRef}
           className={`unimart-airbnb-chat-window-card ${isFullScreen ? 'fullscreen' : ''} ${hasFloatingCompanion ? 'with-companion' : ''} ${!isFullScreen && isExitingListing ? 'shifting-back' : ''}`}
           onClick={(e) => e.stopPropagation()}
         >
@@ -574,13 +579,17 @@ export default function ChatModal() {
                   <div ref={messagesEndRef} />
                 </div>
 
-                {/* Response Time Pill Notice */}
+                {/* Response / Meetup Notice */}
                 <div className="unimart-chat-response-notice-wrap">
                   <div className="unimart-chat-response-notice-pill">
                     <span className="material-symbols-outlined" style={{ fontSize: '15px' }}>
-                      schedule
+                      handshake
                     </span>
-                    <span>Typical response time: {conv.participant?.responseTime || '15 mins'}</span>
+                    <span>
+                      {conv.participant?.responseTime
+                        ? `Typical response time: ${conv.participant.responseTime}`
+                        : 'Student-to-student campus messaging (arranged via local browser demo)'}
+                    </span>
                   </div>
                 </div>
 
@@ -589,7 +598,9 @@ export default function ChatModal() {
                   <textarea
                     className="unimart-chat-airbnb-textarea"
                     placeholder="Write a message..."
+                    aria-label="Message text"
                     rows={2}
+                    maxLength={1000}
                     value={inputText}
                     onChange={(e) => setInputText(e.target.value)}
                     onKeyDown={handleKeyDown}
@@ -597,7 +608,7 @@ export default function ChatModal() {
 
                   <div className="unimart-chat-airbnb-input-toolbar">
                     <div className="unimart-chat-input-hint">
-                      Press <kbd>Enter</kbd> to send
+                      Press <kbd>Enter</kbd> to send · {inputText.length}/1000
                     </div>
 
                     <button

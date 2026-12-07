@@ -121,7 +121,7 @@
 .unimart-search-clear-btn {
   background: none;
   border: none;
-  color: #94a3b8;
+  color: #64748b;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1350,7 +1350,7 @@
 
 .unimart-orig-price {
   font-size: 0.85rem;
-  color: #94a3b8;
+  color: #64748b;
   text-decoration: line-through;
   margin-left: 0.45rem;
 }
@@ -2528,7 +2528,7 @@
 
 [data-theme="dark"] .unimart-pill-tab .unimart-tab-count-tag {
   background: rgba(255, 255, 255, 0.08);
-  color: #94a3b8;
+  color: #cbd5e1;
 }
 
 [data-theme="dark"] .unimart-pill-tab:hover {
@@ -2569,7 +2569,11 @@
 
 [data-theme="dark"] .unimart-dashboard-wrap .text-muted,
 [data-theme="dark"] .unimart-dashboard-wrap p.text-muted {
-  color: #94a3b8 !important;
+  color: #cbd5e1 !important;
+}
+
+[data-theme="dark"] .unimart-orig-price {
+  color: #cbd5e1;
 }
 
 [data-theme="dark"] .unimart-dashboard-wrap .border.rounded-pill {

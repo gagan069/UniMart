@@ -1,9 +1,10 @@
-import React, { useState, useCallback, useMemo } from 'react';
+import React, { useState, useCallback, useMemo, useEffect } from 'react';
 import { useAuth } from './authContextState.js';
 import { getAccountKey } from '../lib/accountStorage.js';
 import { ChatContext } from './chatContextState.js';
 
 const STORAGE_PREFIX = 'unimart_chat_conversations_v6_';
+const MAX_MESSAGE_LENGTH = 1000;
 
 function loadAccountConversations(acctKey) {
   if (!acctKey) return [];
@@ -31,7 +32,7 @@ export function ChatProvider({ children }) {
   const [isOpen, setIsOpen] = useState(false);
   const [isMinimized, setIsMinimized] = useState(false);
   const [activeConversationId, setActiveConversationId] = useState(null);
-  const [composerDraft, setComposerDraft] = useState('');
+  const [draftsByConvId, setDraftsByConvId] = useState({});
 
   // Immediately isolate chat state whenever authenticated account changes or logs out
   if (chatStore.ownerKey !== acctKey) {
@@ -40,10 +41,27 @@ export function ChatProvider({ children }) {
       conversations: loadAccountConversations(acctKey)
     });
     setActiveConversationId(null);
-    setComposerDraft('');
+    setDraftsByConvId({});
     if (isOpen) setIsOpen(false);
     if (isMinimized) setIsMinimized(false);
   }
+
+  // Clear in-memory chat state on database reset
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const handleReset = () => {
+      setChatStore({
+        ownerKey: acctKey,
+        conversations: loadAccountConversations(acctKey)
+      });
+      setActiveConversationId(null);
+      setDraftsByConvId({});
+      setIsOpen(false);
+      setIsMinimized(false);
+    };
+    window.addEventListener('unimart:database-reset', handleReset);
+    return () => window.removeEventListener('unimart:database-reset', handleReset);
+  }, [acctKey]);
 
   const conversations = chatStore.conversations;
 
@@ -80,6 +98,20 @@ export function ChatProvider({ children }) {
       conversations.find((c) => c.id === activeConversationId) ||
       (conversations.length > 0 ? conversations[0] : null),
     [conversations, activeConversationId]
+  );
+
+  const composerDraft = activeConversation?.id ? (draftsByConvId[activeConversation.id] || '') : '';
+  const setComposerDraft = useCallback(
+    (nextText) => {
+      const targetConvId = activeConversation?.id;
+      if (!targetConvId) return;
+      const val = typeof nextText === 'string' ? nextText.slice(0, MAX_MESSAGE_LENGTH) : '';
+      setDraftsByConvId((prev) => ({
+        ...prev,
+        [targetConvId]: val
+      }));
+    },
+    [activeConversation?.id]
   );
 
   // Mark conversation as read
@@ -134,7 +166,10 @@ export function ChatProvider({ children }) {
         );
         setActiveConversationId(existing.id);
         if (options?.draftText) {
-          setComposerDraft(options.draftText);
+          setDraftsByConvId((prev) => ({
+            ...prev,
+            [existing.id]: String(options.draftText).slice(0, MAX_MESSAGE_LENGTH)
+          }));
         }
         setIsOpen(true);
         setIsMinimized(false);
@@ -157,8 +192,7 @@ export function ChatProvider({ children }) {
           avatar: sellerName.charAt(0).toUpperCase() || 'S',
           avatarBg: '#70182c',
           online: true,
-          verified: true,
-          responseTime: '15 mins'
+          verified: true
         },
         listing: refreshedListingSnapshot,
         unreadCount: 0,
@@ -169,7 +203,10 @@ export function ChatProvider({ children }) {
       setConversations((prev) => [newConversation, ...prev]);
       setActiveConversationId(newConvId);
       if (options?.draftText) {
-        setComposerDraft(options.draftText);
+        setDraftsByConvId((prev) => ({
+          ...prev,
+          [newConvId]: String(options.draftText).slice(0, MAX_MESSAGE_LENGTH)
+        }));
       }
       setIsOpen(true);
       setIsMinimized(false);
@@ -209,23 +246,27 @@ export function ChatProvider({ children }) {
   // SEND MESSAGE: User sends a message. NO automatic replies.
   const sendMessage = useCallback(
     (text) => {
-      if (!activeConversationId || !text || !text.trim()) return;
+      const targetConvId = activeConversation?.id;
+      const trimmedText = typeof text === 'string' ? text.trim().slice(0, MAX_MESSAGE_LENGTH) : '';
+      if (!targetConvId || !trimmedText) return;
 
-      const timeStr = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', hour12: true }).toLowerCase();
+      const now = new Date();
+      const timeStr = now.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', hour12: true }).toLowerCase();
+      const dateStr = now.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
       const userMsg = {
         id: `usr_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
         sender: 'user',
         senderName: 'You',
         timestamp: timeStr,
-        date: 'Today',
+        date: dateStr,
         type: 'text',
-        text: text.trim(),
+        text: trimmedText,
         readReceipt: 'Sent'
       };
 
       setConversations((prev) =>
         prev.map((c) => {
-          if (c.id === activeConversationId) {
+          if (c.id === targetConvId) {
             return {
               ...c,
               lastUpdated: Date.now(),
@@ -235,19 +276,26 @@ export function ChatProvider({ children }) {
           return c;
         })
       );
-      setComposerDraft('');
+      setActiveConversationId(targetConvId);
+      setDraftsByConvId((prev) => {
+        if (!prev[targetConvId]) return prev;
+        const next = { ...prev };
+        delete next[targetConvId];
+        return next;
+      });
     },
-    [activeConversationId, setConversations]
+    [activeConversation?.id, setConversations]
   );
 
   // Toggle reaction on a message (e.g. ❤️ or 👍)
   const toggleReaction = useCallback(
     (messageId, emoji) => {
-      if (!activeConversationId) return;
+      const targetConvId = activeConversation?.id;
+      if (!targetConvId) return;
 
       setConversations((prev) =>
         prev.map((c) => {
-          if (c.id === activeConversationId) {
+          if (c.id === targetConvId) {
             return {
               ...c,
               messages: c.messages.map((m) => {
@@ -265,14 +313,14 @@ export function ChatProvider({ children }) {
         })
       );
     },
-    [activeConversationId, setConversations]
+    [activeConversation?.id, setConversations]
   );
 
   const clearAllChats = useCallback(() => {
     setConversations([]);
     setActiveConversationId(null);
     setIsOpen(false);
-    setComposerDraft('');
+    setDraftsByConvId({});
     if (acctKey) {
       try {
         localStorage.removeItem(`${STORAGE_PREFIX}${acctKey}`);
@@ -310,6 +358,7 @@ export function ChatProvider({ children }) {
       isMinimized,
       unreadTotal,
       composerDraft,
+      setComposerDraft,
       openChatWithItem,
       openConversation,
       openInbox,

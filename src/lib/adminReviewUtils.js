@@ -1,4 +1,5 @@
 import { categories } from './categories.js';
+import { formatListingPrice } from './constants.js';
 import { SEEDED_USERS } from './mockUsers.js';
 
 export function resolveListingSellerMeta(item) {
@@ -131,8 +132,8 @@ export function computeListingDiff(item) {
     {
       key: 'price',
       label: 'Selling Price',
-      current: `₹${Number(item.price).toLocaleString('en-IN')}`,
-      proposed: `₹${propPriceVal.toLocaleString('en-IN')}`,
+      current: formatListingPrice(item.price),
+      proposed: formatListingPrice(propPriceVal),
       isChanged: Number(item.price) !== propPriceVal
     },
     {

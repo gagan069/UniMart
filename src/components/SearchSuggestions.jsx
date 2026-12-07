@@ -1,5 +1,5 @@
 import React from 'react';
-import { CATEGORY_THEME_MAP, resolveCategoryId } from '../lib/constants.js';
+import { CATEGORY_THEME_MAP, resolveCategoryId, formatListingPrice } from '../lib/constants.js';
 import ListingImage from './ListingImage.jsx';
 
 export default function SearchSuggestions({
@@ -52,6 +52,7 @@ export default function SearchSuggestions({
           {recent.map((term, itemIdx) => (
             <button
               key={`recent-${term}`}
+              id={`${listboxId}-opt-${itemIdx}`}
               type="button"
               role="option"
               aria-selected={activeIndex === itemIdx}
@@ -87,6 +88,7 @@ export default function SearchSuggestions({
           {categories.map((cat, itemIdx) => (
             <button
               key={`cat-${cat.id}`}
+              id={`${listboxId}-opt-${itemIdx}`}
               type="button"
               role="option"
               aria-selected={activeIndex === itemIdx}
@@ -121,6 +123,7 @@ export default function SearchSuggestions({
             return (
               <button
                 key={`prod-${item.id}`}
+                id={`${listboxId}-opt-${itemIdx}`}
                 type="button"
                 role="option"
                 aria-selected={activeIndex === itemIdx}
@@ -147,7 +150,7 @@ export default function SearchSuggestions({
                   </div>
                 </div>
                 <span className="fw-bold flex-shrink-0" style={{ fontSize: '0.84rem', color: 'var(--unimart-maroon)' }}>
-                  {item.price === 0 ? 'Free' : `₹${Number(item.price || 0).toLocaleString('en-IN')}`}
+                  {formatListingPrice(item.price)}
                 </span>
               </button>
             );

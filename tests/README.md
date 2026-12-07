@@ -17,8 +17,8 @@ This directory contains zero-dependency Node.js end-to-end verification suites d
 Fast 31-assertion suite verifying guest browsing, category filters, URL error recovery, protected route redirects, selling submission, admin approval, buyer cart/saved/chat continuity, sold reconciliation, and responsive sanity.
 
 ```bash
-# Against production preview build (recommended)
-npm run build
+# Against demo-mode preview build (required for ?as= and quick-fill demo selectors)
+npx vite build --mode demo
 node tests/regression.mjs --preview
 
 # Against an active dev server (http://127.0.0.1:5173)
@@ -30,13 +30,22 @@ node tests/regression.mjs
 Full 52-assertion lifecycle, permissions, edge-case, storage corruption, accessibility, `?as=admin`, demo reset, and 10-viewport (× light/dark) `/admin` responsive sweep.
 
 ```bash
-# Build first, then run against production preview on Chrome or Edge
-npm run build
+# Build in demo mode first, then run against preview on Chrome or Edge
+npx vite build --mode demo
 node tests/phase8-suite.mjs --preview --chrome
 node tests/phase8-suite.mjs --preview --edge
 
 # Optional: save verification screenshots to a folder
 node tests/phase8-suite.mjs --preview --chrome --screenshots-dir=./artifacts
+```
+
+### 3. Phase 8.1 External QA Verification Suite (`tests/external-qa-suite.mjs`)
+
+Verifies the ordinary production build (`npm run build`, with `VITE_DEMO_MODE` unset/false): demo shortcut locking (`/?as=admin` rejected, demo buttons hidden, forged sessions cleared), registration strictness, Remember-me `sessionStorage` scoping, two-word & word-prefix search, zero duplicate filter IDs, dynamic titles & `h1`/skip-link/meta tags, phone sticky Cart bounds (`390×844`), WebP thumbnail loading (`< 80 KB`), blocked external CDN resilience, Sell form validation & unsaved-changes guard, post-reload chat persistence, and an automated `axe-core` WCAG 2.1 AA scan across light & dark screens.
+
+```bash
+npm run build
+node tests/external-qa-suite.mjs --preview
 ```
 
 #### Summary of Assertions in `phase8-suite.mjs`

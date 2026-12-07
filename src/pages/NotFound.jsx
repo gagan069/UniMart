@@ -1,9 +1,16 @@
-import React from "react";
+import React, { useEffect } from "react";
 import { Link } from "react-router-dom";
 
 function NotFound() {
+  useEffect(() => {
+    document.title = "Page Not Found | UNIMART";
+    return () => {
+      document.title = "UNIMART | College Campus Marketplace";
+    };
+  }, []);
+
   return (
-    <main
+    <main id="main-content" tabIndex={-1}
       style={{
         minHeight: "100vh",
         display: "flex",

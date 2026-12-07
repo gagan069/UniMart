@@ -1,4 +1,5 @@
 import React, { useEffect, useRef } from 'react';
+import { useFocusTrap } from '../hooks/useFocusTrap.js';
 
 const INFO_CONTENT = {
   safety: {
@@ -49,14 +50,15 @@ const INFO_CONTENT = {
 
 export default function CampusInfoModal({ topic, onClose }) {
   const closeBtnRef = useRef(null);
+  const dialogRef = useRef(null);
   const content = topic ? INFO_CONTENT[topic] : null;
+
+  useFocusTrap(Boolean(content), dialogRef, { initialFocusRef: closeBtnRef });
 
   useEffect(() => {
     if (!content) return;
     const prevOverflow = document.body.style.overflow;
-    const opener = document.activeElement;
     document.body.style.overflow = 'hidden';
-    const timer = setTimeout(() => closeBtnRef.current?.focus(), 10);
 
     const handleKeyDown = (e) => {
       if (e.key === 'Escape') {
@@ -66,12 +68,8 @@ export default function CampusInfoModal({ topic, onClose }) {
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => {
-      clearTimeout(timer);
       document.body.style.overflow = prevOverflow;
       window.removeEventListener('keydown', handleKeyDown);
-      if (opener && typeof opener.focus === 'function') {
-        setTimeout(() => opener.focus(), 0);
-      }
     };
   }, [content, onClose]);
 
@@ -86,6 +84,7 @@ export default function CampusInfoModal({ topic, onClose }) {
       }}
     >
       <div
+        ref={dialogRef}
         className="unimart-info-modal-box"
         style={{ maxWidth: '520px' }}
         role="dialog"

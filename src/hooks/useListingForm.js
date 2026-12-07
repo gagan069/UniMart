@@ -118,19 +118,6 @@ export function useListingForm({ user, productList = [], dispatch, setAdminAlert
     return true;
   }, [user, resetForm, setAdminAlert]);
 
-  // Escape key closes modal
-  useEffect(() => {
-    const handleKeyDown = (e) => {
-      if (e.key === 'Escape' && isSellModalOpen) {
-        closeSellModal();
-      }
-    };
-    if (isSellModalOpen) {
-      window.addEventListener('keydown', handleKeyDown);
-    }
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isSellModalOpen, closeSellModal]);
-
   // Close condition dropdown on click outside
   useEffect(() => {
     const handleClickOutside = (e) => {
@@ -151,6 +138,8 @@ export function useListingForm({ user, productList = [], dispatch, setAdminAlert
           error = 'Item title is required.';
         } else if (trimmed.length < 5) {
           error = 'Title must be at least 5 characters.';
+        } else if (!/[a-zA-Z].*[a-zA-Z].*[a-zA-Z]/.test(trimmed)) {
+          error = 'Title must include at least 3 letters.';
         } else if (trimmed.length > 80) {
           error = 'Title cannot exceed 80 characters.';
         }
@@ -166,6 +155,8 @@ export function useListingForm({ user, productList = [], dispatch, setAdminAlert
           error = 'Price is required.';
         } else if (!Number.isFinite(num) || num <= 0) {
           error = 'Price must be greater than 0.';
+        } else if (!Number.isInteger(num)) {
+          error = 'Please enter a whole rupee amount (no decimals).';
         } else if (num > 100000) {
           error = 'Price cannot exceed ₹1,00,000.';
         }
@@ -175,10 +166,15 @@ export function useListingForm({ user, productList = [], dispatch, setAdminAlert
         const raw = value === null || value === undefined ? '' : String(value).trim();
         if (raw !== '') {
           const num = Number(raw);
+          const sellPriceNum = Number(allData.price);
           if (!Number.isFinite(num) || num <= 0) {
             error = 'Original price must be greater than 0.';
+          } else if (!Number.isInteger(num)) {
+            error = 'Original price must be a whole rupee amount (no decimals).';
           } else if (num > 200000) {
             error = 'Original price cannot exceed ₹2,00,000.';
+          } else if (Number.isFinite(sellPriceNum) && sellPriceNum > 0 && num <= sellPriceNum) {
+            error = 'Original MRP must be greater than your selling price.';
           }
         }
         break;
@@ -225,7 +221,11 @@ export function useListingForm({ user, productList = [], dispatch, setAdminAlert
     setFormData((prev) => {
       const updated = { ...prev, [field]: value };
       const err = validateField(field, value, updated);
-      setFormErrors((prevErr) => ({ ...prevErr, [field]: err }));
+      const nextErrors = { [field]: err };
+      if (field === 'price' && String(updated.origPrice ?? '').trim() !== '') {
+        nextErrors.origPrice = validateField('origPrice', updated.origPrice, updated);
+      }
+      setFormErrors((prevErr) => ({ ...prevErr, ...nextErrors }));
       return updated;
     });
   };
@@ -313,7 +313,9 @@ export function useListingForm({ user, productList = [], dispatch, setAdminAlert
       return;
     }
 
+    const totalSelected = files.length;
     const filesToLoad = Array.from(files).slice(0, remainingSlots);
+    const truncatedCount = totalSelected - filesToLoad.length;
     const { compressImage } = await import('../lib/imageCompressor.js');
     const compressionPromises = filesToLoad.map((file) => compressImage(file));
     const results = await Promise.allSettled(compressionPromises);
@@ -321,6 +323,12 @@ export function useListingForm({ user, productList = [], dispatch, setAdminAlert
     const newPhotos = [];
     const errors = [];
     let skippedDuplicate = false;
+
+    if (truncatedCount > 0) {
+      errors.push(
+        `Only ${filesToLoad.length} of ${totalSelected} selected photos were added (maximum 4 photos per listing).`
+      );
+    }
 
     results.forEach((res, idx) => {
       if (res.status === 'fulfilled') {
@@ -407,27 +415,49 @@ export function useListingForm({ user, productList = [], dispatch, setAdminAlert
     setIsPublishedSuccess(false);
     setSubmitError('');
 
-    const categoryId = resolveCategoryId(item);
-    const meetupValue = (item.notes || item.meetup_spot || item.meetupSpot || '').trim();
+    const source =
+      item.hasPendingEdit && item.pendingEdit
+        ? {
+            ...item,
+            ...item.pendingEdit,
+            condition: item.pendingEdit.item_condition || item.pendingEdit.condition || item.condition,
+            notes: item.pendingEdit.meetup_spot || item.pendingEdit.notes || item.notes,
+            hasNotes:
+              item.pendingEdit.has_notes !== undefined
+                ? Boolean(item.pendingEdit.has_notes)
+                : Boolean(item.hasNotes ?? item.has_notes),
+            origPrice:
+              item.pendingEdit.original_price !== undefined
+                ? item.pendingEdit.original_price
+                : item.origPrice,
+            photos:
+              Array.isArray(item.pendingEdit.photos) && item.pendingEdit.photos.length > 0
+                ? item.pendingEdit.photos
+                : item.photos
+          }
+        : item;
+
+    const categoryId = resolveCategoryId(source);
+    const meetupValue = (source.notes || source.meetup_spot || source.meetupSpot || '').trim();
     const isKnownSpot = MEETUP_OPTIONS.includes(meetupValue);
     const photosList =
-      item.photos && item.photos.length > 0
-        ? item.photos
-        : item.image
-        ? [item.image]
+      source.photos && source.photos.length > 0
+        ? source.photos
+        : source.image
+        ? [source.image]
         : [];
 
     setFormData({
-      title: item.title || '',
+      title: source.title || '',
       category_id: categoryId,
-      subcategory_id: item.subcategory_id || null,
-      price: item.price !== undefined && item.price !== null ? String(item.price) : '',
-      origPrice: item.origPrice ? String(item.origPrice) : '',
-      condition: item.condition || 'Like New',
-      hasNotes: Boolean(item.hasNotes ?? item.has_notes),
+      subcategory_id: source.subcategory_id || null,
+      price: source.price !== undefined && source.price !== null ? String(source.price) : '',
+      origPrice: source.origPrice ? String(source.origPrice) : '',
+      condition: source.condition || 'Like New',
+      hasNotes: Boolean(source.hasNotes ?? source.has_notes),
       meetupSpot: isKnownSpot ? meetupValue : meetupValue ? 'Other' : 'Library Entrance',
       customMeetupSpot: isKnownSpot ? '' : meetupValue,
-      description: item.description || '',
+      description: source.description || '',
       seller: item.seller ? item.seller.replace(/\s*\(You\)/i, '').trim() : (user?.name || 'Campus Student'),
       photos: photosList
     });

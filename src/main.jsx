@@ -7,6 +7,8 @@ import { AuthProvider } from './context/AuthContext.jsx'
 import { ThemeProvider } from './context/ThemeContext.jsx'
 import { ChatProvider } from './context/ChatContext.jsx'
 import { CartProvider } from './context/CartContext.jsx'
+import 'bootstrap/dist/css/bootstrap.min.css'
+import 'material-symbols/outlined.css'
 import './index.css'
 import App from './App.jsx'
 

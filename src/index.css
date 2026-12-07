@@ -359,3 +359,39 @@ html, body, .unimart-dashboard-wrap, .unimart-dash-nav, .unimart-subnav, .unimar
     padding: 1.2rem;
   }
 }
+
+/* Skip to main content link */
+.unimart-skip-link {
+  position: fixed;
+  top: -120px;
+  left: 16px;
+  z-index: 2000;
+  padding: 10px 18px;
+  border-radius: 10px;
+  background: #70182c;
+  color: #ffffff;
+  font-weight: 700;
+  font-size: 0.875rem;
+  text-decoration: none;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.28);
+  transition: top 140ms ease;
+}
+
+.unimart-skip-link:focus,
+.unimart-skip-link:focus-visible {
+  top: 14px;
+  outline: 2px solid #ffffff;
+  outline-offset: 2px;
+  color: #ffffff;
+}
+
+/* Ensure contrast on Login page "Continue browsing marketplace" button in dark mode without modifying owner LoginPage.css */
+[data-theme="dark"] .unimart-skip-btn {
+  color: #e2e8f0 !important;
+  border-color: rgba(226, 232, 240, 0.35) !important;
+}
+
+[data-theme="dark"] .unimart-skip-btn:hover {
+  color: #ffffff !important;
+  border-color: rgba(255, 255, 255, 0.55) !important;
+}

@@ -73,6 +73,13 @@ export default function SavedPage() {
   });
 
   useEffect(() => {
+    document.title = 'Saved Items | UNIMART';
+    return () => {
+      document.title = 'UNIMART | College Campus Marketplace';
+    };
+  }, []);
+
+  useEffect(() => {
     if (listingsStatus === 'idle') {
       dispatch(fetchListings({ currentUser: user }));
     }
@@ -236,7 +243,7 @@ export default function SavedPage() {
         mobileNavActiveTab="saved"
       />
 
-      <main className="container-fluid px-lg-5 py-4 unimart-saved-main">
+      <main id="main-content" tabIndex={-1} className="container-fluid px-lg-5 py-4 unimart-saved-main">
         <div className="unimart-saved-container">
           <ToastAlert toast={adminAlert} onClose={hideAdminAlert} />
 
@@ -298,7 +305,7 @@ export default function SavedPage() {
                   favorite_border
                 </span>
               </div>
-              <h4 className="fw-bold mb-1">No Saved Items Yet</h4>
+              <h2 className="h4 fw-bold mb-1">No Saved Items Yet</h2>
               <p className="text-muted small mb-3 text-center" style={{ maxWidth: '440px' }}>
                 Tap the heart icon on any textbook, handmade craft, or lab kit to keep track of it here for later.
               </p>

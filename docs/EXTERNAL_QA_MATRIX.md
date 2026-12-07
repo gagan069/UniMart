@@ -1,0 +1,97 @@
+# UNIMART — Phase 8.1 External QA Issue Matrix
+
+Tracking resolution of all **56 numbered findings** from `UNIMART failed test report.pdf` (Dec 7, 2026) executed against baseline commit `ac7129be78eb5505dc6c2d18158433e975628a79` on branch `final-evaluation`.
+
+---
+
+## 1. PDF Test Count Reconciliation
+
+Page 1 headline states **"105 of 150 checks failed"** covering **56 distinct issues** (7 Critical, 13 High, 18 Medium, 18 Low).
+
+Summing Page 14's per-area breakdown table directly:
+
+| Area | Passed | Failed | Row Total |
+| :--- | :---: | :---: | :---: |
+| Login and accounts | 7 | 23 | 30 |
+| Security | 4 | 7 | 11 |
+| Listings and selling | 9 | 17 | 26 |
+| Admin | 2 | 7 | 9 |
+| Cart and saved items | 6 | 1 | 7 |
+| Chat | 1 | 6 | 7 |
+| Search and filters | 5 | 9 | 14 |
+| Bad data and blocked networks | 3 | 5 | 8 |
+| Layout | 2 | 1 | 3 |
+| Accessibility | 4 | 24 | 28 |
+| Performance | 1 | 2 | 3 |
+| Code and hosting | 1 | 3 | 4 |
+| **Sum** | **45** | **105** | **150** |
+
+The Page 14 table sums (`45 passed`, `105 failed`, `150 total`) match the Page 1 headline and Page 14 subheading exactly.
+
+---
+
+## 2. Full 56-Issue Resolution Matrix
+
+Status legend:
+- **Fixed**: Resolved and verified in the frontend codebase (`Phase 8.1`).
+- **Scoped / Documented**: Resolved at frontend boundary and clearly documented while awaiting server enforcement.
+- **Deferred (M3 / M4 / M5–M6 / M7)**: Out of Phase 8.1 scope; assigned to upcoming full-stack phases.
+
+| # | Severity | Issue Summary | Status | Phase / Resolution Notes |
+| :---: | :---: | :--- | :---: | :--- |
+| 1 | Critical | Students can publish their own unapproved listings via Sold/Available toggle | **Fixed** | `src/api/listingsApi.js` restricts non-admin status transitions to `approved <-> sold`; `ListingCard.jsx` & `ListingDetailsPage.jsx` hide Sold toggle on pending/rejected items. |
+| 2 | Critical | `/?as=admin` grants admin access with no password in production builds | **Fixed** | `src/lib/demoMode.js` (`VITE_DEMO_MODE === 'true'`) gates `resolveUserFromQuery` (`AuthContext.jsx`) and demo tooling; ordinary `npm run build` ignores `?as=`. |
+| 3 | Critical | Two-word searches lose typed spaces (`"room spray"` -> `"roomspray"`) | **Fixed** | `Dashboard.jsx` keeps local raw search text while syncing trimmed URL `q` via `useSearchParams` functional updater. |
+| 4 | Critical | Password reset does not persist real server password | **Scoped / Deferred (M3)** | Ordinary builds report that live email verification requires M3 backend; simulated OTP recovery runs only in `--mode demo` without plaintext storage mutation outside demo. |
+| 5 | Critical | Google sign-in accepts non-college Gmail and leaks `password_hash` | **Fixed** | `LoginPage.jsx` & `authApi.upsertGoogleUser` enforce `@chitkara.edu.in` and strip both `password` and `password_hash`. |
+| 6 | Critical | Chat messages never reach another user across accounts/devices | **Deferred (M5–M6)** | Cross-account single-browser fallback explicitly deferred to native Java/MySQL messaging (`M5–M6`); local per-account reload drop fixed alongside `#8`. |
+| 7 | Critical | Passwords and roles sit in browser `localStorage` | **Deferred (M3)** | Demo quick-fill buttons are gated behind `IS_DEMO_MODE` (`#2`); real bcrypt hashing, HTTP-only sessions, and server RBAC belong to `M3`. |
+| 8 | High | Chat message sent after page reload disappears | **Fixed** | `ChatContext.jsx` `sendMessage` and `toggleReaction` resolve `activeConversation?.id` cleanly after reload. |
+| 9 | High | `+ Cart` button slides off screen on 390px phone sticky bar | **Fixed** | `ListingDetailsPage.css` defines `.unimart-detail-mobile-sticky-bar .min-w-0 { min-width: 0; flex: 1 1 auto; }`. |
+| 10 | High | Photos are lost silently when browser storage quota is full | **Fixed** | `src/api/db.js` rethrows `QuotaExceededError`; `listingsApi.js` `createListing` & `updateListing` roll back atomically before writing `listings`. |
+| 11 | High | Approving an old edit undoes a newer price change | **Fixed** | `listingsApi.js` `isPriceOnly` updates `listing_pending_edits` `price` & `original_price` immediately. |
+| 12 | High | A second edit on a pending-edit listing wipes the first edit | **Fixed** | `useListingForm.js` `handleEditListingClick` hydrates from `item.pendingEdit` when present. |
+| 13 | High | Approving pending edit on a sold listing sets status back to approved | **Fixed** | `listingsApi.js` `approveListing` preserves `item.status === 'sold' ? 'sold' : 'approved'`. |
+| 14 | High | Category dropdown does nothing on listing detail & Saved pages | **Fixed** | Removed conflicting double `onSearchSubmit` call from `Navbar.jsx` `<select>` `onChange`. |
+| 15 | High | A listing with missing/null price crashes card/page render | **Fixed** | Added `formatListingPrice` / `hasValidListingPrice` in `src/lib/constants.js` and replaced unsafe `.toLocaleString()` calls across cards, navbar cart, suggestions, inspector, and details. |
+| 16 | High | Chat draft moves across seller threads | **Fixed** | `ChatContext.jsx` stores drafts per conversation (`draftsByConvId`) instead of one global string. |
+| 17 | High | Admin can approve/reject content mutated after inspector opened | **Fixed** | `AdminPage.jsx`, `listingsSlice.js`, and `listingsApi.js` verify `updated_at` and `pendingEditCreatedAt` tokens and force refresh on conflict. |
+| 18 | High | Homepage loads 6.8 MB of full-resolution photos | **Fixed** | Generated 600px `< 80 KB` WebP thumbnails (`src/assets/products/thumbs/*.webp`, ~468 KB total) mapped to `item.thumb` on `ListingCard.jsx`. |
+| 19 | High | Anyone can register another person's `@chitkara.edu.in` email without server OTP | **Deferred (M3)** | Email domain & format validation tightened in Phase 8.1; server email ownership OTP verification is assigned to `M3`. |
+| 20 | High | Logo / Landing button leads signed-in users to silent logout | **Fixed** | `Navbar.jsx` logo navigates to `/`; `"Landing Page"` hidden when signed in; `LoginPage.jsx` `"Back to Marketplace"` preserves active session. |
+| 21 | Medium | Logging out in one tab leaves other tabs signed in | **Fixed** | `AuthContext.jsx` subscribes to `window` `storage` events on `unimart_active_session_user_v1`. |
+| 22 | Medium | Concurrent tabs overwrite cart items | **Fixed** | `CartContext.jsx` reads fresh `readPersistedCart` before writes and subscribes to cross-tab `storage` events. |
+| 23 | Medium | Half-filled Sell form closes without warning | **Fixed** | `SellListingModal.jsx` detects unsaved changes (`isDirty`) and prompts inline (`Keep Editing` / `Discard`) before closing. |
+| 24 | Medium | Photo dropzone cannot be activated via keyboard | **Fixed** | `Step2Photos.jsx` uses native `<button type="button">` for the upload dropzone. |
+| 25 | Medium | Tab key escapes open modal dialogs | **Fixed** | Created reusable `src/hooks/useFocusTrap.js` and applied across Sell, Login/Forgot, Chat, Meetup Review, Campus Info, Marketplace Mobile Filter, and Admin modals. |
+| 26 | Medium | Picking category suggestion keeps stale search text or clobbers URL params | **Fixed** | `Dashboard.jsx` uses functional `setSearchParams((prev) => ...)` and `useSearchAutocomplete.js` drops redundant `onSearchSubmit('')`. |
+| 27 | Medium | Layout/icons break if `cdn.jsdelivr.net` or Google Fonts are blocked | **Fixed** | Installed and imported `bootstrap@5.3.3` & `material-symbols@0.50.0` locally in `src/main.jsx`; removed Bootstrap/Material CDN `<link>` tags from `index.html`. |
+| 28 | Medium | `"Reset demo data"` leaves carts, notifications, and chat history behind | **Fixed** | `db.js` `resetDatabase()` clears `unimart_chat_conversations_*`, `unimart_cart_*`, and `unimart_notifications_*` and broadcasts `unimart:database-reset`. |
+| 29 | Medium | Registration accepts malformed emails, symbols in student IDs, blank passwords, or reserved admin names | **Fixed** | `authApi.js` & `LoginPage.jsx` enforce strict email regex, 4–15 numeric student IDs, 2–60 char names excluding admin names, and non-whitespace passwords. |
+| 30 | Medium | Removing listing as Admin sends seller no alert | **Fixed** | `AdminPage.jsx` dispatches seller notification (`appendNotificationForUserId`) on permanent removal (`#30`; rejection reason UI enhancement scoped as optional admin workflow polish for `M4`). |
+| 31 | Medium | No rate limiting on login / OTP attempts | **Deferred (M3)** | Client-side lockouts are trivially bypassed; server attempt tracking & rate limiting assigned to `M3`. |
+| 32 | Medium | Google users' listings display `"Campus Student"` instead of profile name | **Fixed** | `authApi.upsertGoogleUser` stores Google profile metadata in `unimart_db_users_v6` for seller attribution. |
+| 33 | Medium | Old chat messages always display `"Today"` | **Fixed** | `ChatContext.jsx` `sendMessage` persists formatted calendar dates (`toLocaleDateString('en-IN')`). |
+| 34 | Medium | Viva guide contradicts price-only auto-publish rule | **Fixed** | Updated `docs/VIVA_GUIDE.md` & `docs/DEMO_GUIDE.md` to match the live price auto-accept vs staged non-price diff rule accurately. |
+| 35 | Medium | Accessibility (`axe-core`) WCAG violations across screens | **Fixed** | Added `role="combobox"` + `aria-activedescendant`, fixed `role="list"` on button groups (`ProductImageGallery`, `AdminListingInspector`), added `role="img"` on `.adm-distribution-bar`, darkened muted/strikethrough/dark-mode skip button colors. |
+| 36 | Medium | Selecting >4 photos silently drops excess files | **Fixed** | `useListingForm.js` reports exact counts (`Only N of M selected photos were added...`). |
+| 37 | Medium | iPhone `.heic` / `.heif` images refused | **Deferred / Documented** | Kept explicit lightweight image validation (`JPG`/`PNG`/`WebP`) without heavy browser `heic2any` WASM bundle overhead; documented cleanly (`M4` media pipeline can add server/optional HEIC conversion). |
+| 38 | Medium | Deep links (`/listing/1`) 404 on static hosts on reload | **Fixed** | Added `public/_redirects` and `vercel.json` SPA rewrites (excluding `/api/*`). |
+| 39 | Low | Unticked `"Remember me"` still persists across restarts | **Fixed** | `authApi.setCurrentUser` & `AuthContext.jsx` store in `sessionStorage` when unchecked (`remember = false`). |
+| 40 | Low | Incorrect Student B email (`priya1042...`) in `README.md` & `DEMO_GUIDE.md` | **Fixed** | Corrected both docs to `priya.k@chitkara.edu.in`. |
+| 41 | Low | `?as=` query parameter ignored when another user is signed in | **Fixed** | `AuthContext.jsx` prioritizes explicit `?as=` before stored session when `IS_DEMO_MODE` is enabled. |
+| 42 | Low | Homepage hero banner spotlight prices hardcoded (`₹250`, `₹199`, `₹450`) | **Fixed** | `Dashboard.jsx` derives category minimum prices dynamically from visible active listings. |
+| 43 | Low | Fractional prices (`₹0.01`, `₹99.999`) accepted in Sell form | **Fixed** | `useListingForm.js` requires integer rupee values (`Number.isInteger`). |
+| 44 | Low | MRP lower than selling price silently dropped without validation error | **Fixed** | `useListingForm.js` shows `"Original MRP must be greater than your selling price."` live in Step 1. |
+| 45 | Low | Punctuation-only titles (`"!!!!!!!!"`) accepted | **Fixed** | `useListingForm.js` requires at least 3 alphabetic letters in title. |
+| 46 | Low | Duplicate listing title creation gives no warning | **Fixed** | `Step1Details.jsx` displays a duplicate-title notice when the seller already owns an active matching listing. |
+| 47 | Low | Chat messages have no character length limit | **Fixed** | Added `maxLength={1000}` and counter in `ChatModal.jsx` plus length clamp in `ChatContext.jsx`. |
+| 48 | Low | Search matches internal `status` field and mid-word substrings (`"art"` matching `"starter"`) | **Fixed** | `listingUtils.js` removes `item?.status` from haystack and matches alphanumeric search terms on word prefixes (`token.startsWith(term)`). *(Fuzzy typo tolerance left for M4 search indexing.)* |
+| 49 | Low | Static `<title>`, no homepage `<h1>`, and no skip-to-content link | **Fixed** | Dynamic `document.title` on all pages, homepage banner uses `<h1>`, and `.unimart-skip-link` added in `Navbar.jsx` targeting `#main-content`. |
+| 50 | Low | Missing Open Graph & meta description tags in `index.html` | **Fixed** | Added `<meta name="description">`, `og:title`, `og:description`, and `og:type` to `index.html`. |
+| 51 | Low | Login inputs lack linked `htmlFor`/`id` and `autoComplete` | **Fixed** | Linked all login, registration, and recovery inputs with unique IDs, `htmlFor`, and `autoComplete` hints. |
+| 52 | Low | Filter panel renders duplicate desktop/mobile form DOM with repeating IDs | **Fixed** | `MarketplaceFilters.jsx` uses React `useId()` and mounts only the active viewport dialog (`!isMobileViewport` vs `isMobileViewport`). |
+| 53 | Low | Deleting a listing leaves orphaned `listing_pending_edits` & `wishlist` rows | **Fixed** | `listingsApi.js` `deleteListing` cleans up `listing_pending_edits` and `wishlist` alongside `listings` and `listing_photos`. |
+| 54 | Low | Damaged/forged session or `window.resetUniMartDemoData` active in production | **Fixed** | `AuthContext.jsx` validates session schema & user-table membership on load; `window.resetUniMartDemoData` gated behind `IS_DEMO_MODE`. |
+| 55 | Low | Forgot password reveals registered account existence | **Scoped / Deferred (M3)** | Ordinary builds refuse recovery with uniform server-OTP notice without leaking account existence; `--mode demo` retains test check (`M3` enforces uniform generic email response). |
+| 56 | Low | Multi-user live catalog updates & server-enforced seller/admin policies | **Deferred (M4 / M7)** | Cross-device live updates & backend admin/seller policy enforcement assigned to `M4` (REST listings/moderation) and `M7` (deployment & ops). |

@@ -17,7 +17,7 @@ A peer-to-peer campus marketplace web application built for **Chitkara Universit
   - Owner action bar (`Mark as Sold` / `Mark as Available`, `Edit Listing`, `Delete Listing`) and guest/student actions (`Save`, `Add to Cart`, `Message Seller`).
 - **Authentication & Role Access (`/login`, `/register`)**:
   - Email/password login and persistent local account registration restricted to `@chitkara.edu.in` domain rules (`unimart_db_users_v6`).
-  - Demo quick-fill buttons (`Admin`, `Satkar Singh`, `Priya K.`), password visibility toggle, OTP password-reset flow (`mockUsers.js`), optional Google Identity SSO (`VITE_GOOGLE_CLIENT_ID`), and `?as=admin|satkar|priya|guest|<id>` URL demo switcher.
+  - When built in demo mode (`VITE_DEMO_MODE=true` / `npx vite build --mode demo`), includes demo quick-fill buttons (`Admin`, `Satkar Singh`, `Priya K.`), simulated OTP preview, `?as=admin|satkar|priya|guest|<id>` URL switcher, and Admin `Reset demo data`. Standard `npm run build` disables demo shortcuts. Optional Google Identity SSO (`VITE_GOOGLE_CLIENT_ID`) is restricted to `@chitkara.edu.in` accounts.
   - Deferred auth intent persistence (`pendingAuthIntent.js` with 15-minute TTL and sanitized internal return URLs).
 - **Buyer Workflows (`/saved`, Cart Popover, Meetup Plan, Chat)**:
   - Account-isolated Wishlist (`/saved` backed by `wishlistSlice.js`), Shopping Cart with seller grouping, Campus Meetup Review modal (`MeetupReviewModal.jsx`), and editable seller inquiry drafts (`ChatContext` + `ChatModal`).
@@ -74,7 +74,7 @@ npm run preview
 | :--- | :--- | :--- | :--- | :--- |
 | **Campus Admin** | `admin@chitkara.edu.in` | `Unimart@123` | `/?as=admin` | Browse, moderate `/admin` queue, approve/reject new submissions & edit diffs, delete any listing, reset demo data |
 | **Student A (Seller/Buyer)** | `satkar0696.becse25@chitkara.edu.in` | `student123` | `/?as=satkar` | Browse, save, cart, chat, create/edit/sell/relist/delete own listings |
-| **Student B (Buyer/Seller)** | `priya1042.becse25@chitkara.edu.in` | `student123` | `/?as=priya` | Browse, save, cart, chat, owns demo seed listings `#1`, `#3`, `#5`, `#6`, `#7` |
+| **Student B (Buyer/Seller)** | `priya.k@chitkara.edu.in` | `student123` | `/?as=priya` | Browse, save, cart, chat, owns demo seed listings `#1`, `#3`, `#5`, `#6`, `#7` |
 | **Guest** | *(unauthenticated)* | — | `/?as=guest` | Read-only catalog discovery & listing details; gated actions store pending intent and redirect cleanly to `/login` |
 
 ---

@@ -1,4 +1,5 @@
 import React, { memo, useEffect } from 'react';
+import { IS_DEMO_MODE } from '../../lib/demoMode.js';
 
 const AdminSidebar = memo(function AdminSidebar({
   activeView,
@@ -160,17 +161,19 @@ const AdminSidebar = memo(function AdminSidebar({
           <span className="adm-nav-label">{theme === 'dark' ? 'Light theme' : 'Dark theme'}</span>
         </button>
 
-        <button
-          type="button"
-          className="adm-nav-item adm-nav-item-subtle"
-          onClick={() => {
-            onResetDemo();
-            if (isMobileOpen) onCloseMobile();
-          }}
-        >
-          <span className="material-symbols-outlined adm-nav-icon" aria-hidden="true">restart_alt</span>
-          <span className="adm-nav-label">Reset demo data</span>
-        </button>
+        {IS_DEMO_MODE && (
+          <button
+            type="button"
+            className="adm-nav-item adm-nav-item-subtle"
+            onClick={() => {
+              onResetDemo();
+              if (isMobileOpen) onCloseMobile();
+            }}
+          >
+            <span className="material-symbols-outlined adm-nav-icon" aria-hidden="true">restart_alt</span>
+            <span className="adm-nav-label">Reset demo data</span>
+          </button>
+        )}
 
         <div className="adm-user-card">
           <div className="adm-user-avatar" aria-hidden="true">{initials}</div>

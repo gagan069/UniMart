@@ -39,9 +39,12 @@ export const updateListing = createAsyncThunk(
 
 export const approveListing = createAsyncThunk(
   'listings/approveListing',
-  async ({ id, currentUser }, { rejectWithValue }) => {
+  async ({ id, currentUser, expectedUpdatedAt, expectedPendingEditCreatedAt }, { rejectWithValue }) => {
     try {
-      const response = await listingsApi.approveListing(id, currentUser);
+      const response = await listingsApi.approveListing(id, currentUser, {
+        expectedUpdatedAt,
+        expectedPendingEditCreatedAt
+      });
       return response.data;
     } catch (err) {
       return rejectWithValue(err.message || 'Failed to approve listing');
@@ -51,9 +54,12 @@ export const approveListing = createAsyncThunk(
 
 export const rejectListing = createAsyncThunk(
   'listings/rejectListing',
-  async ({ id, currentUser }, { rejectWithValue }) => {
+  async ({ id, currentUser, expectedUpdatedAt, expectedPendingEditCreatedAt }, { rejectWithValue }) => {
     try {
-      const response = await listingsApi.rejectListing(id, currentUser);
+      const response = await listingsApi.rejectListing(id, currentUser, {
+        expectedUpdatedAt,
+        expectedPendingEditCreatedAt
+      });
       return { id, data: response.data, message: response.message };
     } catch (err) {
       return rejectWithValue(err.message || 'Failed to reject listing');

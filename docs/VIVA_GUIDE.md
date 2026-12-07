@@ -42,8 +42,8 @@ Guest / Student A submits Sell form (Step 1 -> Step 2)
                             └── Owner / Admin Deletes ──▶ Permanently removed; buyer Cart/Saved cleaned up
 ```
 
-**Why stage edits with `pendingEdit` instead of directly mutating live listings?**  
-To prevent bait-and-switch moderation bypasses (e.g., getting a cheap textbook approved and changing its title/price to something disallowed later). Buyers continue seeing the approved live item until Admin inspects the field-by-field diff in `AdminEditDiffViewer.jsx` and approves it.
+**Why stage non-price edits with `pendingEdit` while allowing price-only updates live?**  
+To prevent bait-and-switch moderation bypasses (for example, getting an approved textbook switched to a completely different item via title, description, or photo changes). Price-only edits apply immediately and sync cleanly onto any queued pending edit as well as buyer Cart items, whereas non-price edits stay staged in `listing_pending_edits` so buyers keep seeing the previously approved item until Admin inspects `AdminEditDiffViewer.jsx` and approves.
 
 ---
 
@@ -65,8 +65,8 @@ To prevent bait-and-switch moderation bypasses (e.g., getting a cheap textbook a
 
 ## 5. Likely Evaluator Questions & Concise Answers
 
-- **Q1: Why isn't there a real Node/Java/MySQL server connected here?**  
-  This repository delivers the standalone React SPA frontend evaluated against a modular localStorage API layer (`src/api/*`). Every API method already returns promise `{ data }` shapes matching a REST backend, so swapping to Spring Boot / Node + SQL only replaces `src/api/*` without rewriting components.
+**Q1: Why isn't there a full multi-user backend connected for logins, listings, and chat yet?**  
+  This evaluation phase (`Phase 8.1`) keeps authentication, marketplace listings, and messaging on the standalone frontend `localStorage` simulation layer (`src/api/*`), while **M2 / M2.1** already established the real JDK 21 `HttpServer` + MySQL 8.0 foundation (`GET /api/health`, `GET /api/ready`, `V001__foundation.sql`). Moving auth, listings, and persistent multi-device messaging onto MySQL is intentionally scheduled for **M3–M6** without rewriting UI components.
 - **Q2: Why did you split `CartContext` and `ChatContext` out of Redux while keeping `listings` and `wishlist` in Redux?**  
   Catalog moderation involves multi-action async thunks and cross-component derived selectors (`createSelector` filtering by user/role/status), which fits Redux Toolkit cleanly. Cart reconciliation, editable inquiry drafts, theme preference, and auth context are session-scoped concerns cleanly isolated inside lightweight React Context providers.
 - **Q3: How do you ensure responsive design doesn't overflow on narrow screens (e.g., 320px)?**  

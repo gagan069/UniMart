@@ -24,7 +24,8 @@ import AdminConfirmModal from '../components/admin/AdminConfirmModal.jsx';
 import AdminEditDiffViewer from '../components/admin/AdminEditDiffViewer.jsx';
 import Pagination from '../components/Pagination.jsx';
 import { categories } from '../lib/categories.js';
-import { CATEGORY_THEME_MAP, resolveCategoryId } from '../lib/constants.js';
+import { CATEGORY_THEME_MAP, resolveCategoryId, formatListingPrice } from '../lib/constants.js';
+import { IS_DEMO_MODE } from '../lib/demoMode.js';
 import { formatAdminTimestamp } from '../lib/adminReviewUtils.js';
 import { resetDatabase } from '../api/db.js';
 import { appendNotificationForUserId } from '../lib/accountStorage.js';
@@ -357,7 +358,14 @@ export default function AdminPage() {
     try {
       if (type === 'approve') {
         const isEdit = Boolean(item.hasPendingEdit);
-        const resultAction = await dispatch(approveListingAction({ id: item.id, currentUser: user }));
+        const resultAction = await dispatch(
+          approveListingAction({
+            id: item.id,
+            currentUser: user,
+            expectedUpdatedAt: item.updated_at,
+            expectedPendingEditCreatedAt: item.pendingEditCreatedAt ?? null
+          })
+        );
         if (approveListingAction.fulfilled.match(resultAction)) {
           const updatedItem = resultAction.payload || item;
           const stamp = item.pendingEditCreatedAt || item.updated_at || Date.now();
@@ -383,6 +391,8 @@ export default function AdminPage() {
           if (String(selectedId) === String(item.id)) setSelectedId(null);
           setConfirmModal({ isOpen: false, type: null, item: null });
         } else {
+          await dispatch(fetchListings({ currentUser: user }));
+          setConfirmModal({ isOpen: false, type: null, item: null });
           showToast({
             type: 'error',
             text: resultAction.payload || 'Failed to approve listing. Please try again.'
@@ -390,7 +400,14 @@ export default function AdminPage() {
         }
       } else if (type === 'reject') {
         const isEdit = Boolean(item.hasPendingEdit);
-        const resultAction = await dispatch(rejectListingAction({ id: item.id, currentUser: user }));
+        const resultAction = await dispatch(
+          rejectListingAction({
+            id: item.id,
+            currentUser: user,
+            expectedUpdatedAt: item.updated_at,
+            expectedPendingEditCreatedAt: item.pendingEditCreatedAt ?? null
+          })
+        );
         if (rejectListingAction.fulfilled.match(resultAction)) {
           const stamp = item.pendingEditCreatedAt || item.updated_at || Date.now();
           if (item.seller_id) {
@@ -415,6 +432,8 @@ export default function AdminPage() {
           if (String(selectedId) === String(item.id)) setSelectedId(null);
           setConfirmModal({ isOpen: false, type: null, item: null });
         } else {
+          await dispatch(fetchListings({ currentUser: user }));
+          setConfirmModal({ isOpen: false, type: null, item: null });
           showToast({
             type: 'error',
             text: resultAction.payload || 'Failed to reject listing. Please try again.'
@@ -423,6 +442,15 @@ export default function AdminPage() {
       } else if (type === 'remove') {
         const resultAction = await dispatch(deleteListingAction({ id: item.id, currentUser: user }));
         if (deleteListingAction.fulfilled.match(resultAction)) {
+          if (item.seller_id && String(item.seller_id) !== String(user?.id)) {
+            appendNotificationForUserId(item.seller_id, {
+              eventKey: `admin_remove_${item.id}_${Date.now()}`,
+              title: 'Listing Removed by Admin',
+              desc: `Your listing "${item.title}" was removed by campus moderation.`,
+              icon: 'delete',
+              listingId: String(item.id)
+            });
+          }
           showToast({
             type: 'error',
             text: `Listing "${item.title}" deleted permanently.`
@@ -436,12 +464,12 @@ export default function AdminPage() {
             text: resultAction.payload || 'Failed to delete listing. Please try again.'
           });
         }
-      } else if (type === 'reset_data') {
+      } else if (type === 'reset_data' && IS_DEMO_MODE) {
         resetDatabase();
         await dispatch(fetchListings({ currentUser: user }));
         showToast({
           type: 'success',
-          text: 'All demo listings and conversations have been reset to factory defaults.'
+          text: 'All demo listings, carts, notifications, and conversations have been reset to factory defaults.'
         });
         if (expandedDiffId) setExpandedDiffId(null);
         setSelectedId(null);
@@ -487,6 +515,13 @@ export default function AdminPage() {
         ? 'All marketplace listings'
         : `${statusFilter} listings`
       : 'Review center';
+
+  useEffect(() => {
+    document.title = `${viewTitle} — Admin Review Center | UNIMART`;
+    return () => {
+      document.title = 'UNIMART | College Campus Marketplace';
+    };
+  }, [viewTitle]);
 
   const viewSubtitle =
     activeView === 'pending'
@@ -602,7 +637,7 @@ export default function AdminPage() {
 
         {/* Main Workspace + Contextual Inspector Grid */}
         <div className={`adm-workspace-split ${showInspectorPane ? 'has-inspector' : ''}`}>
-          <main className="adm-content">
+          <main id="main-content" tabIndex={-1} className="adm-content">
             {/* Editorial Workspace Header */}
             <div className="adm-page-head">
               <div>
@@ -820,10 +855,10 @@ export default function AdminPage() {
                                 </td>
 
                                 <td className="col-price text-end">
-                                  <div className="adm-price-val">₹{Number(item.price).toLocaleString('en-IN')}</div>
+                                  <div className="adm-price-val">{formatListingPrice(item.price)}</div>
                                   {hasProposedPrice && (
                                     <div className="adm-price-prop">
-                                      to ₹{Number(item.pendingEdit.price).toLocaleString('en-IN')}
+                                      to {formatListingPrice(item.pendingEdit.price)}
                                     </div>
                                   )}
                                 </td>
@@ -901,7 +936,7 @@ export default function AdminPage() {
                                 <span className={`adm-status-chip ${isEdit ? 'badge-pending' : 'badge-neutral'}`}>
                                   {isEdit ? 'Edit request' : 'New submission'}
                                 </span>
-                                <span className="adm-price-val">₹{Number(item.price).toLocaleString('en-IN')}</span>
+                                <span className="adm-price-val">{formatListingPrice(item.price)}</span>
                               </div>
                               <h3 className="adm-mobile-card-title">{item.title}</h3>
                               <div className="adm-item-meta">
@@ -1104,7 +1139,7 @@ export default function AdminPage() {
                               </td>
 
                               <td className="col-price text-end">
-                                <div className="adm-price-val">₹{Number(item.price).toLocaleString('en-IN')}</div>
+                                <div className="adm-price-val">{formatListingPrice(item.price)}</div>
                                 {item.origPrice && Number(item.origPrice) > Number(item.price) && (
                                   <div className="adm-price-strike">
                                     ₹{Number(item.origPrice).toLocaleString('en-IN')}
@@ -1174,7 +1209,7 @@ export default function AdminPage() {
                             <div className="adm-mobile-card-meta">
                               <div className="adm-mobile-card-row1">
                                 <StatusTag item={item} />
-                                <span className="adm-price-val">₹{Number(item.price).toLocaleString('en-IN')}</span>
+                                <span className="adm-price-val">{formatListingPrice(item.price)}</span>
                               </div>
                               <h3 className="adm-mobile-card-title">{item.title}</h3>
                               <div className="adm-item-meta">

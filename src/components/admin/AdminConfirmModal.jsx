@@ -1,4 +1,5 @@
 import React, { useEffect, useRef } from 'react';
+import { useFocusTrap } from '../../hooks/useFocusTrap.js';
 
 /**
  * Architectural confirmation dialog for Admin moderation actions
@@ -13,28 +14,22 @@ export default function AdminConfirmModal({
   onCancel
 }) {
   const cancelBtnRef = useRef(null);
+  const dialogRef = useRef(null);
+
+  useFocusTrap(Boolean(isOpen && item), dialogRef, { initialFocusRef: cancelBtnRef });
 
   useEffect(() => {
     if (!isOpen) return;
     const prevOverflow = document.body.style.overflow;
-    const opener = document.activeElement;
     document.body.style.overflow = 'hidden';
-
-    const focusTimer = setTimeout(() => {
-      cancelBtnRef.current?.focus();
-    }, 10);
 
     const handleKeyDown = (e) => {
       if (e.key === 'Escape' && !isProcessing) onCancel();
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => {
-      clearTimeout(focusTimer);
       document.body.style.overflow = prevOverflow;
       window.removeEventListener('keydown', handleKeyDown);
-      if (opener && typeof opener.focus === 'function') {
-        setTimeout(() => opener.focus(), 0);
-      }
     };
   }, [isOpen, onCancel, isProcessing]);
 
@@ -98,7 +93,7 @@ export default function AdminConfirmModal({
       aria-modal="true"
       aria-labelledby="admin-confirm-title"
     >
-      <div className="adm-modal-card adm-confirm-card" onClick={(e) => e.stopPropagation()}>
+      <div ref={dialogRef} className="adm-modal-card adm-confirm-card" onClick={(e) => e.stopPropagation()}>
         <div className="adm-confirm-top">
           <div className={`adm-confirm-icon ${tone}`} aria-hidden="true">
             <span className="material-symbols-outlined" style={{ fontSize: '20px' }}>{icon}</span>

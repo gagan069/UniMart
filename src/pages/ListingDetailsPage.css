@@ -283,7 +283,7 @@
 
 .unimart-detail-orig-price {
   font-size: 1rem;
-  color: #94a3b8;
+  color: #64748b;
   text-decoration: line-through;
 }
 
@@ -490,6 +490,11 @@
   line-height: 1.15;
 }
 
+.unimart-detail-mobile-sticky-bar .min-w-0 {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
 /* ================= DARK THEME DETAILS OVERRIDES ================= */
 [data-theme="dark"] .unimart-back-link-btn {
   background: rgba(255, 255, 255, 0.06);
@@ -596,6 +601,10 @@
 }
 
 [data-theme="dark"] .unimart-detail-desc-text {
+  color: #cbd5e1;
+}
+
+[data-theme="dark"] .unimart-detail-orig-price {
   color: #cbd5e1;
 }
 

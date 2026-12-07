@@ -18,6 +18,7 @@ import imgOrgChem from '../assets/products/organic_chem.jpg';
 import imgToteBag from '../assets/products/tote_bag.jpg';
 import imgArduinoKit from '../assets/products/arduino_kit.jpg';
 import imgSolidPerfume from '../assets/products/solid_perfume.jpg';
+import { IS_DEMO_MODE } from '../lib/demoMode.js';
 
 const DB_PREFIX = 'unimart_db_';
 export const DB_VERSION = 'v6';
@@ -38,12 +39,28 @@ export function getTable(tableName) {
   return null;
 }
 
+function isQuotaExceededError(err) {
+  if (!err) return false;
+  return (
+    err.name === 'QuotaExceededError' ||
+    err.name === 'NS_ERROR_DOM_QUOTA_REACHED' ||
+    err.code === 22 ||
+    err.code === 1014 ||
+    /quota/i.test(String(err.message || ''))
+  );
+}
+
 export function setTable(tableName, data) {
   const key = `${DB_PREFIX}${tableName}_${DB_VERSION}`;
   try {
     localStorage.setItem(key, JSON.stringify(data));
-  } catch (_e) {
-    // Fallback for private browsing
+  } catch (err) {
+    if (isQuotaExceededError(err)) {
+      throw new Error(
+        'Browser storage is full (storage quota exceeded). Please remove older photos or use smaller images.'
+      );
+    }
+    // Fallback for restricted private browsing (e.g. SecurityError)
     memoryStore[key] = data;
   }
 }
@@ -300,12 +317,26 @@ export function resetDatabase() {
   setTable('conversations', []);
   setTable('messages', []);
 
-  // Clear chat conversation storage as well
+  // Clear chat conversation, cart, and notification storage as well
   try {
-    localStorage.removeItem('unimart_chat_conversations_v4');
-    localStorage.removeItem('unimart_chat_conversations_v5');
-    localStorage.removeItem('unimart_chat_conversations_v6');
+    const keysToRemove = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (
+        k &&
+        (k.startsWith('unimart_chat_conversations_') ||
+          k.startsWith('unimart_cart_') ||
+          k.startsWith('unimart_notifications_'))
+      ) {
+        keysToRemove.push(k);
+      }
+    }
+    keysToRemove.forEach((k) => localStorage.removeItem(k));
   } catch (_e) {}
+
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('unimart:database-reset'));
+  }
 }
 
 export function clearPreviousDbVersions() {
@@ -339,8 +370,8 @@ export function initDatabase() {
 // Automatically ensure tables exist on module load
 initDatabase();
 
-// Expose on window for easy developer & testing reset
-if (typeof window !== 'undefined') {
+// Expose on window only when explicitly built in demo mode
+if (IS_DEMO_MODE && typeof window !== 'undefined') {
   window.resetUniMartDemoData = () => {
     resetDatabase();
     window.location.reload();

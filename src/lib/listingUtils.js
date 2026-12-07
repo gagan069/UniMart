@@ -100,14 +100,20 @@ export function matchesListingSearch(item, query) {
     item?.badge,
     item?.condition,
     item?.item_condition,
-    item?.description,
-    item?.status
+    item?.description
   ]
     .filter(Boolean)
     .join(' ')
     .toLowerCase();
 
-  return terms.every((term) => haystack.includes(term));
+  const haystackTokens = haystack.split(/[^a-z0-9]+/).filter(Boolean);
+
+  return terms.every((term) => {
+    if (/^[a-z0-9]+$/.test(term)) {
+      return haystackTokens.some((token) => token.startsWith(term));
+    }
+    return haystack.includes(term);
+  });
 }
 
 /**

@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import ListingCard from '../ListingCard.jsx';
 import ListingImage from '../ListingImage.jsx';
+import { useFocusTrap } from '../../hooks/useFocusTrap.js';
 import {
   computeListingDiff,
   formatAdminTimestamp,
@@ -20,16 +21,14 @@ export default function AdminPreviewModal({
   const [photoIdxProposed, setPhotoIdxProposed] = useState(0);
   const [enlargedPhoto, setEnlargedPhoto] = useState(null);
   const closeBtnRef = useRef(null);
+  const sheetRef = useRef(null);
+
+  useFocusTrap(Boolean(isOpen && item && !enlargedPhoto), sheetRef, { initialFocusRef: closeBtnRef });
 
   useEffect(() => {
     if (!isOpen) return;
     const prevOverflow = document.body.style.overflow;
-    const opener = document.activeElement;
     document.body.style.overflow = 'hidden';
-
-    const focusTimer = setTimeout(() => {
-      closeBtnRef.current?.focus();
-    }, 10);
 
     const handleKeyDown = (e) => {
       if (e.key === 'Escape') {
@@ -42,12 +41,8 @@ export default function AdminPreviewModal({
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => {
-      clearTimeout(focusTimer);
       document.body.style.overflow = prevOverflow;
       window.removeEventListener('keydown', handleKeyDown);
-      if (opener && typeof opener.focus === 'function') {
-        setTimeout(() => opener.focus(), 0);
-      }
     };
   }, [isOpen, onClose, enlargedPhoto]);
 
@@ -89,6 +84,7 @@ export default function AdminPreviewModal({
       aria-labelledby="admin-preview-title"
     >
       <div
+        ref={sheetRef}
         className={`adm-preview-sheet ${isEdit ? 'is-comparison' : 'is-single'}`}
         onClick={(e) => e.stopPropagation()}
       >

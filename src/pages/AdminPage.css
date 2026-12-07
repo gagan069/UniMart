@@ -366,6 +366,10 @@
   flex-shrink: 0;
 }
 
+[data-theme="dark"] .adm-user-avatar {
+  color: #fecdd3;
+}
+
 .adm-user-meta {
   flex: 1;
   min-width: 0;

@@ -65,6 +65,7 @@ const CategoryBar = memo(function CategoryBar({
             </span>
             <input
               type="text"
+              role="combobox"
               placeholder="Search textbooks, crafts, tech..."
               className="unimart-search-input"
               value={searchQuery}
@@ -75,6 +76,11 @@ const CategoryBar = memo(function CategoryBar({
               aria-autocomplete="list"
               aria-expanded={isMobileSugOpen}
               aria-controls="mobile-search-suggestions"
+              aria-activedescendant={
+                isMobileSugOpen && mobileSugActiveIdx >= 0
+                  ? `mobile-search-suggestions-opt-${mobileSugActiveIdx}`
+                  : undefined
+              }
             />
             {searchQuery && (
               <button
@@ -83,6 +89,7 @@ const CategoryBar = memo(function CategoryBar({
                 onClick={() => {
                   setSearchQuery('');
                   setMobileSugOpen(false);
+                  if (onSearchSubmit) onSearchSubmit('');
                 }}
                 title="Clear search"
                 aria-label="Clear search"

@@ -69,6 +69,33 @@ export function CartProvider({ children }) {
     }
   }, [dispatch, currentUserId]);
 
+  // Synchronize persisted cart, notifications, and database resets across tabs
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const syncAccountStores = () => {
+      setCartStore({
+        ownerKey: acctKey,
+        entries: acctKey ? readPersistedCart(user) : []
+      });
+      setNotifStore({
+        ownerKey: acctKey,
+        entries: acctKey ? readPersistedNotifications(user) : []
+      });
+    };
+    const handleStorage = (e) => {
+      if (!acctKey) return;
+      if (e.key === null || e.key.includes(acctKey)) {
+        syncAccountStores();
+      }
+    };
+    window.addEventListener('storage', handleStorage);
+    window.addEventListener('unimart:database-reset', syncAccountStores);
+    return () => {
+      window.removeEventListener('storage', handleStorage);
+      window.removeEventListener('unimart:database-reset', syncAccountStores);
+    };
+  }, [acctKey, user]);
+
   const addNotification = useCallback(
     (payload) => {
       if (!acctKey || !payload?.title) return;
@@ -284,8 +311,10 @@ export function CartProvider({ children }) {
         return { added: false };
       }
 
+      const latestEntries = readPersistedCart(user);
       const strId = String(product.id);
-      if (cartStore.entries.some((e) => String(e.listingId) === strId)) {
+      if (latestEntries.some((e) => String(e.listingId) === strId)) {
+        setCartStore({ ownerKey: acctKey, entries: latestEntries });
         setAdminAlert({
           type: 'info',
           text: `"${product.title}" is already in your campus cart.`
@@ -294,7 +323,7 @@ export function CartProvider({ children }) {
       }
 
       const nextEntries = [
-        ...cartStore.entries,
+        ...latestEntries,
         {
           listingId: strId,
           addedPrice: Number(product.price) || 0,
@@ -310,14 +339,15 @@ export function CartProvider({ children }) {
       });
       return { added: true };
     },
-    [acctKey, user, cartStore.entries, setAdminAlert]
+    [acctKey, user, setAdminAlert]
   );
 
   const handleRemoveFromCart = useCallback(
     (id) => {
       if (!acctKey) return;
       const strId = String(id);
-      const nextEntries = cartStore.entries.filter((entry) => String(entry.listingId) !== strId);
+      const latestEntries = readPersistedCart(user);
+      const nextEntries = latestEntries.filter((entry) => String(entry.listingId) !== strId);
       writePersistedCart(user, nextEntries);
       setCartStore({ ownerKey: acctKey, entries: nextEntries });
       setAdminAlert({
@@ -325,7 +355,7 @@ export function CartProvider({ children }) {
         text: 'Item removed from cart.'
       });
     },
-    [acctKey, user, cartStore.entries, setAdminAlert]
+    [acctKey, user, setAdminAlert]
   );
 
   const openMeetupReview = useCallback(() => {

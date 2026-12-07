@@ -1,10 +1,14 @@
 import React from 'react';
+import { useSelector } from 'react-redux';
 import { CONDITION_OPTIONS, MEETUP_OPTIONS } from '../../lib/constants.js';
+import { useAuth } from '../../context/authContextState.js';
+import { selectMyListings } from '../../store/selectors.js';
 
 export default function Step1Details({
   formData,
   setFormData,
   formErrors,
+  isEditing = false,
   categories,
   selectedCategoryObj,
   isBooksCategory,
@@ -18,6 +22,18 @@ export default function Step1Details({
   handleSelectCondition,
   handleMeetupChange
 }) {
+  const { user } = useAuth() || {};
+  const myListings = useSelector(selectMyListings(user?.id));
+  const trimmedTitle = (formData.title || '').trim().toLowerCase();
+  const hasDuplicateTitle =
+    !isEditing &&
+    trimmedTitle.length >= 5 &&
+    myListings.some(
+      (item) =>
+        item.status !== 'rejected' &&
+        (item.title || '').trim().toLowerCase() === trimmedTitle
+    );
+
   return (
     <form onSubmit={handleNextStep} noValidate>
       {/* Item Title */}
@@ -37,6 +53,12 @@ export default function Step1Details({
         {formErrors.title && (
           <div className="invalid-feedback d-block text-danger small mt-1" role="alert">
             {formErrors.title}
+          </div>
+        )}
+        {!formErrors.title && hasDuplicateTitle && (
+          <div className="text-warning-emphasis small mt-1 d-flex align-items-center gap-1" role="status" id="sell-duplicate-title-warning">
+            <span className="material-symbols-outlined" style={{ fontSize: '15px' }} aria-hidden="true">warning</span>
+            <span>Heads up: you already have an active listing with this exact title.</span>
           </div>
         )}
       </div>

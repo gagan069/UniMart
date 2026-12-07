@@ -28,7 +28,9 @@ import ToastAlert from './components/ToastAlert.jsx';
 
 import {
   resolveCategoryId,
-  isUserListingOwner
+  isUserListingOwner,
+  formatListingPrice,
+  hasValidListingPrice
 } from './lib/constants.js';
 import {
   parseBrowseParams,
@@ -89,7 +91,6 @@ export default function Dashboard({ onGoToLogin }) {
   );
 
   const selectedCategory = browseState.category;
-  const searchQuery = browseState.q;
   const minPrice = browseState.minPrice;
   const maxPrice = browseState.maxPrice;
   const selectedConditions = browseState.conditions;
@@ -98,18 +99,41 @@ export default function Dashboard({ onGoToLogin }) {
   const currentPage = browseState.page;
   const catalogTab = user && browseState.tab === 'my' ? 'my' : 'all';
 
+  // Preserve in-progress spaces while typing; sync URL param q trimmed only when external URL navigation changes q
+  const [searchQuery, setLocalSearchQuery] = useState(() => browseState.q);
+  const [prevUrlQ, setPrevUrlQ] = useState(() => browseState.q);
+  if (browseState.q !== prevUrlQ) {
+    setPrevUrlQ(browseState.q);
+    setLocalSearchQuery(browseState.q);
+  }
+
+  useEffect(() => {
+    const activeCat = categories.find((c) => c.id === selectedCategory);
+    if (searchQuery.trim()) {
+      document.title = `Search "${searchQuery.trim()}" | UNIMART`;
+    } else if (activeCat) {
+      document.title = `${activeCat.name} | UNIMART`;
+    } else {
+      document.title = 'UNIMART | College Campus Marketplace';
+    }
+  }, [selectedCategory, searchQuery]);
+
   const updateBrowseState = useCallback(
     (patch, { resetPage = true, replace = false } = {}) => {
-      const current = parseBrowseParams(searchParams.toString());
-      const merged = {
-        ...current,
-        ...patch,
-        page: resetPage ? 1 : (patch.page ?? current.page)
-      };
-      const nextParams = serializeBrowseParams(merged);
-      setSearchParams(nextParams, { replace });
+      setSearchParams(
+        (prevParams) => {
+          const current = parseBrowseParams(prevParams.toString());
+          const merged = {
+            ...current,
+            ...patch,
+            page: resetPage ? 1 : (patch.page ?? current.page)
+          };
+          return serializeBrowseParams(merged);
+        },
+        { replace }
+      );
     },
-    [searchParams, setSearchParams]
+    [setSearchParams]
   );
 
   const setSelectedCategory = useCallback(
@@ -118,7 +142,13 @@ export default function Dashboard({ onGoToLogin }) {
   );
 
   const setSearchQuery = useCallback(
-    (q) => updateBrowseState({ q }, { resetPage: true, replace: true }),
+    (q) => {
+      const nextVal = typeof q === 'string' ? q : '';
+      setLocalSearchQuery(nextVal);
+      const trimmed = nextVal.trim();
+      setPrevUrlQ(trimmed);
+      updateBrowseState({ q: trimmed }, { resetPage: true, replace: true });
+    },
     [updateBrowseState]
   );
 
@@ -144,6 +174,8 @@ export default function Dashboard({ onGoToLogin }) {
   );
 
   const handleResetAllFilters = useCallback(() => {
+    setLocalSearchQuery('');
+    setPrevUrlQ('');
     updateBrowseState(
       {
         category: 'All',
@@ -400,6 +432,21 @@ export default function Dashboard({ onGoToLogin }) {
     [activeScopedProducts.length, pendingCount, categoryCounts]
   );
 
+  const spotlightPrices = useMemo(() => {
+    const getMinForCat = (catId) => {
+      const prices = activeScopedProducts
+        .filter((item) => item.status !== 'sold' && resolveCategoryId(item) === catId && hasValidListingPrice(item.price))
+        .map((item) => Number(item.price));
+      if (prices.length === 0) return null;
+      return Math.min(...prices);
+    };
+    return {
+      books: getMinForCat('books-notes'),
+      art: getMinForCat('handmade-art'),
+      lab: getMinForCat('lab-engineering-gear')
+    };
+  }, [activeScopedProducts]);
+
   // Dynamic filtering & deterministic sorting over complete visible pool before pagination
   const filteredProducts = useMemo(() => {
     const filtered = filterListings(activeScopedProducts, {
@@ -600,7 +647,7 @@ export default function Dashboard({ onGoToLogin }) {
       />
 
       {/* Main Dashboard Body */}
-      <main className="container-fluid px-lg-5 py-4">
+      <main id="main-content" tabIndex={-1} className="container-fluid px-lg-5 py-4">
         {/* Welcome Banner */}
         <div className="d-flex justify-content-between align-items-end mb-4 flex-wrap gap-2">
           <div>
@@ -608,9 +655,9 @@ export default function Dashboard({ onGoToLogin }) {
               <span className="material-symbols-outlined" style={{ fontSize: '16px', color: 'var(--unimart-maroon)' }}>verified</span>
               <span>Chitkara Campus Student Exchange</span>
             </div>
-            <h2 className="fw-bolder mb-1" style={{ letterSpacing: '-0.025em' }}>
+            <h1 className="fw-bolder mb-1 fs-2" style={{ letterSpacing: '-0.025em' }}>
               {user ? `Hi ${user.name ? user.name.split(' ')[0] : 'there'}!` : 'Hi Guest!'} What are you looking for today?
-            </h2>
+            </h1>
             <p className="text-muted mb-0">
               Explore pre-owned textbooks, handmade crafts, campus tech tools, and student-crafted products.
             </p>
@@ -630,7 +677,11 @@ export default function Dashboard({ onGoToLogin }) {
             icon="menu_book"
             tagName="Books & Notes"
             serifTitle="Pre-owned books"
-            subtitle="Course textbooks & verified notes starting at just ₹250"
+            subtitle={
+              spotlightPrices.books !== null
+                ? `Course textbooks & verified notes from ${formatListingPrice(spotlightPrices.books)}`
+                : 'Course textbooks & verified student notes across departments'
+            }
             collectionLabel="Academic Collection"
             artIcon="📚"
             selectedCategory={selectedCategory}
@@ -643,7 +694,11 @@ export default function Dashboard({ onGoToLogin }) {
             icon="palette"
             tagName="Handmade & Art"
             serifTitle="Best of student art"
-            subtitle="Canvases, Posters, Crochet & Tote bags from ₹199"
+            subtitle={
+              spotlightPrices.art !== null
+                ? `Canvases, Posters, Crochet & Tote bags from ${formatListingPrice(spotlightPrices.art)}`
+                : 'Canvases, Posters, Crochet & Student-crafted pieces'
+            }
             collectionLabel="Art Collections"
             artIcon="🎨"
             selectedCategory={selectedCategory}
@@ -656,7 +711,11 @@ export default function Dashboard({ onGoToLogin }) {
             icon="precision_manufacturing"
             tagName="Lab & Engineering"
             serifTitle="Tech & Engineering tools"
-            subtitle="Calculators, robotics kits & lab equipment from ₹450"
+            subtitle={
+              spotlightPrices.lab !== null
+                ? `Calculators, robotics kits & lab gear from ${formatListingPrice(spotlightPrices.lab)}`
+                : 'Calculators, robotics kits & verified lab equipment'
+            }
             collectionLabel="Lab & Tech Collection"
             artIcon="⚙️"
             selectedCategory={selectedCategory}

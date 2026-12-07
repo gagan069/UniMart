@@ -8,15 +8,15 @@ Follow this step-by-step script for a smooth, deterministic viva/project evaluat
 
 1. Run the application cleanly:
    ```bash
-   npm run build
+   npx vite build --mode demo
    npm run preview
    ```
-   *(Or `npm run dev` on `http://localhost:5173` — both work identically.)*
+   *(Use `--mode demo` to enable `?as=` account switching, demo quick-fill buttons, simulated OTP preview, and `Reset demo data`. Ordinary `npm run build` disables all demo shortcuts cleanly.)*
 2. **Reset Demo Data First**:
-   - Open `/?as=admin` in Chrome/Edge -> open **Review center** (`/admin`) -> click **Reset demo data** -> **Reset Everything**, OR run `localStorage.clear()` and refresh `/` so all 8 seeded campus items and clean demo accounts are loaded.
-3. Keep the Demo Credentials handy (or use the quick-fill buttons on `/login`):
+   - In demo mode (`--mode demo`), open `/?as=admin` -> open **Review center** (`/admin`) -> click **Reset demo data** -> **Reset Everything**, OR run `localStorage.clear()` and refresh `/` so all 8 seeded campus items and clean demo accounts are loaded.
+3. Keep the Demo Credentials handy (or use the quick-fill buttons on `/login` in demo mode):
    - **Student A (Seller)**: `satkar0696.becse25@chitkara.edu.in` / `student123`
-   - **Student B (Buyer)**: `priya1042.becse25@chitkara.edu.in` / `student123`
+   - **Student B (Buyer)**: `priya.k@chitkara.edu.in` / `student123`
    - **Campus Admin**: `admin@chitkara.edu.in` / `Unimart@123`
 
 ---
@@ -49,8 +49,8 @@ Follow this step-by-step script for a smooth, deterministic viva/project evaluat
 4. Open `/saved` -> show persisted Saved listing -> click **View in Cart / Review Campus Meetup Plan** (`MeetupReviewModal`) -> click **Open Chat & Draft Message to Satkar Singh** -> send a sample meetup inquiry inside `ChatModal` (explaining this prototype stores per-account threads locally).
 
 ### Minute 5:45 – 7:15 | Staged Live-Edit Diff, Sold Lifecycle & Reconciliation
-1. *(Optional if time permits)* Switch to **Student A**, click **Edit Listing**, lower price from `₹550` to `₹490`, and save -> show `"Pending Edit"` badge while catalog keeps old live copy safely intact.
-2. Switch to **Admin** -> show **View changes** inline diff table (`₹550 -> ₹490`) -> **Approve** -> switch back to **Student B** to show updated `₹490` price propagated in Cart & `/saved` plus notification badge.
+1. *(Optional if time permits)* Switch to **Student A**, click **Edit Listing**, lower price from `₹550` to `₹490`, and save -> demonstrate that price-only changes apply live immediately (**Auto-Accepted • Live in Marketplace**) while notifying/updating Student B's Cart & `/saved` price.
+2. *(Optional non-price edit diff)* Next, update the **title or description** -> show `"Edit pending review"` badge while the live catalog keeps the previously approved copy safely intact. Switch to **Admin** -> show **View changes** inline diff table -> **Approve** -> confirm updated content is live.
 3. Switch to **Student A**, open listing -> click **Mark as Sold** -> point out item leaves public search while owner sees `"Mark as Available"` relist control and buyer receives automatic `/saved` + Cart unavailability reconciliation notice.
 
 ---

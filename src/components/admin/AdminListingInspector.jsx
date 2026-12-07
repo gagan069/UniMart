@@ -8,7 +8,7 @@ import {
   isBooksCategory,
   resolveListingSellerMeta
 } from '../../lib/adminReviewUtils.js';
-import { CATEGORY_THEME_MAP, resolveCategoryId } from '../../lib/constants.js';
+import { CATEGORY_THEME_MAP, resolveCategoryId, formatListingPrice } from '../../lib/constants.js';
 
 export default function AdminListingInspector({
   item,
@@ -153,7 +153,7 @@ export default function AdminListingInspector({
           </div>
 
           {photos.length > 1 && (
-            <div className="adm-inspector-thumbs" role="list" aria-label="Listing thumbnails">
+            <div className="adm-inspector-thumbs" role="group" aria-label="Listing thumbnails">
               {photos.map((url, idx) => (
                 <button
                   key={`${url}-${idx}`}
@@ -182,7 +182,7 @@ export default function AdminListingInspector({
             <span className="adm-field-label">Listed price</span>
             <div className="adm-price-display">
               <span className="adm-price-main">
-                {Number(item.price) === 0 ? 'Free' : `₹${Number(item.price || 0).toLocaleString('en-IN')}`}
+                {formatListingPrice(item.price)}
               </span>
               {item.origPrice && Number(item.origPrice) > Number(item.price) && (
                 <span className="adm-price-orig">₹{Number(item.origPrice).toLocaleString('en-IN')}</span>

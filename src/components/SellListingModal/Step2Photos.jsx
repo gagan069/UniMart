@@ -1,5 +1,6 @@
 import React from 'react';
 import ListingImage from '../ListingImage.jsx';
+import { formatListingPrice } from '../../lib/constants.js';
 import imgCalcBook from '../../assets/products/calculus.jpg';
 import imgMatchaMug from '../../assets/products/matcha_mug.jpg';
 import imgGraphCalc from '../../assets/products/graphing_calc.jpg';
@@ -37,7 +38,7 @@ export default function Step2Photos({
                 {selectedCategoryObj?.name || 'Category'}
               </span>
               <span>•</span>
-              <span className="fw-bold text-success">₹{Number(formData.price || 0).toLocaleString('en-IN')}</span>
+              <span className="fw-bold text-success">{formatListingPrice(formData.price)}</span>
               <span>•</span>
               <span>{formData.condition}</span>
               <span>•</span>
@@ -70,8 +71,9 @@ export default function Step2Photos({
             onChange={(e) => handlePhotoFiles(e.target.files)}
           />
 
-          <div
-            className={`unimart-photo-dropzone ${isDragging ? 'dragging' : ''}`}
+          <button
+            type="button"
+            className={`unimart-photo-dropzone w-100 text-center ${isDragging ? 'dragging' : ''}`}
             onClick={() => fileInputRef.current && fileInputRef.current.click()}
             onDragOver={(e) => {
               e.preventDefault();
@@ -86,6 +88,7 @@ export default function Step2Photos({
               setIsDragging(false);
               handlePhotoFiles(e.dataTransfer.files);
             }}
+            aria-label="Upload listing photos by browsing or dropping image files"
           >
             <div className="unimart-dropzone-icon-wrap mb-2">
               <span className="material-symbols-outlined" style={{ fontSize: '36px' }}>
@@ -98,7 +101,7 @@ export default function Step2Photos({
             <div className="text-muted" style={{ fontSize: '0.75rem' }}>
               Supports JPG, PNG, WebP (Max 15MB each, auto-compressed, up to 4 photos)
             </div>
-          </div>
+          </button>
 
           {formErrors.photos && (
             <div className="invalid-feedback d-block text-danger small mt-1" role="alert">

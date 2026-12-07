@@ -11,7 +11,8 @@ import {
   CATEGORY_THEME_MAP,
   resolveCategoryId,
   getDisplaySellerName,
-  isUserListingOwner
+  isUserListingOwner,
+  formatListingPrice
 } from '../lib/constants.js';
 import {
   canViewListingDetails,
@@ -160,6 +161,13 @@ export default function ListingDetailsPage() {
     if (closeChat) closeChat();
     navigate('/login');
   };
+
+  useEffect(() => {
+    document.title = item ? `${item.title} | UNIMART` : 'Listing Details | UNIMART';
+    return () => {
+      document.title = 'UNIMART | College Campus Marketplace';
+    };
+  }, [item]);
 
   const handleBackToMarketplace = () => {
     navigate(backTarget);
@@ -431,7 +439,7 @@ export default function ListingDetailsPage() {
         hideMobileBottomNav={isAllowed && !canOwnerManage}
       />
 
-      <main className="container-fluid px-lg-5 py-4 unimart-detail-main">
+      <main id="main-content" tabIndex={-1} className="container-fluid px-lg-5 py-4 unimart-detail-main">
         <div className="unimart-detail-container">
           <ToastAlert toast={adminAlert} onClose={hideAdminAlert} />
 
@@ -619,7 +627,7 @@ export default function ListingDetailsPage() {
                     <div className="unimart-detail-price-block">
                       <div className="d-flex align-items-baseline flex-wrap gap-2">
                         <span className="unimart-detail-price">
-                          {item.price === 0 ? 'Free' : `₹${Number(item.price || 0).toLocaleString('en-IN')}`}
+                          {formatListingPrice(item.price)}
                         </span>
                         {savings.amount > 0 && (
                           <span className="unimart-detail-orig-price">
@@ -638,16 +646,18 @@ export default function ListingDetailsPage() {
                     <div className={canOwnerManage ? 'unimart-detail-actions mt-3' : 'unimart-detail-actions mt-3 d-none d-md-block'}>
                       {canOwnerManage ? (
                         <div className="d-flex flex-wrap gap-2">
-                          <button
-                            type="button"
-                            className="btn btn-outline-secondary rounded-pill px-3 py-2 fw-semibold d-inline-flex align-items-center gap-2 flex-fill justify-content-center"
-                            onClick={handleToggleSoldClick}
-                          >
-                            <span className="material-symbols-outlined" style={{ fontSize: '18px' }}>
-                              {isSold ? 'published_with_changes' : 'sell'}
-                            </span>
-                            <span>{isSold ? 'Mark as Available' : 'Mark as Sold'}</span>
-                          </button>
+                          {(item.status === 'approved' || item.status === 'sold') && (
+                            <button
+                              type="button"
+                              className="btn btn-outline-secondary rounded-pill px-3 py-2 fw-semibold d-inline-flex align-items-center gap-2 flex-fill justify-content-center"
+                              onClick={handleToggleSoldClick}
+                            >
+                              <span className="material-symbols-outlined" style={{ fontSize: '18px' }}>
+                                {isSold ? 'published_with_changes' : 'sell'}
+                              </span>
+                              <span>{isSold ? 'Mark as Available' : 'Mark as Sold'}</span>
+                            </button>
+                          )}
                           <button
                             type="button"
                             className="btn btn-outline-primary rounded-pill px-3 py-2 fw-semibold d-inline-flex align-items-center gap-2 flex-fill justify-content-center"
@@ -776,7 +786,7 @@ export default function ListingDetailsPage() {
         <div className="unimart-detail-mobile-sticky-bar d-md-none" role="region" aria-label="Listing quick actions">
           <div className="min-w-0">
             <div className="unimart-mobile-sticky-price">
-              {item.price === 0 ? 'Free' : `₹${Number(item.price || 0).toLocaleString('en-IN')}`}
+              {formatListingPrice(item.price)}
             </div>
             <div className="text-muted text-truncate" style={{ fontSize: '0.72rem' }}>
               {meetupSpot || (catObj?.name || item.category)}

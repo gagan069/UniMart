@@ -69,3 +69,15 @@ export const getDisplaySellerName = (item, currentUser) => {
   const isOwner = isUserListingOwner(item, currentUser);
   return isOwner ? `${baseName} (You)` : baseName;
 };
+
+export const hasValidListingPrice = (price) => {
+  if (price === null || price === undefined || price === '') return false;
+  const num = Number(price);
+  return Number.isFinite(num) && num >= 0;
+};
+
+export const formatListingPrice = (price, fallback = 'Price unavailable') => {
+  if (!hasValidListingPrice(price)) return fallback;
+  const num = Number(price);
+  return num === 0 ? 'Free' : `₹${num.toLocaleString('en-IN')}`;
+};

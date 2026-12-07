@@ -3,7 +3,7 @@ import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useSelector } from 'react-redux';
 import { canManageListing, isAdmin as checkIsAdmin } from '../lib/permissions.js';
 import { categories } from '../lib/categories.js';
-import { CATEGORY_THEME_MAP, resolveCategoryId, getDisplaySellerName, isUserListingOwner } from '../lib/constants.js';
+import { CATEGORY_THEME_MAP, resolveCategoryId, getDisplaySellerName, isUserListingOwner, formatListingPrice, hasValidListingPrice } from '../lib/constants.js';
 import { selectIsWishlisted, selectWishlistPendingIds } from '../store/selectors.js';
 import ListingImage from './ListingImage.jsx';
 
@@ -26,11 +26,13 @@ const ListingCard = memo(function ListingCard({
 }) {
   const navigate = useNavigate();
   const location = useLocation();
-  const hasDiscount = typeof item.origPrice === 'number' && !isNaN(item.origPrice) && item.origPrice > item.price;
-  const discountPct = hasDiscount ? Math.round(((item.origPrice - item.price) / item.origPrice) * 100) : 0;
+  const validPrice = hasValidListingPrice(item.price);
+  const validOrig = hasValidListingPrice(item.origPrice);
+  const hasDiscount = validPrice && validOrig && Number(item.origPrice) > Number(item.price);
+  const discountPct = hasDiscount ? Math.round(((Number(item.origPrice) - Number(item.price)) / Number(item.origPrice)) * 100) : 0;
   const photosList = item.photos && item.photos.length > 0 ? item.photos : (item.image ? [item.image] : []);
   const activePhotoIdx = photoIndex || 0;
-  const currentImg = photosList[activePhotoIdx] || item.image;
+  const currentImg = activePhotoIdx === 0 ? (item.thumb || photosList[0] || item.image) : (photosList[activePhotoIdx] || item.image);
   const hasMultiplePhotos = photosList.length > 1;
   const itemCatId = item.category_id || resolveCategoryId(item);
   const themeClass = CATEGORY_THEME_MAP[itemCatId] || item.categoryTheme || 'theme-academic';
@@ -241,7 +243,7 @@ const ListingCard = memo(function ListingCard({
             <div className="unimart-price-row mt-auto pt-2">
               <div className="d-flex align-items-baseline gap-2 flex-wrap">
                 <span className="unimart-current-price">
-                  {item.price === 0 ? 'Free' : `₹${item.price.toLocaleString('en-IN')}`}
+                  {formatListingPrice(item.price)}
                 </span>
                 {hasDiscount && (
                   <span className="unimart-orig-price">₹{item.origPrice.toLocaleString('en-IN')}</span>
@@ -259,17 +261,19 @@ const ListingCard = memo(function ListingCard({
               {/* Only inside "My Listings" tab, show Mark as Sold, Edit, and Delete */}
               {catalogTab === 'my' && canManageListing(user, item) && !checkIsAdmin(user) ? (
                 <div className="d-flex align-items-center gap-1 unimart-my-card-actions">
-                  <button
-                    type="button"
-                    className={`unimart-card-icon-btn ${item.status === 'sold' ? 'unimart-btn-available' : 'unimart-btn-sold'}`}
-                    title={item.status === 'sold' ? "Mark as Available" : "Mark as Sold"}
-                    onClick={(e) => onToggleSoldClick && onToggleSoldClick(e, item)}
-                    aria-label={item.status === 'sold' ? `Mark ${item.title} as Available` : `Mark ${item.title} as Sold`}
-                  >
-                    <span className="material-symbols-outlined" style={{ fontSize: '17px' }}>
-                      {item.status === 'sold' ? 'published_with_changes' : 'sell'}
-                    </span>
-                  </button>
+                  {(item.status === 'approved' || item.status === 'sold') && (
+                    <button
+                      type="button"
+                      className={`unimart-card-icon-btn ${item.status === 'sold' ? 'unimart-btn-available' : 'unimart-btn-sold'}`}
+                      title={item.status === 'sold' ? "Mark as Available" : "Mark as Sold"}
+                      onClick={(e) => onToggleSoldClick && onToggleSoldClick(e, item)}
+                      aria-label={item.status === 'sold' ? `Mark ${item.title} as Available` : `Mark ${item.title} as Sold`}
+                    >
+                      <span className="material-symbols-outlined" style={{ fontSize: '17px' }}>
+                        {item.status === 'sold' ? 'published_with_changes' : 'sell'}
+                      </span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     className="unimart-card-icon-btn unimart-btn-edit"
@@ -344,7 +348,7 @@ const ListingCard = memo(function ListingCard({
           </p>
           <div className="unimart-expanded-price-row">
             <span className="unimart-expanded-price">
-              {item.price === 0 ? 'Free' : `₹${item.price.toLocaleString('en-IN')}`}
+              {formatListingPrice(item.price)}
             </span>
             <span className="unimart-expanded-location">
               <span className="material-symbols-outlined" style={{ fontSize: '14px' }}>location_on</span>
@@ -354,17 +358,19 @@ const ListingCard = memo(function ListingCard({
           <div className="unimart-expanded-actions">
             {catalogTab === 'my' && canManageListing(user, item) && !checkIsAdmin(user) ? (
               <>
-                <button
-                  type="button"
-                  className="unimart-btn-secondary"
-                  onClick={(e) => onToggleSoldClick && onToggleSoldClick(e, item)}
-                  title={item.status === 'sold' ? "Mark as Available" : "Mark as Sold"}
-                >
-                  <span className="material-symbols-outlined" style={{ fontSize: '18px' }}>
-                    {item.status === 'sold' ? 'published_with_changes' : 'sell'}
-                  </span>
-                  {item.status === 'sold' ? 'Available' : 'Mark Sold'}
-                </button>
+                {(item.status === 'approved' || item.status === 'sold') && (
+                  <button
+                    type="button"
+                    className="unimart-btn-secondary"
+                    onClick={(e) => onToggleSoldClick && onToggleSoldClick(e, item)}
+                    title={item.status === 'sold' ? "Mark as Available" : "Mark as Sold"}
+                  >
+                    <span className="material-symbols-outlined" style={{ fontSize: '18px' }}>
+                      {item.status === 'sold' ? 'published_with_changes' : 'sell'}
+                    </span>
+                    {item.status === 'sold' ? 'Available' : 'Mark Sold'}
+                  </button>
+                )}
                 <button
                   type="button"
                   className="unimart-btn-secondary"

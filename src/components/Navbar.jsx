@@ -6,6 +6,7 @@ import { selectWishlistCount } from '../store/selectors.js';
 import { useChat } from '../context/chatContextState.js';
 import { useCart } from '../context/cartContextState.js';
 import { formatNotificationTime } from '../lib/accountStorage.js';
+import { formatListingPrice } from '../lib/constants.js';
 import { useSearchAutocomplete } from '../hooks/useSearchAutocomplete.js';
 import SearchSuggestions from './SearchSuggestions.jsx';
 import ListingImage from './ListingImage.jsx';
@@ -164,24 +165,25 @@ const Navbar = memo(function Navbar({
 
   return (
     <>
+    <a href="#main-content" className="unimart-skip-link">Skip to main content</a>
     <nav className="unimart-dash-nav">
       <div className="d-flex align-items-center justify-content-between gap-2 gap-lg-3" style={{ minWidth: 0 }}>
         {/* Brand Logo */}
         <div className="d-flex align-items-center gap-2 gap-xl-3 flex-shrink-0">
           <div
             className="unimart-logo-group"
-            onClick={handleGoToLogin}
+            onClick={() => (navigate ? navigate('/') : window.location.assign('/'))}
             onKeyDown={(e) => {
               if (e.key === 'Enter' || e.key === ' ') {
                 e.preventDefault();
-                if (handleGoToLogin) handleGoToLogin();
+                if (navigate) navigate('/');
               }
             }}
             role="button"
             tabIndex={0}
             style={{ cursor: 'pointer' }}
-            title="Return to UNIMART Landing Page"
-            aria-label="Return to UNIMART Landing Page"
+            title="Go to UNIMART Marketplace Home"
+            aria-label="Go to UNIMART Marketplace Home"
           >
             <div className="unimart-logo-badge">
               <span className="material-symbols-outlined">local_mall</span>
@@ -189,15 +191,17 @@ const Navbar = memo(function Navbar({
             <span>UNIMART</span>
           </div>
 
-          <button
-            type="button"
-            className="btn btn-sm btn-light border rounded-pill d-none d-xl-inline-flex align-items-center gap-1 text-muted text-nowrap flex-shrink-0"
-            onClick={handleGoToLogin}
-            title="Return to Landing Page"
-          >
-            <span className="material-symbols-outlined" style={{ fontSize: '16px' }}>logout</span>
-            <span style={{ fontSize: '0.8rem' }}>Landing Page</span>
-          </button>
+          {!user && (
+            <button
+              type="button"
+              className="btn btn-sm btn-light border rounded-pill d-none d-xl-inline-flex align-items-center gap-1 text-muted text-nowrap flex-shrink-0"
+              onClick={handleGoToLogin}
+              title="Sign in with Chitkara credentials"
+            >
+              <span className="material-symbols-outlined" style={{ fontSize: '16px' }}>login</span>
+              <span style={{ fontSize: '0.8rem' }}>Sign In</span>
+            </button>
+          )}
         </div>
 
         {/* Dynamic & Interactive Search Bar (Desktop) */}
@@ -216,6 +220,7 @@ const Navbar = memo(function Navbar({
             </span>
             <input
               type="text"
+              role="combobox"
               placeholder="Search books, crafts, lab gear..."
               className="unimart-search-input"
               value={searchQuery}
@@ -226,6 +231,11 @@ const Navbar = memo(function Navbar({
               aria-autocomplete="list"
               aria-expanded={isSuggestionsOpen}
               aria-controls="desktop-search-suggestions"
+              aria-activedescendant={
+                isSuggestionsOpen && suggestionActiveIdx >= 0
+                  ? `desktop-search-suggestions-opt-${suggestionActiveIdx}`
+                  : undefined
+              }
             />
 
             {searchQuery && (
@@ -250,7 +260,6 @@ const Navbar = memo(function Navbar({
               value={selectedCategory}
               onChange={(e) => {
                 if (setSelectedCategory) setSelectedCategory(e.target.value);
-                if (onSearchSubmit) onSearchSubmit(searchQuery);
               }}
               title="Filter by category"
               aria-label="Filter by category"
@@ -534,7 +543,7 @@ const Navbar = memo(function Navbar({
                             </Link>
                             <div className="text-muted small text-truncate" style={{ fontSize: '0.72rem' }}>
                               <strong style={{ color: 'var(--unimart-maroon)' }}>
-                                {item.price === 0 ? 'Free' : `₹${Number(item.price || 0).toLocaleString('en-IN')}`}
+                                {formatListingPrice(item.price)}
                               </strong>
                               {item.seller ? ` • ${item.seller}` : ''}
                             </div>
