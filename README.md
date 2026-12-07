@@ -2,7 +2,7 @@
 
 A peer-to-peer campus marketplace web application built for **Chitkara University** students and campus administrators. UniMart supports browsing pre-owned textbooks, lab tools, electronics, dorm essentials, and student-made crafts, paired with an admin moderation workflow (`Pending` -> `Approved` / `Rejected`, staged live-edit diffs, and `Sold` lifecycle reconciliation).
 
-> **Prototype Note:** This repository is the standalone React frontend backed by a simulated localStorage REST API (`src/api/`). It requires no running database or external server to build, demo, or evaluate.
+> **Full-Stack M3 Status:** UniMart now connects genuine Java (`HttpServer`) + MySQL 8.0 (`JDBC`) authentication in standard builds (`npm run build` / `npm run dev`), while preserving an isolated `localStorage` **Demo Mode** (`npx vite build --mode demo` / `VITE_DEMO_MODE=true`). Marketplace listings, moderation queues, cart, and peer chat remain on browser-local persistence ahead of **M4–M6**.
 
 ---
 
@@ -16,8 +16,8 @@ A peer-to-peer campus marketplace web application built for **Chitkara Universit
   - Multi-photo gallery with keyboard-navigable fullscreen lightbox, fallback states for broken images, meetup details, and category-matched related listings.
   - Owner action bar (`Mark as Sold` / `Mark as Available`, `Edit Listing`, `Delete Listing`) and guest/student actions (`Save`, `Add to Cart`, `Message Seller`).
 - **Authentication & Role Access (`/login`, `/register`)**:
-  - Email/password login and persistent local account registration restricted to `@chitkara.edu.in` domain rules (`unimart_db_users_v6`).
-  - When built in demo mode (`VITE_DEMO_MODE=true` / `npx vite build --mode demo`), includes demo quick-fill buttons (`Admin`, `Satkar Singh`, `Priya K.`), simulated OTP preview, `?as=admin|satkar|priya|guest|<id>` URL switcher, and Admin `Reset demo data`. Standard `npm run build` disables demo shortcuts. Optional Google Identity SSO (`VITE_GOOGLE_CLIENT_ID`) is restricted to `@chitkara.edu.in` accounts.
+  - **Backend Mode (default `npm run build` / `npm run dev`)**: Genuine Java/MySQL authentication via `/api/auth/*`, `PBKDF2WithHmacSHA256` (`600,000` iterations), opaque `HttpOnly; SameSite=Lax` sessions in MySQL `sessions`, salted OTP verification/recovery challenges in `auth_challenges`, CSRF Origin/header validation, HTTP `429` rate limiting, and zero `mockUsers` or `localStorage` auth fallback. Live email delivery (`SMTP_*`) and server-verified Google OAuth (`GOOGLE_CLIENT_ID`) are disabled honestly (`503`/`501`) until configured.
+  - **Demo Mode (`VITE_DEMO_MODE=true` / `npx vite build --mode demo`)**: Enables offline quick-fill buttons (`Admin`, `Satkar Singh`, `Priya K.`), simulated OTP preview, `?as=admin|satkar|priya|guest|<id>` switcher, and Admin `Reset demo data`.
   - Deferred auth intent persistence (`pendingAuthIntent.js` with 15-minute TTL and sanitized internal return URLs).
 - **Buyer Workflows (`/saved`, Cart Popover, Meetup Plan, Chat)**:
   - Account-isolated Wishlist (`/saved` backed by `wishlistSlice.js`), Shopping Cart with seller grouping, Campus Meetup Review modal (`MeetupReviewModal.jsx`), and editable seller inquiry drafts (`ChatContext` + `ChatModal`).
@@ -122,36 +122,41 @@ npm run preview
 - **Optional Environment Variable**: `VITE_GOOGLE_CLIENT_ID` enables real Google Identity SSO on `/login`. Without it, `/login` cleanly falls back to demo accounts, local student credentials, and OTP flows.
 
 - **Backend & Persistence**:
-  - **Current Frontend Demo Mode (`src/api/`)**: Active UI still runs cleanly offline using `localStorage` persistence with in-memory fallback (`memoryStore`) and ~300ms simulated latency.
-  - **New Java Backend & MySQL Foundation (`backend/`, `database/`) — M2**: JDK 21-targeted `com.sun.net.httpserver.HttpServer` + Maven Wrapper + MySQL Connector/J 8.4.0 providing `GET /api/health`, `GET /api/ready`, versioned SQL schema (`V001__foundation.sql`), and Vite `/api` proxying (`vite.config.js`). Marketplace CRUD, authentication, and messaging remain on demo mode until **M3–M6**.
+  - **Java Backend & MySQL (`backend/`, `database/`) — M2 & M3**: JDK 21-targeted `com.sun.net.httpserver.HttpServer` + Maven Wrapper + MySQL Connector/J 8.4.0 providing `GET /api/health`, `GET /api/ready`, genuine M3 authentication endpoints (`/api/auth/*`, `/api/admin/status`), versioned SQL migrations (`V001__foundation.sql`, `V002__authentication.sql`), local admin provisioning CLI (`AdminProvisionCli`), and Vite `/api` proxying (`vite.config.js`).
+  - **M4–M6 Boundary**: Marketplace CRUD, photo storage, moderation state, wishlists, cart/meetups, and cross-user chat remain browser-local (`src/api/`, `ChatContext.jsx`) until **M4–M6**.
 
 ---
 
-## Java Backend & MySQL Foundation (M2)
+## Java Backend & Authentication Foundation (M2 + M3)
 
 - **Prerequisites**: JDK 21+ (verified with JDK `26.0.1` targeting `--release 21`), MySQL Server `8.0+`, Node.js `20+`.
-- **Database Setup & Migrations**: See [database/README.md](file:///c:/Users/thesa/Desktop/UNIMART/UniMart/database/README.md) (`V001__foundation.sql` creates `schema_migrations` and `users`).
-- **Backend Guide & Endpoints**: See [backend/README.md](file:///c:/Users/thesa/Desktop/UNIMART/UniMart/backend/README.md) (`GET /api/health`, `GET /api/ready`).
-- **Configuration**: Copy [backend/.env.example](file:///c:/Users/thesa/Desktop/UNIMART/UniMart/backend/.env.example) to gitignored `backend/.env` or export `APP_HOST`, `APP_PORT`, `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD`.
+- **Database Setup & Migrations**: See [database/README.md](file:///c:/Users/thesa/Desktop/UNIMART/UniMart/database/README.md) (`V001__foundation.sql` and `V002__authentication.sql`).
+- **Backend & Security Architecture**: See [backend/README.md](file:///c:/Users/thesa/Desktop/UNIMART/UniMart/backend/README.md) and [docs/AUTHENTICATION_ARCHITECTURE.md](file:///c:/Users/thesa/Desktop/UNIMART/UniMart/docs/AUTHENTICATION_ARCHITECTURE.md).
+- **Configuration**: Copy [backend/.env.example](file:///c:/Users/thesa/Desktop/UNIMART/UniMart/backend/.env.example) to gitignored `backend/.env` or export `APP_HOST`, `APP_PORT`, `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD`, optional `SMTP_*` and `GOOGLE_CLIENT_ID`.
 - **One-Step Windows Launcher**:
   ```powershell
   .\start-unimart.bat
   ```
-- **Manual Backend Commands**:
+- **Manual Backend & Icon Optimization Commands**:
   ```powershell
+  # Regenerate subsetted Material Symbols WOFF2 (~11 KB vs 4.03 MB)
+  npm run build:icons
+
   cd backend
   $env:JAVA_HOME = "C:\Program Files\Java\jdk-26.0.1"
-  .\mvnw.cmd test
+  .\mvnw.cmd test "-Dunimart.test.db.enabled=true" "-Dunimart.test.db.name=unimart_test"
   .\mvnw.cmd package
   java -jar target\unimart-backend-0.1.0-SNAPSHOT.jar
   ```
+- **Local Admin Provisioning**: See [backend/README.md](file:///c:/Users/thesa/Desktop/UNIMART/UniMart/backend/README.md) for `AdminProvisionCli`.
 - **Vite Proxy**: `vite.config.js` forwards same-origin `/api/*` requests during both `npm run dev` and `npm run preview` to `http://127.0.0.1:8080` (override with `VITE_API_PROXY_TARGET`).
 
 ---
 
 ## Troubleshooting & Limitations
 
-- **Database Connection Failures (`/api/ready` returns HTTP `503`)**: Ensure MySQL 8.0 is running on `127.0.0.1:3306`, verify `backend/.env` credentials, and apply [V001__foundation.sql](file:///c:/Users/thesa/Desktop/UNIMART/UniMart/database/migrations/V001__foundation.sql) using [database/README.md](file:///c:/Users/thesa/Desktop/UNIMART/UniMart/database/README.md).
+- **Database Connection Failures (`/api/ready` returns HTTP `503`)**: Ensure MySQL 8.0 is running on `127.0.0.1:3306`, verify `backend/.env` credentials, and apply `V001__foundation.sql` + `V002__authentication.sql` using [database/README.md](file:///c:/Users/thesa/Desktop/UNIMART/UniMart/database/README.md).
+- **Email Delivery / Google Sign-In Unconfigured Locally**: Without `SMTP_*` variables or `GOOGLE_CLIENT_ID` configured on the Java server, email verification resends, password reset email sends, and Google Sign-In return honest `503`/`501` unconfigured errors rather than simulating success.
 - **Stale Vite Dev Cache After Branch Switches**: If the dev server shows an outdated bundle or lazy-import error after pulling changes, stop Vite, delete `node_modules/.vite`, and run `npm run dev -- --force`.
-- **Single-Browser Local Persistence (Current Demo Mode)**: Demo listings, newly registered users, saved items, cart items, notifications, and chat messages still live in browser `localStorage` until **M3–M6** wire authentication, listings, and persistent messaging to Java + MySQL.
-- **Uni-Gram Boundary**: Native UniMart messaging is being built directly inside UniMart (`M3–M6`); no external Uni-Gram server is integrated.
+- **M4–M6 Marketplace & Messaging Scope**: Listings, moderation queues, wishlists, cart items, and peer chat messages remain browser-local until **M4–M6** wire marketplace CRUD and native messaging to Java + MySQL.
+- **Uni-Gram Boundary**: Native UniMart messaging is being built directly inside UniMart (`M5–M6`); no external Uni-Gram server is integrated.

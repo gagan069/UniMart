@@ -8,7 +8,7 @@ import { ThemeProvider } from './context/ThemeContext.jsx'
 import { ChatProvider } from './context/ChatContext.jsx'
 import { CartProvider } from './context/CartContext.jsx'
 import 'bootstrap/dist/css/bootstrap.min.css'
-import 'material-symbols/outlined.css'
+import './assets/fonts/material-symbols-outlined.css'
 import './index.css'
 import App from './App.jsx'
 

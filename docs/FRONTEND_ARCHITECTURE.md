@@ -7,11 +7,11 @@
 - **State Management**:
   - **Redux Toolkit (`src/store/`)**: Marketplace catalog (`listingsSlice.js`), saved wishlist (`wishlistSlice.js`), and memoized role/owner selectors (`selectors.js` using `createSelector`).
   - **Context API (`src/context/`)**:
-    - `AuthContext` (`authContextState.js`): Active session identity, RBAC role helpers (`isAdmin`, `isGuest`), `?as=` deep-link session seeding, credential login/register, and sign-out.
+    - `AuthContext` (`authContextState.js`): Server-authoritative session hydration (`GET /api/auth/session` with `loading`/`authenticated`/`unauthenticated`/`unavailable` states, `BroadcastChannel` + storage-ping cross-tab logout/login sync) in ordinary builds, and `?as=` demo switcher / simulated login ONLY when `VITE_DEMO_MODE=true`.
     - `ThemeContext` (`themeContextState.js`): Light/dark `data-theme` persistence (`unimart-theme`).
-    - `CartContext` (`cartContextState.js`): Account-isolated campus cart items, `MeetupReviewModal` state, listing-change reconciliation notices, and account-specific notifications (`accountStorage.js`).
-    - `ChatContext` (`chatContextState.js`): Account-isolated peer-to-peer chat threads and per-listing editable inquiry drafts.
-- **Styling**: Tokenized CSS design system (`src/index.css`, `src/Dashboard.css`, route-scoped CSS loaded only with lazy routes; `.material-symbols-outlined` bounded to `1em × 1em` to prevent unstyled ligature text overflow).
+    - `CartContext` (`cartContextState.js`): Mode-scoped, account-isolated campus cart items (`demo_<id>` vs `backend_<id>`), `MeetupReviewModal` state, listing-change reconciliation notices, and account-specific notifications (`accountStorage.js`).
+    - `ChatContext` (`chatContextState.js`): Mode-scoped, account-isolated peer-to-peer chat threads and per-listing editable inquiry drafts.
+- **Styling & Icon Optimization**: Tokenized CSS design system (`src/index.css`, `src/Dashboard.css`, route-scoped CSS loaded only with lazy routes; `.material-symbols-outlined` bounded to `1em × 1em`). Material Symbols Outlined is bundled via a reproducible local ligature subset (`scripts/subset-material-symbols.mjs` -> `src/assets/fonts/material-symbols-outlined-subset.woff2`, shrinking font weight from `4.03 MB` to `10.86 KB`).
 
 ## 2. Performance & Optimization Architecture
 
@@ -71,5 +71,7 @@ Measured on `npm run build` (Vite `v8.2.2`, `135` modules, built in `317ms`) and
 
 ## 6. Backend & Uni-Gram Integration Boundaries
 
-- **Mock API Boundary (`src/api/*`)**: All simulated persistence and latency (`authApi.js`, `listingsApi.js`, `db.js`) sits behind async function signatures returning `{ data }`. Replacing the prototype persistence with a Java / Spring Boot / Express + SQL backend requires updating implementations inside `src/api/*` and storing real JWT/session cookies without rewriting UI components or Redux selectors.
-- **Uni-Gram / Persistent Messaging Separation**: Peer-to-peer chat inside `src/context/ChatContext.jsx` and `src/components/chat/ChatModal.jsx` operates purely on browser-local per-account threads (`unimart_chat_v1_<userId>`) plus deep-linked seller drafts triggered from listing cards, details pages, and `MeetupReviewModal`. Cross-user real-time message delivery, server persistence, and external Uni-Gram synchronization are intentionally out of scope for this frontend prototype phase and are decoupled at the `ChatContext` provider boundary for clean future WebSocket/REST integration.
+- **M3 Authentication Split (`src/api/authApi.js`, `src/context/AuthContext.jsx`, `LoginPage.jsx`)**:
+  - In **Backend Mode (`!IS_DEMO_MODE`)**, `authApi` talks directly to the Java `HttpServer` (`/api/auth/*`) over same-origin Vite proxy with `credentials: 'same-origin'` (`HttpOnly; SameSite=Lax` cookie) and `X-Requested-With: UniMart` CSRF protection. Zero `mockUsers`, `localStorage` session tokens, or `?as=` fallbacks exist in backend flows, and `isUserListingOwner` / `canManageListing` require explicit `backend_<id>` ownership so DB users never inherit seeded demo listings.
+  - In **Demo Mode (`VITE_DEMO_MODE=true`)**, existing `localStorage` simulation (`SEEDED_USERS`, `?as=`, `Reset demo data`) remains intact for offline evaluation and demo regression tests.
+- **M4 Marketplace & M5–M6 Uni-Gram Messaging Boundaries**: Marketplace listings, moderation (`listingsApi.js`), wishlists (`wishlistApi.js`), cart, and per-account peer chat (`ChatContext.jsx`) remain browser-local (`demo_<id>` or `backend_<id>` namespaced) until M4 and M5–M6 move catalog/moderation and real-time messaging onto Java + MySQL. No external Uni-Gram server is integrated.

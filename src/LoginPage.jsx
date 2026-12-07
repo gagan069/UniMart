@@ -90,6 +90,37 @@ export default function LoginPage({
   const [alertInfo, setAlertInfo] = useState(null);
   const [guestNotice, setGuestNotice] = useState(false);
 
+  // ── Backend Email Verification step state ───────────────────────────────────
+  const [verifyState, setVerifyState] = useState(null); // null | { email, emailSent, deliveryStatus, message }
+  const [verifyOtpInputs, setVerifyOtpInputs] = useState(['', '', '', '', '', '']);
+  const [verifyLoading, setVerifyLoading] = useState(false);
+  const [verifyResending, setVerifyResending] = useState(false);
+  const [verifyCooldown, setVerifyCooldown] = useState(0);
+  const [verifyError, setVerifyError] = useState('');
+  const [verifySuccess, setVerifySuccess] = useState('');
+  const verifyOtpRefs = useRef([]);
+
+  const minPasswordLength = IS_DEMO_MODE ? 6 : (auth?.authConfig?.passwordMinLength || 8);
+
+  useEffect(() => {
+    if (verifyCooldown <= 0) return undefined;
+    const id = setTimeout(() => setVerifyCooldown((c) => Math.max(0, c - 1)), 1000);
+    return () => clearTimeout(id);
+  }, [verifyCooldown]);
+
+  const openVerificationView = (emailAddr, { emailSent = false, deliveryStatus = 'required', message = '' } = {}) => {
+    setVerifyState({
+      email: (emailAddr || '').trim().toLowerCase(),
+      emailSent: Boolean(emailSent),
+      deliveryStatus,
+      message
+    });
+    setVerifyOtpInputs(['', '', '', '', '', '']);
+    setVerifyError('');
+    setVerifySuccess('');
+    setVerifyCooldown(emailSent ? 60 : 0);
+  };
+
   // ── Forgot Password flow state ──────────────────────────────────────────────
   // Steps: 'email' → 'otp' → 'reset' → (done, closes modal)
   const [forgotOpen, setForgotOpen] = useState(false);
@@ -149,8 +180,10 @@ export default function LoginPage({
   }, [currentPage, isModalOpen, forgotOpen]);
 
   const openAuth = (mode) => {
+    setVerifyState(null);
     setModalMode(mode);
     setAlertInfo(null);
+    setFieldErrors({});
     setIsModalOpen(true);
   };
 
@@ -178,18 +211,34 @@ export default function LoginPage({
     setSimulatedOtp('');
   };
 
-  // Step 1: Verify email is registered and send OTP (demo simulation only)
+  // Step 1: Verify email and send OTP (backend endpoint or demo simulation)
   const handleForgotEmailSubmit = async (e) => {
     e.preventDefault();
     setForgotError('');
-    if (!IS_DEMO_MODE) {
-      setForgotError(
-        'Live password recovery requires server email verification (scheduled for backend integration). Please use your registered credentials or contact Campus Admin.'
-      );
+    const trimEmail = forgotEmail.trim().toLowerCase();
+    if (!trimEmail) {
+      setForgotError('Please enter your registered college email.');
       return;
     }
-    const trimEmail = forgotEmail.trim().toLowerCase();
-    if (!trimEmail) { setForgotError('Please enter your registered email.'); return; }
+
+    if (!IS_DEMO_MODE) {
+      if (!/^[a-z0-9][a-z0-9._+-]*@chitkara\.edu\.in$/.test(trimEmail)) {
+        setForgotError('Enter a valid Chitkara email address ending in @chitkara.edu.in.');
+        return;
+      }
+      setForgotLoading(true);
+      try {
+        await auth.forgotPassword({ email: trimEmail });
+        setOtpInputs(['', '', '', '', '', '']);
+        setForgotStep('otp');
+      } catch (err) {
+        setForgotError(err?.message || 'Unable to process password reset request right now.');
+      } finally {
+        setForgotLoading(false);
+      }
+      return;
+    }
+
     const user = findUserByEmail(trimEmail);
     if (!user) {
       setForgotError('No account found with this email. Please check and try again.');
@@ -215,9 +264,11 @@ export default function LoginPage({
   // OTP box input handler (auto-focus next box)
   const handleOtpInput = (index, value) => {
     const digit = value.replace(/\D/g, '').slice(-1);
-    const next = [...otpInputs];
-    next[index] = digit;
-    setOtpInputs(next);
+    setOtpInputs((prev) => {
+      const next = [...prev];
+      next[index] = digit;
+      return next;
+    });
     if (digit && index < 5) {
       otpInputRefs.current[index + 1]?.focus();
     }
@@ -244,7 +295,14 @@ export default function LoginPage({
     e.preventDefault();
     setForgotError('');
     const entered = otpInputs.join('');
-    if (entered.length < 6) { setForgotError('Please enter the complete 6-digit OTP.'); return; }
+    if (entered.length < 6) {
+      setForgotError('Please enter the complete 6-digit OTP.');
+      return;
+    }
+    if (!IS_DEMO_MODE) {
+      setForgotStep('reset');
+      return;
+    }
     if (otpExpiry && new Date() > otpExpiry) {
       setForgotError('OTP has expired. Please go back and request a new one.');
       return;
@@ -257,12 +315,40 @@ export default function LoginPage({
   };
 
   // Step 3: Set new password
-  const handleResetPasswordSubmit = (e) => {
+  const handleResetPasswordSubmit = async (e) => {
     e.preventDefault();
     setForgotError('');
     if (!newPassword) { setForgotError('Please enter a new password.'); return; }
-    if (newPassword.length < 6) { setForgotError('Password must be at least 6 characters.'); return; }
+    if (newPassword.trim().length < minPasswordLength) {
+      setForgotError(`Password must contain at least ${minPasswordLength} non-space characters.`);
+      return;
+    }
     if (newPassword !== confirmNewPassword) { setForgotError('Passwords do not match.'); return; }
+
+    if (!IS_DEMO_MODE) {
+      setForgotLoading(true);
+      try {
+        await auth.resetPassword({
+          email: forgotEmail.trim().toLowerCase(),
+          otp: otpInputs.join(''),
+          newPassword
+        });
+        setForgotSuccess('Password reset successful! You can now sign in with your new password.');
+        setTimeout(() => {
+          closeForgotPassword();
+          openAuth('login');
+        }, 1600);
+      } catch (err) {
+        setForgotError(err?.message || 'Unable to reset password.');
+        if (err?.code === 'INVALID_OTP' || err?.code === 'CHALLENGE_EXPIRED' || err?.code === 'CHALLENGE_NOT_FOUND') {
+          setForgotStep('otp');
+        }
+      } finally {
+        setForgotLoading(false);
+      }
+      return;
+    }
+
     setForgotLoading(true);
     setTimeout(() => {
       resetUserPassword(forgotEmail.trim().toLowerCase(), newPassword);
@@ -273,6 +359,98 @@ export default function LoginPage({
         openAuth('login');
       }, 2000);
     }, 600);
+  };
+
+  const handleVerifyOtpInput = (index, value) => {
+    const digit = value.replace(/\D/g, '').slice(-1);
+    setVerifyOtpInputs((prev) => {
+      const next = [...prev];
+      next[index] = digit;
+      return next;
+    });
+    setVerifyError('');
+    if (digit && index < 5) {
+      verifyOtpRefs.current[index + 1]?.focus();
+    }
+  };
+
+  const handleVerifyOtpKeyDown = (index, e) => {
+    if (e.key === 'Backspace' && !verifyOtpInputs[index] && index > 0) {
+      verifyOtpRefs.current[index - 1]?.focus();
+    }
+  };
+
+  const handleVerifyOtpPaste = (e) => {
+    e.preventDefault();
+    const paste = e.clipboardData.getData('text').replace(/\D/g, '').slice(0, 6);
+    const next = [...verifyOtpInputs];
+    paste.split('').forEach((d, i) => { next[i] = d; });
+    setVerifyOtpInputs(next);
+    const nextFocus = Math.min(paste.length, 5);
+    verifyOtpRefs.current[nextFocus]?.focus();
+  };
+
+  const handleVerifyEmailSubmit = async (e) => {
+    e.preventDefault();
+    if (!verifyState?.email) return;
+    setVerifyError('');
+    const code = verifyOtpInputs.join('');
+    if (code.length < 6) {
+      setVerifyError('Please enter the 6-digit verification code.');
+      return;
+    }
+    setVerifyLoading(true);
+    try {
+      const res = await auth.verifyEmail({
+        email: verifyState.email,
+        otp: code,
+        rememberMe
+      });
+      if (res?.alreadyVerified) {
+        setVerifySuccess(res.message || 'Email already verified. Please sign in.');
+        setTimeout(() => {
+          setVerifyState(null);
+          setModalMode('login');
+          setAlertInfo({ type: 'success', message: 'Email verified. Sign in with your password.' });
+        }, 900);
+        return;
+      }
+      setVerifySuccess('Email verified! Redirecting to UniMart...');
+      setTimeout(() => {
+        completeAuthRedirect(res.data);
+      }, 500);
+    } catch (err) {
+      setVerifyError(err?.message || 'Unable to verify email code.');
+    } finally {
+      setVerifyLoading(false);
+    }
+  };
+
+  const handleResendVerification = async () => {
+    if (!verifyState?.email || verifyResending || verifyCooldown > 0) return;
+    setVerifyError('');
+    setVerifyResending(true);
+    try {
+      const res = await auth.resendVerification({ email: verifyState.email });
+      setVerifyState((prev) =>
+        prev
+          ? {
+              ...prev,
+              emailSent: true,
+              deliveryStatus: 'sent',
+              message: res?.message || `Verification code sent to ${prev.email}.`
+            }
+          : prev
+      );
+      setVerifyCooldown(60);
+    } catch (err) {
+      if (err?.retryAfterSeconds) {
+        setVerifyCooldown(err.retryAfterSeconds);
+      }
+      setVerifyError(err?.message || 'Unable to resend verification code.');
+    } finally {
+      setVerifyResending(false);
+    }
   };
   // ─────────────────────────────────────────────────────────────────────────────
 
@@ -318,8 +496,8 @@ export default function LoginPage({
 
     if (!password) {
       errs.password = 'Password is required.';
-    } else if (password.trim().length < 6) {
-      errs.password = 'Password must have at least 6 non-space characters.';
+    } else if (password.trim().length < minPasswordLength) {
+      errs.password = `Password must have at least ${minPasswordLength} non-space characters.`;
     }
 
     if (!confirmPassword) {
@@ -342,6 +520,24 @@ export default function LoginPage({
 
       setIsLoading(true);
       try {
+        if (!IS_DEMO_MODE) {
+          const outcome = await auth.register(
+            {
+              name: fullName.trim(),
+              email: email.trim().toLowerCase(),
+              student_id: studentId.trim(),
+              password
+            },
+            { remember: rememberMe }
+          );
+          openVerificationView(email.trim().toLowerCase(), {
+            emailSent: Boolean(outcome?.verificationEmailSent),
+            deliveryStatus: outcome?.deliveryStatus || 'unknown',
+            message: outcome?.message
+          });
+          return;
+        }
+
         let registeredUser;
         if (auth?.register) {
           registeredUser = await auth.register(
@@ -405,20 +601,30 @@ export default function LoginPage({
 
     setIsLoading(true);
     try {
+      if (!IS_DEMO_MODE) {
+        const sessionUser = await auth.login({ email: trimmedEmail, password }, { remember: rememberMe });
+        setAlertInfo({
+          type: 'success',
+          message: `Welcome back, ${sessionUser.name} (${sessionUser.role.toUpperCase()})! Redirecting...`
+        });
+        setTimeout(() => {
+          completeAuthRedirect(sessionUser);
+        }, 450);
+        return;
+      }
+
       let sessionUser = null;
       if (auth?.login) {
         try {
           sessionUser = await auth.login({ email: trimmedEmail, password }, { remember: rememberMe });
         } catch {
-          if (IS_DEMO_MODE) {
-            const mockMatched = findUserByCredentials(trimmedEmail, password);
-            if (mockMatched) {
-              const { password: _p, password_hash: _ph, ...safeMatched } = mockMatched;
-              sessionUser = await auth.login(safeMatched, { remember: rememberMe });
-            }
+          const mockMatched = findUserByCredentials(trimmedEmail, password);
+          if (mockMatched) {
+            const { password: _p, password_hash: _ph, ...safeMatched } = mockMatched;
+            sessionUser = await auth.login(safeMatched, { remember: rememberMe });
           }
         }
-      } else if (IS_DEMO_MODE) {
+      } else {
         const mockMatched = findUserByCredentials(trimmedEmail, password);
         if (mockMatched) {
           const { password: _p, password_hash: _ph, ...safeMatched } = mockMatched;
@@ -441,6 +647,19 @@ export default function LoginPage({
       setTimeout(() => {
         completeAuthRedirect(sessionUser);
       }, 500);
+    } catch (err) {
+      if (!IS_DEMO_MODE && err?.code === 'EMAIL_NOT_VERIFIED') {
+        openVerificationView(trimmedEmail, {
+          emailSent: false,
+          deliveryStatus: 'required',
+          message: err.message
+        });
+        return;
+      }
+      setAlertInfo({
+        type: 'danger',
+        message: err?.message || 'Unable to sign in right now.'
+      });
     } finally {
       setIsLoading(false);
     }
@@ -510,6 +729,14 @@ export default function LoginPage({
   );
 
   const handleGoogleSignIn = async () => {
+    if (!IS_DEMO_MODE && !auth?.authConfig?.googleAuthConfigured) {
+      setAlertInfo({
+        type: 'info',
+        message: 'Google Sign-In is disabled on this server until GOOGLE_CLIENT_ID and backend verification are configured.'
+      });
+      return;
+    }
+
     setIsGoogleLoading(true);
     setAlertInfo({
       type: 'info',
@@ -536,7 +763,10 @@ export default function LoginPage({
   }, [handleGoogleSuccess]);
 
   useEffect(() => {
-    // Initialize Google One Tap / Identity Services in the background
+    if (!IS_DEMO_MODE && !auth?.authConfig?.googleAuthConfigured) {
+      return;
+    }
+    // Initialize Google One Tap / Identity Services in demo mode or when server verification is configured
     initializeGoogleId(
       (profile) => {
         handleGoogleSuccessRef.current(profile);
@@ -545,7 +775,7 @@ export default function LoginPage({
         console.warn('[UNIMART] Google One Tap info:', err);
       }
     );
-  }, []);
+  }, [auth?.authConfig?.googleAuthConfigured]);
 
   return (
     <div className="unimart-app-shell">
@@ -862,18 +1092,127 @@ export default function LoginPage({
             {/* Header */}
             <div className="text-center mb-4">
               <div className="unimart-brand-icon mx-auto mb-2">
-                <span className="material-symbols-outlined">local_mall</span>
+                <span className="material-symbols-outlined">
+                  {verifyState && !IS_DEMO_MODE ? 'mark_email_read' : 'local_mall'}
+                </span>
               </div>
               <h4 className="fw-bold mb-1" style={{ letterSpacing: '-0.02em', color: 'var(--unimart-text-dark)' }}>
-                {modalMode === 'login' ? 'Sign In to UNIMART' : 'Create an Account'}
+                {verifyState && !IS_DEMO_MODE
+                  ? 'Verify College Email'
+                  : modalMode === 'login'
+                    ? 'Sign In to UNIMART'
+                    : 'Create an Account'}
               </h4>
               <p className="text-muted small mb-0">
-                {modalMode === 'login'
-                  ? 'Access your campus marketplace items and chats.'
-                  : 'Join fellow students to buy and sell on campus.'}
+                {verifyState && !IS_DEMO_MODE
+                  ? <>Verification required for <strong>{verifyState.email}</strong></>
+                  : modalMode === 'login'
+                    ? 'Access your campus marketplace items and chats.'
+                    : 'Join fellow students to buy and sell on campus.'}
               </p>
             </div>
 
+            {verifyState && !IS_DEMO_MODE ? (
+              <div className="unimart-verify-panel">
+                {verifyState.message && (
+                  <div className={`alert ${verifyState.emailSent ? 'alert-light border' : 'alert-warning'} py-2 px-3 small rounded-3 mb-3 d-flex align-items-start gap-2`}>
+                    <span className="material-symbols-outlined mt-1" style={{ fontSize: '18px' }}>
+                      {verifyState.emailSent ? 'mail' : 'info'}
+                    </span>
+                    <span>{verifyState.message}</span>
+                  </div>
+                )}
+
+                {verifyError && (
+                  <div className="unimart-forgot-alert error mb-3">
+                    <span className="material-symbols-outlined" style={{ fontSize: '17px' }}>error</span>
+                    <span>{verifyError}</span>
+                  </div>
+                )}
+                {verifySuccess && (
+                  <div className="unimart-forgot-alert success mb-3">
+                    <span className="material-symbols-outlined" style={{ fontSize: '17px' }}>check_circle</span>
+                    <span>{verifySuccess}</span>
+                  </div>
+                )}
+
+                <form onSubmit={handleVerifyEmailSubmit} noValidate>
+                  <div className="mb-3">
+                    <label className="form-label small fw-semibold text-dark mb-2 d-block text-center">
+                      Enter 6-digit verification code
+                    </label>
+                    <div className="unimart-otp-boxes" onPaste={handleVerifyOtpPaste}>
+                      {verifyOtpInputs.map((val, i) => (
+                        <input
+                          key={i}
+                          id={`verify-otp-digit-${i + 1}`}
+                          type="text"
+                          inputMode="numeric"
+                          maxLength={1}
+                          aria-label={`Verification digit ${i + 1}`}
+                          className={`unimart-otp-box ${val ? 'filled' : ''}`}
+                          value={val}
+                          ref={(el) => { verifyOtpRefs.current[i] = el; }}
+                          onChange={(e) => handleVerifyOtpInput(i, e.target.value)}
+                          onKeyDown={(e) => handleVerifyOtpKeyDown(i, e)}
+                          autoFocus={i === 0}
+                        />
+                      ))}
+                    </div>
+                  </div>
+
+                  <button
+                    id="verify-email-submit-btn"
+                    type="submit"
+                    className="unimart-register-pill-btn w-100"
+                    disabled={verifyLoading}
+                  >
+                    {verifyLoading ? (
+                      <>
+                        <span className="spinner-border spinner-border-sm text-white" role="status"></span>
+                        <span>Verifying...</span>
+                      </>
+                    ) : (
+                      <>
+                        <span>Verify Email &amp; Sign In</span>
+                        <span className="material-symbols-outlined" style={{ fontSize: '18px' }}>verified</span>
+                      </>
+                    )}
+                  </button>
+                </form>
+
+                <button
+                  id="verify-resend-btn"
+                  type="button"
+                  className="unimart-forgot-back-btn mt-2"
+                  disabled={verifyResending || verifyCooldown > 0 || !auth?.authConfig?.emailDeliveryConfigured}
+                  onClick={handleResendVerification}
+                >
+                  <span className="material-symbols-outlined" style={{ fontSize: '16px' }}>refresh</span>
+                  {!auth?.authConfig?.emailDeliveryConfigured
+                    ? 'Email delivery unavailable (SMTP unconfigured)'
+                    : verifyCooldown > 0
+                      ? `Resend code in ${verifyCooldown}s`
+                      : verifyResending
+                        ? 'Sending code...'
+                        : 'Resend verification code'}
+                </button>
+
+                <button
+                  type="button"
+                  className="unimart-forgot-back-btn mt-1"
+                  onClick={() => {
+                    setVerifyState(null);
+                    setModalMode('login');
+                    setAlertInfo(null);
+                  }}
+                >
+                  <span className="material-symbols-outlined" style={{ fontSize: '16px' }}>arrow_back</span>
+                  Back to Sign In
+                </button>
+              </div>
+            ) : (
+              <>
             {/* Tabs */}
             <div className="unimart-tabs-toggle">
               <button
@@ -902,9 +1241,9 @@ export default function LoginPage({
 
             {/* Alert banner */}
             {alertInfo && (
-              <div className={`alert ${alertInfo.type === 'success' ? 'alert-success' : 'alert-light border'} py-2 px-3 small rounded-3 mb-3 d-flex align-items-center gap-2`}>
+              <div className={`alert ${alertInfo.type === 'success' ? 'alert-success' : alertInfo.type === 'danger' ? 'alert-danger' : 'alert-light border'} py-2 px-3 small rounded-3 mb-3 d-flex align-items-center gap-2`}>
                 <span className="material-symbols-outlined" style={{ fontSize: '18px' }}>
-                  {alertInfo.type === 'success' ? 'check_circle' : 'info'}
+                  {alertInfo.type === 'success' ? 'check_circle' : alertInfo.type === 'danger' ? 'error' : 'info'}
                 </span>
                 <span>{alertInfo.message}</span>
               </div>
@@ -1166,6 +1505,8 @@ export default function LoginPage({
                 </>
               )}
             </button>
+              </>
+            )}
           </div>
         </div>
       )}
@@ -1358,7 +1699,7 @@ export default function LoginPage({
                       autoFocus
                       autoComplete="new-password"
                       className="unimart-form-field"
-                      placeholder="At least 6 characters"
+                      placeholder={`At least ${minPasswordLength} characters`}
                       value={newPassword}
                       onChange={(e) => { setNewPassword(e.target.value); setForgotError(''); }}
                     />

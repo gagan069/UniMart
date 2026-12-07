@@ -1,0 +1,523 @@
+package com.unimart.auth;
+
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import com.sun.net.httpserver.HttpServer;
+import com.unimart.Main;
+import com.unimart.config.AppConfig;
+import com.unimart.config.AuthSettings;
+import com.unimart.dao.UserDao;
+import com.unimart.db.DatabaseManager;
+import com.unimart.db.DatabaseReadiness;
+import com.unimart.testutil.RecordingEmailSender;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
+
+import java.net.CookieManager;
+import java.net.CookiePolicy;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.util.List;
+import java.util.Locale;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * Full end-to-end M3 HTTP + MySQL integration tests against an isolated *_test schema.
+ * Refuses to execute destructive cleanup against non-test schemas.
+ */
+@EnabledIfSystemProperty(named = "unimart.test.db.enabled", matches = "true")
+class AuthIntegrationTest {
+
+  private static final class MutableClock extends Clock {
+    private Instant current = Instant.parse("2026-12-08T12:00:00Z");
+
+    void advance(Duration delta) {
+      current = current.plus(delta);
+    }
+
+    @Override
+    public ZoneId getZone() {
+      return ZoneId.of("UTC");
+    }
+
+    @Override
+    public Clock withZone(ZoneId zone) {
+      return this;
+    }
+
+    @Override
+    public Instant instant() {
+      return current;
+    }
+  }
+
+  private static AppConfig testConfig;
+  private static DatabaseManager dbManager;
+
+  private MutableClock clock;
+  private RecordingEmailSender emailSender;
+  private RateLimiter rateLimiter;
+  private HttpServer server;
+  private ExecutorService executor;
+  private int port;
+
+  @BeforeAll
+  static void initIsolatedTestDb() {
+    AppConfig base = AppConfig.load();
+    String testDb = System.getProperty("unimart.test.db.name",
+        "unimart".equalsIgnoreCase(base.dbName()) ? "unimart_test" : base.dbName());
+    if (!testDb.toLowerCase(Locale.ROOT).endsWith("_test")) {
+      throw new IllegalStateException("Refusing to run destructive integration tests against non-test DB: " + testDb);
+    }
+    testConfig = new AppConfig(
+        "127.0.0.1",
+        base.appPort(),
+        base.dbHost(),
+        base.dbPort(),
+        testDb,
+        base.dbUser(),
+        base.dbPassword()
+    );
+    dbManager = new DatabaseManager(testConfig);
+    DatabaseReadiness readiness = dbManager.checkReadiness();
+    assertTrue(readiness.ready(), "Expected V002 schema in " + testDb + ": " + readiness.message());
+  }
+
+  @BeforeEach
+  void setUp() throws Exception {
+    cleanTestTables();
+    clock = new MutableClock();
+    emailSender = new RecordingEmailSender();
+    rateLimiter = new RateLimiter(clock);
+    executor = Executors.newFixedThreadPool(8);
+    AuthSettings settings = AuthSettings.defaultsForTests();
+    server = Main.startFullServer(
+        "127.0.0.1",
+        0,
+        settings,
+        dbManager,
+        emailSender,
+        GoogleTokenVerifier.fromSettings(settings),
+        rateLimiter,
+        clock,
+        executor
+    );
+    port = server.getAddress().getPort();
+  }
+
+  @AfterEach
+  void tearDown() {
+    if (server != null) server.stop(0);
+    if (executor != null) executor.shutdownNow();
+  }
+
+  private static void cleanTestTables() throws Exception {
+    if (!testConfig.dbName().toLowerCase(Locale.ROOT).endsWith("_test")) {
+      throw new IllegalStateException("Test cleanup blocked for non-test database: " + testConfig.dbName());
+    }
+    try (Connection conn = dbManager.openConnection()) {
+      try (PreparedStatement s1 = conn.prepareStatement("DELETE FROM auth_challenges");
+           PreparedStatement s2 = conn.prepareStatement("DELETE FROM sessions");
+           PreparedStatement s3 = conn.prepareStatement("DELETE FROM users")) {
+        s1.executeUpdate();
+        s2.executeUpdate();
+        s3.executeUpdate();
+      }
+    }
+  }
+
+  private HttpClient newCookieClient() {
+    return HttpClient.newBuilder()
+        .cookieHandler(new CookieManager(null, CookiePolicy.ACCEPT_ALL))
+        .build();
+  }
+
+  private HttpResponse<String> postJson(HttpClient client, String path, String jsonBody) throws Exception {
+    return client.send(
+        HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path))
+            .header("Content-Type", "application/json")
+            .header("X-Requested-With", "UniMart")
+            .POST(HttpRequest.BodyPublishers.ofString(jsonBody))
+            .build(),
+        HttpResponse.BodyHandlers.ofString()
+    );
+  }
+
+  private HttpResponse<String> get(HttpClient client, String path) throws Exception {
+    return client.send(
+        HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path))
+            .GET()
+            .build(),
+        HttpResponse.BodyHandlers.ofString()
+    );
+  }
+
+  @Test
+  void registrationEnforcesConstraintsVerificationAndServerAssignedRole() throws Exception {
+    HttpClient client = newCookieClient();
+
+    // Non-Chitkara email rejected
+    HttpResponse<String> badDomain = postJson(client, "/api/auth/register", """
+        {"name":"Riya Verma","email":"riya@gmail.com","student_id":"2110991100","password":"Password123"}
+        """);
+    assertEquals(400, badDomain.statusCode());
+
+    // Client-supplied role='admin' MUST be ignored -> forced student
+    HttpResponse<String> reg = postJson(client, "/api/auth/register", """
+        {"name":"Riya Verma","email":"Riya.Verma@chitkara.edu.in","student_id":"2110991100","role":"admin","password":"Password123"}
+        """);
+    assertEquals(201, reg.statusCode());
+    JsonObject regJson = JsonParser.parseString(reg.body()).getAsJsonObject();
+    JsonObject userJson = regJson.getAsJsonObject("user");
+    assertTrue(userJson.get("id").getAsLong() > 0);
+    assertEquals("riya.verma@chitkara.edu.in", userJson.get("email").getAsString());
+    assertEquals("student", userJson.get("role").getAsString());
+    assertFalse(reg.body().contains("password_hash"));
+    assertFalse(reg.body().contains("Password123"));
+
+    // Duplicate email -> 409, duplicate student_id -> 409
+    assertEquals(409, postJson(client, "/api/auth/register", """
+        {"name":"Another Student","email":"riya.verma@chitkara.edu.in","student_id":"2110991199","password":"Password123"}
+        """).statusCode());
+    assertEquals(409, postJson(client, "/api/auth/register", """
+        {"name":"Another Student","email":"other@chitkara.edu.in","student_id":"2110991100","password":"Password123"}
+        """).statusCode());
+
+    // Unverified user login MUST fail with 403 EMAIL_NOT_VERIFIED
+    HttpResponse<String> unverifiedLogin = postJson(client, "/api/auth/login", """
+        {"email":"riya.verma@chitkara.edu.in","password":"Password123"}
+        """);
+    assertEquals(403, unverifiedLogin.statusCode());
+    assertEquals("EMAIL_NOT_VERIFIED", JsonParser.parseString(unverifiedLogin.body()).getAsJsonObject().get("code").getAsString());
+
+    // Verify stored password_hash is PBKDF2, not plaintext
+    try (Connection conn = dbManager.openConnection();
+         PreparedStatement stmt = conn.prepareStatement("SELECT password_hash FROM users WHERE email = ?")) {
+      stmt.setString(1, "riya.verma@chitkara.edu.in");
+      try (ResultSet rs = stmt.executeQuery()) {
+        assertTrue(rs.next());
+        String storedHash = rs.getString("password_hash");
+        assertTrue(storedHash.startsWith("$pbkdf2-sha256$600000$"));
+        assertFalse(storedHash.contains("Password123"));
+      }
+    }
+  }
+
+  @Test
+  void otpVerificationHandlesCooldownExpiryLockoutAndConcurrentSingleUse() throws Exception {
+    HttpClient client = newCookieClient();
+    assertEquals(201, postJson(client, "/api/auth/register", """
+        {"name":"Kabir Mehta","email":"kabir.mehta@chitkara.edu.in","student_id":"2110992200","password":"Password123"}
+        """).statusCode());
+
+    String firstOtp = emailSender.latestOtp("kabir.mehta@chitkara.edu.in", "verification");
+    assertNotNull(firstOtp);
+
+    // Resend within 60s hits cooldown 429
+    HttpResponse<String> earlyResend = postJson(client, "/api/auth/email/resend", """
+        {"email":"kabir.mehta@chitkara.edu.in"}
+        """);
+    assertEquals(429, earlyResend.statusCode());
+
+    // Advance 61s, resend invalidates old OTP
+    clock.advance(Duration.ofSeconds(61));
+    assertEquals(200, postJson(client, "/api/auth/email/resend", """
+        {"email":"kabir.mehta@chitkara.edu.in"}
+        """).statusCode());
+    String secondOtp = emailSender.latestOtp("kabir.mehta@chitkara.edu.in", "verification");
+    assertNotNull(secondOtp);
+
+    // Old OTP fails
+    assertEquals(400, postJson(client, "/api/auth/email/verify", String.format("""
+        {"email":"kabir.mehta@chitkara.edu.in","otp":"%s"}
+        """, firstOtp)).statusCode());
+
+    // 5 wrong attempts lock out challenge -> then advance 61s, issue 3rd OTP and test expiry after 11 minutes
+    for (int i = 0; i < 5; i++) {
+      HttpResponse<String> wrong = postJson(client, "/api/auth/email/verify", """
+          {"email":"kabir.mehta@chitkara.edu.in","otp":"000000"}
+          """);
+      assertTrue(wrong.statusCode() == 400 || wrong.statusCode() == 429);
+    }
+
+    clock.advance(Duration.ofSeconds(61));
+    assertEquals(200, postJson(client, "/api/auth/email/resend", """
+        {"email":"kabir.mehta@chitkara.edu.in"}
+        """).statusCode());
+    String thirdOtp = emailSender.latestOtp("kabir.mehta@chitkara.edu.in", "verification");
+
+    // Advance past 10-minute TTL -> CHALLANGE_EXPIRED
+    clock.advance(Duration.ofMinutes(11));
+    HttpResponse<String> expiredRes = postJson(client, "/api/auth/email/verify", String.format("""
+        {"email":"kabir.mehta@chitkara.edu.in","otp":"%s"}
+        """, thirdOtp));
+    assertEquals(400, expiredRes.statusCode());
+    assertEquals("CHALLENGE_EXPIRED", JsonParser.parseString(expiredRes.body()).getAsJsonObject().get("code").getAsString());
+
+    // Resend fresh 4th OTP and race two concurrent verifications -> exactly one wins
+    clock.advance(Duration.ofSeconds(61));
+    assertEquals(200, postJson(client, "/api/auth/email/resend", """
+        {"email":"kabir.mehta@chitkara.edu.in"}
+        """).statusCode());
+    String fourthOtp = emailSender.latestOtp("kabir.mehta@chitkara.edu.in", "verification");
+
+    CountDownLatch gate = new CountDownLatch(1);
+    String verifyJson = String.format("""
+        {"email":"kabir.mehta@chitkara.edu.in","otp":"%s"}
+        """, fourthOtp);
+    Future<HttpResponse<String>> f1 = executor.submit(() -> {
+      gate.await();
+      return postJson(newCookieClient(), "/api/auth/email/verify", verifyJson);
+    });
+    Future<HttpResponse<String>> f2 = executor.submit(() -> {
+      gate.await();
+      return postJson(newCookieClient(), "/api/auth/email/verify", verifyJson);
+    });
+    gate.countDown();
+
+    List<Integer> statuses = List.of(f1.get().statusCode(), f2.get().statusCode());
+    assertTrue(statuses.contains(200), "Exactly one concurrent verification should succeed: " + statuses);
+    // Second gets either alreadyVerified (200) if serialized after commit, or 400 if invalidated; ensure DB shows verified once & only 1 consumed challenge
+    try (Connection conn = dbManager.openConnection();
+         PreparedStatement ps = conn.prepareStatement("SELECT COUNT(*) FROM auth_challenges WHERE consumed_at IS NOT NULL")) {
+      try (ResultSet rs = ps.executeQuery()) {
+        assertTrue(rs.next());
+        assertEquals(1, rs.getInt(1), "Challenge must only be consumed once");
+      }
+    }
+  }
+
+  @Test
+  void loginSessionsRememberMeRoleGuardsSuspensionAndLogoutWorkEndToEnd() throws Exception {
+    HttpClient client = newCookieClient();
+    assertEquals(201, postJson(client, "/api/auth/register", """
+        {"name":"Ananya Roy","email":"ananya.roy@chitkara.edu.in","student_id":"2110993300","password":"Password123"}
+        """).statusCode());
+    String otp = emailSender.latestOtp("ananya.roy@chitkara.edu.in", "verification");
+    assertEquals(200, postJson(client, "/api/auth/email/verify", String.format("""
+        {"email":"ananya.roy@chitkara.edu.in","otp":"%s"}
+        """, otp)).statusCode());
+
+    // Unauthenticated client fails protected endpoints
+    HttpClient anon = newCookieClient();
+    assertEquals(401, get(anon, "/api/auth/me").statusCode());
+    assertEquals(401, get(anon, "/api/admin/status").statusCode());
+
+    // Remember=false sets session-scoped cookie without Max-Age and stores 24h expiry in DB
+    HttpResponse<String> shortLogin = postJson(anon, "/api/auth/login", """
+        {"email":"ananya.roy@chitkara.edu.in","password":"Password123","rememberMe":false}
+        """);
+    assertEquals(200, shortLogin.statusCode());
+    String shortCookieHeader = shortLogin.headers().firstValue("Set-Cookie").orElse("");
+    assertTrue(shortCookieHeader.contains("HttpOnly"));
+    assertTrue(shortCookieHeader.contains("SameSite=Lax"));
+    assertFalse(shortCookieHeader.contains("Max-Age="));
+
+    // Student blocked on admin route (403)
+    assertEquals(403, get(anon, "/api/admin/status").statusCode());
+    assertEquals(200, get(anon, "/api/auth/me").statusCode());
+
+    // Promote user to admin directly in MySQL -> live DB role lookup grants admin access immediately
+    try (Connection conn = dbManager.openConnection();
+         PreparedStatement ps = conn.prepareStatement("UPDATE users SET role = 'admin' WHERE email = ?")) {
+      ps.setString(1, "ananya.roy@chitkara.edu.in");
+      ps.executeUpdate();
+    }
+    assertEquals(200, get(anon, "/api/admin/status").statusCode());
+
+    // Suspend user in DB -> existing session invalidated immediately (401 on /api/auth/me)
+    try (Connection conn = dbManager.openConnection();
+         PreparedStatement ps = conn.prepareStatement("UPDATE users SET account_status = 'suspended' WHERE email = ?")) {
+      ps.setString(1, "ananya.roy@chitkara.edu.in");
+      ps.executeUpdate();
+    }
+    assertEquals(401, get(anon, "/api/auth/me").statusCode());
+
+    // Unsuspend & test rememberMe=true -> persistent Max-Age + logout revocation
+    try (Connection conn = dbManager.openConnection();
+         PreparedStatement ps = conn.prepareStatement("UPDATE users SET account_status = 'active', role = 'student' WHERE email = ?")) {
+      ps.setString(1, "ananya.roy@chitkara.edu.in");
+      ps.executeUpdate();
+    }
+    HttpResponse<String> longLogin = postJson(anon, "/api/auth/login", """
+        {"email":"ananya.roy@chitkara.edu.in","password":"Password123","rememberMe":true}
+        """);
+    assertEquals(200, longLogin.statusCode());
+    String longCookieHeader = longLogin.headers().firstValue("Set-Cookie").orElse("");
+    assertTrue(longCookieHeader.contains("Max-Age=2592000"));
+    String rawCookieVal = longCookieHeader.split(";", 2)[0].split("=", 2)[1];
+
+    // Confirm raw cookie token is hashed in DB
+    try (Connection conn = dbManager.openConnection();
+         PreparedStatement ps = conn.prepareStatement("SELECT token_hash FROM sessions WHERE revoked_at IS NULL ORDER BY id DESC LIMIT 1")) {
+      try (ResultSet rs = ps.executeQuery()) {
+        assertTrue(rs.next());
+        assertNotEquals(rawCookieVal, rs.getString("token_hash"));
+        assertEquals(TokenCrypto.sha256Hex(rawCookieVal), rs.getString("token_hash"));
+      }
+    }
+
+    // Logout clears cookie & revokes DB session; replaying captured Cookie header fails with 401
+    assertEquals(200, postJson(anon, "/api/auth/logout", "{}").statusCode());
+    assertEquals(401, get(anon, "/api/auth/me").statusCode());
+    HttpResponse<String> replay = HttpClient.newHttpClient().send(
+        HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/auth/me"))
+            .header("Cookie", "unimart_session=" + rawCookieVal)
+            .GET()
+            .build(),
+        HttpResponse.BodyHandlers.ofString()
+    );
+    assertEquals(401, replay.statusCode());
+  }
+
+  @Test
+  void passwordResetRevokesAllExistingSessionsAndBlocksOldPassword() throws Exception {
+    HttpClient clientA = newCookieClient();
+    HttpClient clientB = newCookieClient();
+    assertEquals(201, postJson(clientA, "/api/auth/register", """
+        {"name":"Dev Patel","email":"dev.patel@chitkara.edu.in","student_id":"2110994400","password":"OldPassword123"}
+        """).statusCode());
+    String verifyOtp = emailSender.latestOtp("dev.patel@chitkara.edu.in", "verification");
+    assertEquals(200, postJson(clientA, "/api/auth/email/verify", String.format("""
+        {"email":"dev.patel@chitkara.edu.in","otp":"%s"}
+        """, verifyOtp)).statusCode());
+
+    // Log in on second device/client too
+    assertEquals(200, postJson(clientB, "/api/auth/login", """
+        {"email":"dev.patel@chitkara.edu.in","password":"OldPassword123","rememberMe":true}
+        """).statusCode());
+    assertEquals(200, get(clientB, "/api/auth/me").statusCode());
+
+    // Forgot password for nonexistent user returns generic 200 without leaking existence
+    int emailsBeforeUnknown = emailSender.count();
+    assertEquals(200, postJson(clientA, "/api/auth/password/forgot", """
+        {"email":"nonexistent@chitkara.edu.in"}
+        """).statusCode());
+    assertEquals(emailsBeforeUnknown, emailSender.count());
+
+    // Forgot password for real verified user issues OTP
+    assertEquals(200, postJson(clientA, "/api/auth/password/forgot", """
+        {"email":"dev.patel@chitkara.edu.in"}
+        """).statusCode());
+    String resetOtp = emailSender.latestOtp("dev.patel@chitkara.edu.in", "reset");
+    assertNotNull(resetOtp);
+
+    // Reset password succeeds, revokes clientA and clientB sessions, single-use enforced
+    assertEquals(200, postJson(clientA, "/api/auth/password/reset", String.format("""
+        {"email":"dev.patel@chitkara.edu.in","otp":"%s","newPassword":"NewPassword#999"}
+        """, resetOtp)).statusCode());
+
+    // Reuse fails
+    assertEquals(400, postJson(clientA, "/api/auth/password/reset", String.format("""
+        {"email":"dev.patel@chitkara.edu.in","otp":"%s","newPassword":"AnotherPass#999"}
+        """, resetOtp)).statusCode());
+
+    // Client B's prior session was revoked immediately
+    assertEquals(401, get(clientB, "/api/auth/me").statusCode());
+
+    // Old password rejected, new password works
+    assertEquals(401, postJson(clientA, "/api/auth/login", """
+        {"email":"dev.patel@chitkara.edu.in","password":"OldPassword123"}
+        """).statusCode());
+    assertEquals(200, postJson(clientA, "/api/auth/login", """
+        {"email":"dev.patel@chitkara.edu.in","password":"NewPassword#999"}
+        """).statusCode());
+  }
+
+  @Test
+  void rateLimitingAndUnconfiguredEmailDeliveryFailHonestly() throws Exception {
+    HttpClient client = newCookieClient();
+
+    // Seed verified student via UserDao cleanly so we can test 8 wrong logins -> 9th gets 429 + Retry-After
+    new UserDao(dbManager).upsertAdminAccount(
+        "Rate Student",
+        "rate.user@chitkara.edu.in",
+        "2110995500",
+        "CSE",
+        new PasswordHasher().hash("ValidPassword123"),
+        clock.instant()
+    );
+
+    for (int i = 0; i < 8; i++) {
+      HttpResponse<String> wrong = postJson(client, "/api/auth/login", """
+          {"email":"rate.user@chitkara.edu.in","password":"WrongPassword123"}
+          """);
+      assertEquals(401, wrong.statusCode());
+    }
+    HttpResponse<String> throttled = postJson(client, "/api/auth/login", """
+        {"email":"rate.user@chitkara.edu.in","password":"WrongPassword123"}
+        """);
+    assertEquals(429, throttled.statusCode());
+    assertTrue(throttled.headers().firstValue("Retry-After").isPresent());
+
+    // Separate server with UnavailableEmailSender + UnconfiguredGoogleTokenVerifier behaves honestly (503 / 501)
+    ExecutorService unconfExec = Executors.newFixedThreadPool(2);
+    AuthSettings unconfSettings = AuthSettings.defaultsForTests();
+    HttpServer unconfServer = Main.startFullServer(
+        "127.0.0.1",
+        0,
+        unconfSettings,
+        dbManager,
+        new UnavailableEmailSender(),
+        new GoogleTokenVerifier.UnconfiguredGoogleTokenVerifier(),
+        new RateLimiter(clock),
+        clock,
+        unconfExec
+    );
+    int unconfPort = unconfServer.getAddress().getPort();
+    try {
+      HttpResponse<String> cfgRes = client.send(
+          HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + unconfPort + "/api/auth/config")).GET().build(),
+          HttpResponse.BodyHandlers.ofString()
+      );
+      assertEquals(200, cfgRes.statusCode());
+      JsonObject cfg = JsonParser.parseString(cfgRes.body()).getAsJsonObject();
+      assertFalse(cfg.get("emailDeliveryConfigured").getAsBoolean());
+      assertFalse(cfg.get("googleAuthConfigured").getAsBoolean());
+
+      HttpResponse<String> forgotUnconf = client.send(
+          HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + unconfPort + "/api/auth/password/forgot"))
+              .header("Content-Type", "application/json")
+              .header("X-Requested-With", "UniMart")
+              .POST(HttpRequest.BodyPublishers.ofString("{\"email\":\"rate.user@chitkara.edu.in\"}"))
+              .build(),
+          HttpResponse.BodyHandlers.ofString()
+      );
+      assertEquals(503, forgotUnconf.statusCode());
+
+      HttpResponse<String> googleUnconf = client.send(
+          HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + unconfPort + "/api/auth/google"))
+              .header("Content-Type", "application/json")
+              .header("X-Requested-With", "UniMart")
+              .POST(HttpRequest.BodyPublishers.ofString("{\"credential\":\"fake-token\"}"))
+              .build(),
+          HttpResponse.BodyHandlers.ofString()
+      );
+      assertEquals(501, googleUnconf.statusCode());
+    } finally {
+      unconfServer.stop(0);
+      unconfExec.shutdownNow();
+    }
+  }
+}

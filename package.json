@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
+    "build:icons": "node scripts/subset-material-symbols.mjs",
     "lint": "oxlint",
     "preview": "vite preview"
   },
@@ -20,11 +21,15 @@
     "react-router-dom": "^7.18.4"
   },
   "devDependencies": {
+    "@iconify-json/material-symbols": "^1.2.102",
     "@types/react": "^19.2.17",
     "@types/react-dom": "^19.2.3",
     "@vitejs/plugin-react": "^6.0.4",
     "axe-core": "^4.14.1",
     "oxlint": "^1.75.0",
+    "svg2ttf": "^6.1.0",
+    "svgicons2svgfont": "^15.0.1",
+    "ttf2woff2": "^8.0.1",
     "vite": "^8.2.0"
   }
 }

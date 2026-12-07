@@ -18,7 +18,7 @@ import java.util.Set;
  * Uses straightforward connection-per-operation semantics; never shares a global Connection across threads.
  */
 public class DatabaseManager {
-  private static final String EXPECTED_SCHEMA_VERSION = "V001";
+  public static final String EXPECTED_SCHEMA_VERSION = "V002";
   private static final List<String> REQUIRED_USERS_COLUMNS = List.of(
       "id",
       "name",
@@ -27,8 +27,31 @@ public class DatabaseManager {
       "password_hash",
       "role",
       "account_status",
+      "email_verified_at",
       "created_at",
       "updated_at"
+  );
+  private static final List<String> REQUIRED_SESSIONS_COLUMNS = List.of(
+      "id",
+      "user_id",
+      "token_hash",
+      "remember_me",
+      "expires_at",
+      "revoked_at",
+      "created_at",
+      "last_seen_at"
+  );
+  private static final List<String> REQUIRED_AUTH_CHALLENGES_COLUMNS = List.of(
+      "id",
+      "user_id",
+      "purpose",
+      "code_hash",
+      "attempts",
+      "max_attempts",
+      "expires_at",
+      "consumed_at",
+      "invalidated_at",
+      "created_at"
   );
 
   private final AppConfig config;
@@ -78,12 +101,24 @@ public class DatabaseManager {
         }
       }
 
-      if (!hasExpectedMigration(conn)) {
+      if (!hasExpectedMigration(conn, "V001")) {
         return DatabaseReadiness.unavailable("Required foundation migration V001 is missing");
       }
 
-      if (!hasRequiredUsersColumns(conn)) {
+      if (!hasExpectedMigration(conn, EXPECTED_SCHEMA_VERSION)) {
+        return DatabaseReadiness.unavailable("Required authentication migration " + EXPECTED_SCHEMA_VERSION + " is missing");
+      }
+
+      if (!hasRequiredTableColumns(conn, "users", REQUIRED_USERS_COLUMNS)) {
         return DatabaseReadiness.unavailable("Required users table columns are missing");
+      }
+
+      if (!hasRequiredTableColumns(conn, "sessions", REQUIRED_SESSIONS_COLUMNS)) {
+        return DatabaseReadiness.unavailable("Required sessions table columns are missing");
+      }
+
+      if (!hasRequiredTableColumns(conn, "auth_challenges", REQUIRED_AUTH_CHALLENGES_COLUMNS)) {
+        return DatabaseReadiness.unavailable("Required auth_challenges table columns are missing");
       }
 
       return DatabaseReadiness.connected(EXPECTED_SCHEMA_VERSION);
@@ -96,7 +131,7 @@ public class DatabaseManager {
     }
   }
 
-  private boolean hasExpectedMigration(Connection conn) throws SQLException {
+  private boolean hasExpectedMigration(Connection conn, String version) throws SQLException {
     DatabaseMetaData meta = conn.getMetaData();
     try (ResultSet tables = meta.getTables(conn.getCatalog(), null, "schema_migrations", new String[]{"TABLE"})) {
       if (!tables.next()) {
@@ -104,17 +139,22 @@ public class DatabaseManager {
       }
     }
     try (PreparedStatement stmt = conn.prepareStatement("SELECT version FROM schema_migrations WHERE version = ?")) {
-      stmt.setString(1, EXPECTED_SCHEMA_VERSION);
+      stmt.setString(1, version);
       try (ResultSet rs = stmt.executeQuery()) {
         return rs.next();
       }
     }
   }
 
-  private boolean hasRequiredUsersColumns(Connection conn) throws SQLException {
-    Set<String> foundColumns = new HashSet<>();
+  private boolean hasRequiredTableColumns(Connection conn, String tableName, List<String> requiredColumns) throws SQLException {
     DatabaseMetaData meta = conn.getMetaData();
-    try (ResultSet cols = meta.getColumns(conn.getCatalog(), null, "users", null)) {
+    try (ResultSet tables = meta.getTables(conn.getCatalog(), null, tableName, new String[]{"TABLE"})) {
+      if (!tables.next()) {
+        return false;
+      }
+    }
+    Set<String> foundColumns = new HashSet<>();
+    try (ResultSet cols = meta.getColumns(conn.getCatalog(), null, tableName, null)) {
       while (cols.next()) {
         String colName = cols.getString("COLUMN_NAME");
         if (colName != null) {
@@ -122,7 +162,7 @@ public class DatabaseManager {
         }
       }
     }
-    for (String required : REQUIRED_USERS_COLUMNS) {
+    for (String required : requiredColumns) {
       if (!foundColumns.contains(required)) {
         return false;
       }

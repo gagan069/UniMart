@@ -64,9 +64,9 @@ class DatabaseIntegrationTest {
     DatabaseManager manager = new DatabaseManager(testConfig);
 
     DatabaseReadiness readiness = manager.checkReadiness();
-    assertTrue(readiness.ready(), "Expected V001 foundation schema in " + testDb + ": " + readiness.message());
+    assertTrue(readiness.ready(), "Expected V002 authentication schema in " + testDb + ": " + readiness.message());
     assertEquals("connected", readiness.database());
-    assertEquals("V001", readiness.schemaVersion());
+    assertEquals("V002", readiness.schemaVersion());
 
     try (Connection conn = manager.openConnection();
          PreparedStatement stmt = conn.prepareStatement(

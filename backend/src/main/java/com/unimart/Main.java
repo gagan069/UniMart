@@ -1,14 +1,26 @@
 package com.unimart;
 
 import com.sun.net.httpserver.HttpServer;
+import com.unimart.auth.AuthGuard;
+import com.unimart.auth.AuthService;
+import com.unimart.auth.EmailSender;
+import com.unimart.auth.GoogleTokenVerifier;
+import com.unimart.auth.PasswordHasher;
+import com.unimart.auth.RateLimiter;
 import com.unimart.config.AppConfig;
+import com.unimart.config.AuthSettings;
+import com.unimart.dao.ChallengeDao;
+import com.unimart.dao.SessionDao;
+import com.unimart.dao.UserDao;
 import com.unimart.db.DatabaseManager;
 import com.unimart.db.DatabaseReadiness;
 import com.unimart.http.ApiRouter;
+import com.unimart.http.AuthHandlers;
 import com.unimart.http.HealthHandlers;
 
 import java.io.IOException;
 import java.net.InetSocketAddress;
+import java.time.Clock;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.ThreadPoolExecutor;
@@ -52,7 +64,71 @@ public final class Main {
   ) throws IOException {
     ApiRouter router = new ApiRouter();
     new HealthHandlers(readinessSupplier).registerRoutes(router);
+    return bindAndStartServer(host, port, router, executor);
+  }
 
+  public static HttpServer startFullServer(
+      AppConfig config,
+      AuthSettings authSettings,
+      DatabaseManager dbManager,
+      EmailSender emailSender,
+      GoogleTokenVerifier googleVerifier,
+      RateLimiter rateLimiter,
+      Clock clock,
+      ExecutorService executor
+  ) throws IOException {
+    return startFullServer(
+        config.appHost(),
+        config.appPort(),
+        authSettings,
+        dbManager,
+        emailSender,
+        googleVerifier,
+        rateLimiter,
+        clock,
+        executor
+    );
+  }
+
+  public static HttpServer startFullServer(
+      String host,
+      int port,
+      AuthSettings authSettings,
+      DatabaseManager dbManager,
+      EmailSender emailSender,
+      GoogleTokenVerifier googleVerifier,
+      RateLimiter rateLimiter,
+      Clock clock,
+      ExecutorService executor
+  ) throws IOException {
+    UserDao userDao = new UserDao(dbManager);
+    SessionDao sessionDao = new SessionDao(dbManager);
+    ChallengeDao challengeDao = new ChallengeDao(dbManager);
+    AuthService authService = new AuthService(
+        authSettings,
+        userDao,
+        sessionDao,
+        challengeDao,
+        new PasswordHasher(),
+        emailSender,
+        googleVerifier,
+        rateLimiter,
+        clock
+    );
+    AuthGuard authGuard = new AuthGuard(authService);
+
+    ApiRouter router = new ApiRouter();
+    new HealthHandlers(dbManager::checkReadiness).registerRoutes(router);
+    new AuthHandlers(authService, authGuard).registerRoutes(router);
+    return bindAndStartServer(host, port, router, executor);
+  }
+
+  private static HttpServer bindAndStartServer(
+      String host,
+      int port,
+      ApiRouter router,
+      ExecutorService executor
+  ) throws IOException {
     HttpServer server = HttpServer.create(new InetSocketAddress(host, port), 0);
     server.createContext("/api/", router);
     server.createContext("/api", router);
@@ -63,10 +139,23 @@ public final class Main {
 
   public static void main(String[] args) throws IOException {
     AppConfig config = AppConfig.load();
+    AuthSettings authSettings = AuthSettings.load(config);
     DatabaseManager dbManager = new DatabaseManager(config);
+    EmailSender emailSender = EmailSender.fromSettings(authSettings);
+    GoogleTokenVerifier googleVerifier = GoogleTokenVerifier.fromSettings(authSettings);
+    RateLimiter rateLimiter = new RateLimiter(Clock.systemUTC());
     ExecutorService executor = createBoundedExecutor();
 
-    HttpServer server = startServer(config, dbManager::checkReadiness, executor);
+    HttpServer server = startFullServer(
+        config,
+        authSettings,
+        dbManager,
+        emailSender,
+        googleVerifier,
+        rateLimiter,
+        Clock.systemUTC(),
+        executor
+    );
     int boundPort = server.getAddress().getPort();
 
     Runtime.getRuntime().addShutdownHook(new Thread(() -> {
@@ -78,6 +167,8 @@ public final class Main {
     System.out.println("[UniMart] Backend started on http://" + config.appHost() + ":" + boundPort);
     System.out.println("[UniMart] Health endpoint:    http://" + config.appHost() + ":" + boundPort + "/api/health");
     System.out.println("[UniMart] Readiness endpoint: http://" + config.appHost() + ":" + boundPort + "/api/ready");
+    System.out.println("[UniMart] Auth delivery:      SMTP configured=" + emailSender.isConfigured()
+        + ", Google configured=" + googleVerifier.isConfigured());
     System.out.println("[UniMart] Target DB:          " + dbManager.safeJdbcTarget()
         + " (credentials configured: " + config.hasDatabaseCredentials() + ")");
   }

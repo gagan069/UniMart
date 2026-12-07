@@ -52,6 +52,20 @@ public record AppConfig(
   }
 
   public static AppConfig load(Map<String, String> processEnv, Path dotEnvPath) {
+    Map<String, String> merged = loadMergedEnv(processEnv, dotEnvPath);
+
+    String appHost = valueOrDefault(merged.get("APP_HOST"), DEFAULT_APP_HOST);
+    int appPort = parsePort(merged.get("APP_PORT"), DEFAULT_APP_PORT, "APP_PORT");
+    String dbHost = valueOrDefault(merged.get("DB_HOST"), DEFAULT_DB_HOST);
+    int dbPort = parsePort(merged.get("DB_PORT"), DEFAULT_DB_PORT, "DB_PORT");
+    String dbName = valueOrDefault(merged.get("DB_NAME"), DEFAULT_DB_NAME);
+    String dbUser = valueOrDefault(merged.get("DB_USER"), DEFAULT_DB_USER);
+    String dbPassword = merged.getOrDefault("DB_PASSWORD", "");
+
+    return new AppConfig(appHost, appPort, dbHost, dbPort, dbName, dbUser, dbPassword);
+  }
+
+  public static Map<String, String> loadMergedEnv(Map<String, String> processEnv, Path dotEnvPath) {
     Map<String, String> merged = new HashMap<>();
     if (dotEnvPath != null && Files.isRegularFile(dotEnvPath)) {
       merged.putAll(parseDotEnv(dotEnvPath));
@@ -63,16 +77,11 @@ public record AppConfig(
         }
       });
     }
+    return merged;
+  }
 
-    String appHost = valueOrDefault(merged.get("APP_HOST"), DEFAULT_APP_HOST);
-    int appPort = parsePort(merged.get("APP_PORT"), DEFAULT_APP_PORT, "APP_PORT");
-    String dbHost = valueOrDefault(merged.get("DB_HOST"), DEFAULT_DB_HOST);
-    int dbPort = parsePort(merged.get("DB_PORT"), DEFAULT_DB_PORT, "DB_PORT");
-    String dbName = valueOrDefault(merged.get("DB_NAME"), DEFAULT_DB_NAME);
-    String dbUser = valueOrDefault(merged.get("DB_USER"), DEFAULT_DB_USER);
-    String dbPassword = merged.getOrDefault("DB_PASSWORD", "");
-
-    return new AppConfig(appHost, appPort, dbHost, dbPort, dbName, dbUser, dbPassword);
+  public static Path resolveDefaultEnvFilePath() {
+    return resolveDefaultEnvFile();
   }
 
   public boolean hasDatabaseCredentials() {

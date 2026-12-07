@@ -57,10 +57,21 @@ public class ApiRouter implements HttpHandler {
 
       handler.handle(exchange);
     } catch (ApiException ex) {
-      JsonUtil.sendJson(exchange, ex.statusCode(), Map.of(
-          "error", ex.error(),
-          "message", ex.getMessage()
-      ));
+      ex.headers().forEach((name, value) -> exchange.getResponseHeaders().set(name, value));
+      Map<String, Object> body = new LinkedHashMap<>();
+      body.put("error", ex.error());
+      if (ex.code() != null && !ex.code().isBlank()) {
+        body.put("code", ex.code());
+      }
+      body.put("message", ex.getMessage());
+      if (ex.headers().containsKey("Retry-After")) {
+        try {
+          body.put("retryAfterSeconds", Long.parseLong(ex.headers().get("Retry-After")));
+        } catch (NumberFormatException ignored) {
+          // ignore malformed retry header
+        }
+      }
+      JsonUtil.sendJson(exchange, ex.statusCode(), body);
     } catch (Exception ex) {
       System.err.println("[HTTP] Unhandled exception on " + method + " " + path + ": " + ex.getClass().getSimpleName());
       if (!responseHeadersAlreadySent(exchange)) {

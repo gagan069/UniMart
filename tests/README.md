@@ -39,9 +39,30 @@ node tests/phase8-suite.mjs --preview --edge
 node tests/phase8-suite.mjs --preview --chrome --screenshots-dir=./artifacts
 ```
 
-### 3. Phase 8.1 External QA Verification Suite (`tests/external-qa-suite.mjs`)
+### 3. M3 Backend Auth & Identity E2E Suite (`tests/m3-auth-backend.mjs`)
 
-Verifies the ordinary production build (`npm run build`, with `VITE_DEMO_MODE` unset/false): demo shortcut locking (`/?as=admin` rejected, demo buttons hidden, forged sessions cleared), registration strictness, Remember-me `sessionStorage` scoping, two-word & word-prefix search, zero duplicate filter IDs, dynamic titles & `h1`/skip-link/meta tags, phone sticky Cart bounds (`390×844`), WebP thumbnail loading (`< 80 KB`), blocked external CDN resilience, Sell form validation & unsaved-changes guard, post-reload chat persistence, and an automated `axe-core` WCAG 2.1 AA scan across light & dark screens.
+Verifies the ordinary production build (`npm run build`, Backend Mode with `!IS_DEMO_MODE`) proxied to a live isolated Java `HttpServer` + MySQL `unimart_test` test server:
+
+- Cold-cache homepage transfer and `< 15 KB` subsetted Material Symbols `.woff2` rendering (`document.fonts`).
+- Strictly disabled `?as=admin`, hidden `.unimart-demo-btn`, rejection of hardcoded `mockUsers` credentials by Java/MySQL (`401`), and forged `localStorage` cleanup.
+- Honest unconfigured Google Sign-In (`501`) handling.
+- Genuine `@chitkara.edu.in` student registration -> OTP email verification (via isolated test-only `RecordingEmailSender`) -> `HttpOnly` cookie session -> reload persistence without inheriting demo listing ownership -> logout revocation -> Forgot-Password OTP reset -> DB-provisioned admin `/admin` access -> responsive overflow & `axe-core` WCAG 2.1 AA checks across light & dark modes.
+
+```powershell
+# 1. Compile Java backend & test server (once)
+cd backend; $env:JAVA_HOME = "C:\Program Files\Java\jdk-26.0.1"; .\mvnw.cmd test-compile package; cd ..
+
+# 2. Build ordinary production bundle (Backend Mode)
+npm run build
+
+# 3. Run M3 backend auth browser suite on Chrome and Edge
+node tests/m3-auth-backend.mjs --chrome
+node tests/m3-auth-backend.mjs --edge
+```
+
+### 4. Phase 8.1 External QA Verification Suite (`tests/external-qa-suite.mjs`)
+
+Verifies Phase 8.1 UI/marketplace/accessibility fixes (`docs/EXTERNAL_QA_MATRIX.md`). *(Note: After M3 replaced simulated `localStorage` auth on ordinary builds, non-demo checks validate locked demo shortcuts while full marketplace/moderation assertions use demo-mode accounts or `m3-auth-backend.mjs`.)*
 
 ```bash
 npm run build

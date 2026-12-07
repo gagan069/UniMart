@@ -17,7 +17,7 @@ This guide summarizes UNIMART's architecture, domain design rules, technical tra
 - **Why Hybrid Redux Toolkit + Context API?**
   - **Redux Toolkit (`src/store/`)** manages core shared marketplace entities (`listingsSlice.js`, `wishlistSlice.js`) that require standardized async thunks (`fetchListings`, `createListingAction`, `updateListingAction`, `deleteListingAction`, `approveListingAction`, `rejectListingAction`) and memoized role-filtered selectors (`selectors.js` using `createSelector`).
   - **React Context API (`src/context/`)** isolates session & UI workflows (`AuthContext`, `ThemeContext`, `CartContext`, `ChatContext`) with `useMemo`-stabilized provider values and per-account `localStorage` keys (`unimart_cart_v1_<userId>`, `unimart_notifs_v1_<userId>`, `unimart_chat_v1_<userId>`).
-- **Simulated API Layer (`src/api/`)**: `db.js`, `authApi.js`, and `listingsApi.js` mimic REST async latency (~300ms) and schema separation while persisting state in `localStorage` (plus an in-memory `memoryStore` fallback if browser storage is restricted).
+- **Full-Stack M3 Architecture (`src/api/` + `backend/` + `database/`)**: Standard builds run **Backend Mode** against the Java 21 `HttpServer` + MySQL 8.0 authentication service (`/api/auth/*`, `V002__authentication.sql`), while `VITE_DEMO_MODE=true` preserves the standalone offline `localStorage` simulation (`db.js`, `mockUsers.js`) for single-command frontend demos. Marketplace CRUD (`M4`) and native persistent messaging (`M5–M6`) remain browser-local until their scheduled phases.
 
 ---
 
@@ -65,8 +65,8 @@ To prevent bait-and-switch moderation bypasses (for example, getting an approved
 
 ## 5. Likely Evaluator Questions & Concise Answers
 
-**Q1: Why isn't there a full multi-user backend connected for logins, listings, and chat yet?**  
-  This evaluation phase (`Phase 8.1`) keeps authentication, marketplace listings, and messaging on the standalone frontend `localStorage` simulation layer (`src/api/*`), while **M2 / M2.1** already established the real JDK 21 `HttpServer` + MySQL 8.0 foundation (`GET /api/health`, `GET /api/ready`, `V001__foundation.sql`). Moving auth, listings, and persistent multi-device messaging onto MySQL is intentionally scheduled for **M3–M6** without rewriting UI components.
+**Q1: How is real authentication implemented vs demo accounts?**  
+  In **M3**, standard builds connect to the Java `HttpServer` + MySQL 8.0 layer (`V002__authentication.sql`): passwords use salted `PBKDF2WithHmacSHA256` (`600,000` iterations), sessions use 32-byte opaque random tokens stored hashed in MySQL `sessions` inside `HttpOnly; SameSite=Lax` cookies, email verification / password reset use salted SHA-256 single-use OTPs (`SELECT ... FOR UPDATE`), CSRF origin/header guards + IP/account rate limiting (`429`) protect unsafe routes, and `users.role` is queried live from MySQL. Demo accounts (`SEEDED_USERS`, `?as=`) run **strictly** inside `VITE_DEMO_MODE=true` builds. Marketplace listings (`M4`) and persistent cross-device chat (`M5–M6`) are the next backend milestones.
 - **Q2: Why did you split `CartContext` and `ChatContext` out of Redux while keeping `listings` and `wishlist` in Redux?**  
   Catalog moderation involves multi-action async thunks and cross-component derived selectors (`createSelector` filtering by user/role/status), which fits Redux Toolkit cleanly. Cart reconciliation, editable inquiry drafts, theme preference, and auth context are session-scoped concerns cleanly isolated inside lightweight React Context providers.
 - **Q3: How do you ensure responsive design doesn't overflow on narrow screens (e.g., 320px)?**  

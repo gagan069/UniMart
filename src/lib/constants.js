@@ -1,4 +1,5 @@
 import { categories } from './categories.js';
+import { IS_DEMO_MODE } from './demoMode.js';
 
 export const CONDITION_OPTIONS = [
   { value: 'Brand New', label: 'Brand New', hint: 'Unused, sealed or with tags' },
@@ -55,6 +56,13 @@ export const resolveCategoryId = (item) => {
 
 export const isUserListingOwner = (item, currentUser) => {
   if (!currentUser || !item) return false;
+  if (!IS_DEMO_MODE) {
+    // Genuine backend users must never inherit seeded demo listings or match by display name.
+    if (item.seller_id && currentUser.id !== undefined && currentUser.id !== null) {
+      return String(item.seller_id) === `backend_${String(currentUser.id)}`;
+    }
+    return false;
+  }
   if (item.seller_id && currentUser.id) {
     return String(item.seller_id) === String(currentUser.id);
   }

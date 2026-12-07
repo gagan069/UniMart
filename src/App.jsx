@@ -34,7 +34,10 @@ function RouteFallback() {
 }
 
 function ProtectedAdminRoute({ children }) {
-  const { user } = useAuth();
+  const { user, loading, authStatus } = useAuth();
+  if (loading || authStatus === 'loading') {
+    return <RouteFallback />;
+  }
   if (!isAdmin(user)) {
     return (
       <Navigate
@@ -48,7 +51,10 @@ function ProtectedAdminRoute({ children }) {
 }
 
 function ProtectedAuthRoute({ children, targetPath = "/saved" }) {
-  const { user } = useAuth();
+  const { user, loading, authStatus } = useAuth();
+  if (loading || authStatus === 'loading') {
+    return <RouteFallback />;
+  }
   if (!user) {
     return (
       <Navigate

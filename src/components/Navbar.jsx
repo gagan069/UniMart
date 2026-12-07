@@ -2,6 +2,7 @@ import React, { useState, useRef, useEffect, memo } from 'react';
 import { Link } from 'react-router-dom';
 import { useSelector } from 'react-redux';
 import { isAdmin as checkIsAdmin } from '../lib/permissions.js';
+import { IS_DEMO_MODE } from '../lib/demoMode.js';
 import { selectWishlistCount } from '../store/selectors.js';
 import { useChat } from '../context/chatContextState.js';
 import { useCart } from '../context/cartContextState.js';
@@ -662,8 +663,11 @@ const Navbar = memo(function Navbar({
                       </span>
                     </div>
                   </div>
-                  <div className="text-muted" style={{ fontSize: '0.72rem' }}>
-                    {user.email}
+                  <div className="text-muted d-flex align-items-center gap-1 flex-wrap" style={{ fontSize: '0.72rem' }}>
+                    <span>{user.email}</span>
+                    {!IS_DEMO_MODE && user.email_verified && (
+                      <span className="badge text-bg-success" style={{ fontSize: '0.62rem' }}>Verified</span>
+                    )}
                   </div>
                 </div>
 

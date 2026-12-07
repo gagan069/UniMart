@@ -71,6 +71,7 @@
         <configuration>
           <systemPropertyVariables>
             <unimart.test.db.enabled>${unimart.test.db.enabled}</unimart.test.db.enabled>
+            <unimart.test.db.name>${unimart.test.db.name}</unimart.test.db.name>
           </systemPropertyVariables>
         </configuration>
       </plugin>

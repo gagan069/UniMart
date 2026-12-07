@@ -6,10 +6,26 @@ import { isAdmin as checkIsAdmin } from '../lib/permissions.js';
 import { IS_DEMO_MODE } from '../lib/demoMode.js';
 import { AuthContext } from './authContextState.js';
 
-const SESSION_KEY = 'unimart_active_session_user_v1';
+const DEMO_SESSION_KEY = 'unimart_active_session_user_v1';
+const BACKEND_SYNC_CHANNEL = 'unimart_auth_sync_v1';
+const BACKEND_SYNC_PING_KEY = 'unimart_auth_ping_v1';
+const DEFAULT_BACKEND_CONFIG = {
+  emailDeliveryConfigured: false,
+  googleAuthConfigured: false,
+  passwordMinLength: 8
+};
 
-function isValidSessionUser(candidate) {
-  if (!candidate || typeof candidate !== 'object') return false;
+function clearLegacyDemoSessionStorage() {
+  try {
+    if (typeof localStorage !== 'undefined') localStorage.removeItem(DEMO_SESSION_KEY);
+    if (typeof sessionStorage !== 'undefined') sessionStorage.removeItem(DEMO_SESSION_KEY);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function isValidDemoSessionUser(candidate) {
+  if (!IS_DEMO_MODE || !candidate || typeof candidate !== 'object') return false;
   if (typeof candidate.id !== 'string' || !candidate.id.trim()) return false;
   if (typeof candidate.email !== 'string') return false;
   const email = candidate.email.trim().toLowerCase();
@@ -32,25 +48,21 @@ function isValidSessionUser(candidate) {
   return false;
 }
 
-function readStoredSessionUser() {
+function readStoredDemoUser() {
+  if (!IS_DEMO_MODE) return null;
   try {
     const raw =
-      (typeof sessionStorage !== 'undefined' && sessionStorage.getItem(SESSION_KEY)) ||
-      (typeof localStorage !== 'undefined' && localStorage.getItem(SESSION_KEY));
+      (typeof sessionStorage !== 'undefined' && sessionStorage.getItem(DEMO_SESSION_KEY)) ||
+      (typeof localStorage !== 'undefined' && localStorage.getItem(DEMO_SESSION_KEY));
     if (!raw) return null;
     const parsed = JSON.parse(raw);
-    if (isValidSessionUser(parsed)) {
+    if (isValidDemoSessionUser(parsed)) {
       const { password: _p, password_hash: _ph, ...safeUser } = parsed;
       return safeUser;
     }
-    try {
-      localStorage.removeItem(SESSION_KEY);
-      sessionStorage.removeItem(SESSION_KEY);
-    } catch {
-      // ignore storage errors
-    }
+    clearLegacyDemoSessionStorage();
   } catch {
-    // Ignore storage access errors
+    // ignore storage errors
   }
   return null;
 }
@@ -73,9 +85,30 @@ function resolveUserFromQuery(search) {
   return { hasAsParam: true, user: safeUser };
 }
 
+function broadcastBackendAuthChange(eventType) {
+  if (IS_DEMO_MODE || typeof window === 'undefined') return;
+  try {
+    if (typeof BroadcastChannel !== 'undefined') {
+      const ch = new BroadcastChannel(BACKEND_SYNC_CHANNEL);
+      ch.postMessage({ type: eventType, at: Date.now() });
+      ch.close();
+    }
+  } catch {
+    // ignore BroadcastChannel failures
+  }
+  try {
+    localStorage.setItem(BACKEND_SYNC_PING_KEY, String(Date.now()));
+  } catch {
+    // ignore storage failures
+  }
+}
+
 export function AuthProvider({ children }) {
-  // In demo mode, ?as= overrides stored session; otherwise restore validated session
   const [user, setUser] = useState(() => {
+    if (!IS_DEMO_MODE) {
+      clearLegacyDemoSessionStorage();
+      return null;
+    }
     try {
       if (typeof window !== 'undefined' && window.location.search) {
         const queryResolved = resolveUserFromQuery(window.location.search);
@@ -84,18 +117,109 @@ export function AuthProvider({ children }) {
           return queryResolved.user;
         }
       }
-      return readStoredSessionUser();
+      return readStoredDemoUser();
     } catch {
       return null;
     }
   });
 
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(!IS_DEMO_MODE);
+  const [authStatus, setAuthStatus] = useState(IS_DEMO_MODE ? (user ? 'authenticated' : 'unauthenticated') : 'loading');
+  const [authError, setAuthError] = useState(null);
+  const [authConfig, setAuthConfig] = useState(
+    IS_DEMO_MODE
+      ? { emailDeliveryConfigured: false, googleAuthConfigured: true, passwordMinLength: 6 }
+      : DEFAULT_BACKEND_CONFIG
+  );
+
   const authMutationVersionRef = useRef(0);
+  const lastSyncRef = useRef(0);
+
+  const refreshBackendSession = useCallback(async ({ silent = false } = {}) => {
+    if (IS_DEMO_MODE) return user;
+    const reqVersion = authMutationVersionRef.current;
+    if (!silent) {
+      setLoading(true);
+    }
+    try {
+      const sessionPayload = await authApi.getSession();
+      if (authMutationVersionRef.current !== reqVersion) {
+        return null;
+      }
+      if (sessionPayload?.config) {
+        setAuthConfig({
+          emailDeliveryConfigured: Boolean(sessionPayload.config.emailDeliveryConfigured),
+          googleAuthConfigured: Boolean(sessionPayload.config.googleAuthConfigured),
+          passwordMinLength: Number(sessionPayload.config.passwordMinLength) || 8
+        });
+      }
+      if (sessionPayload?.authenticated && sessionPayload?.user) {
+        setUser(sessionPayload.user);
+        setAuthStatus('authenticated');
+        setAuthError(null);
+        return sessionPayload.user;
+      }
+      setUser(null);
+      setAuthStatus('unauthenticated');
+      setAuthError(null);
+      return null;
+    } catch (err) {
+      if (authMutationVersionRef.current !== reqVersion) {
+        return null;
+      }
+      setUser(null);
+      setAuthStatus('unavailable');
+      setAuthError(err?.message || 'Unable to verify session with authentication server.');
+      return null;
+    } finally {
+      if (authMutationVersionRef.current === reqVersion) {
+        setLoading(false);
+      }
+    }
+  }, [user]);
 
   useEffect(() => {
     let mounted = true;
     const mountVersion = authMutationVersionRef.current;
+
+    if (!IS_DEMO_MODE) {
+      lastSyncRef.current = Date.now();
+      authApi
+        .getSession()
+        .then((sessionPayload) => {
+          if (!mounted || authMutationVersionRef.current !== mountVersion) return;
+          if (sessionPayload?.config) {
+            setAuthConfig({
+              emailDeliveryConfigured: Boolean(sessionPayload.config.emailDeliveryConfigured),
+              googleAuthConfigured: Boolean(sessionPayload.config.googleAuthConfigured),
+              passwordMinLength: Number(sessionPayload.config.passwordMinLength) || 8
+            });
+          }
+          if (sessionPayload?.authenticated && sessionPayload?.user) {
+            setUser(sessionPayload.user);
+            setAuthStatus('authenticated');
+            setAuthError(null);
+          } else {
+            setUser(null);
+            setAuthStatus('unauthenticated');
+            setAuthError(null);
+          }
+        })
+        .catch((err) => {
+          if (!mounted || authMutationVersionRef.current !== mountVersion) return;
+          setUser(null);
+          setAuthStatus('unavailable');
+          setAuthError(err?.message || 'Unable to verify session with authentication server.');
+        })
+        .finally(() => {
+          if (mounted && authMutationVersionRef.current === mountVersion) {
+            setLoading(false);
+          }
+        });
+      return () => {
+        mounted = false;
+      };
+    }
 
     if (typeof window !== 'undefined' && window.location.search) {
       const queryResolved = resolveUserFromQuery(window.location.search);
@@ -109,51 +233,109 @@ export function AuthProvider({ children }) {
 
     authApi.getCurrentUser().then((res) => {
       if (mounted && authMutationVersionRef.current === mountVersion) {
-        if (res?.data && isValidSessionUser(res.data)) {
+        if (res?.data && isValidDemoSessionUser(res.data)) {
           const { password: _p, password_hash: _ph, ...safeUser } = res.data;
           setUser(safeUser);
+          setAuthStatus('authenticated');
         } else if (res?.data) {
           authApi.setCurrentUser(null);
           setUser(null);
+          setAuthStatus('unauthenticated');
         }
       }
     });
     return () => {
       mounted = false;
     };
-  }, []);
+  }, [refreshBackendSession]);
 
-  // Synchronize sign-in and sign-out across browser tabs via storage events
+  // Cross-tab synchronization
   useEffect(() => {
     if (typeof window === 'undefined') return undefined;
-    const handleStorage = (e) => {
-      if (e.key !== SESSION_KEY && e.key !== null) return;
+
+    if (IS_DEMO_MODE) {
+      const handleStorage = (e) => {
+        if (e.key !== DEMO_SESSION_KEY && e.key !== null) return;
+        authMutationVersionRef.current += 1;
+        const nextUser = readStoredDemoUser();
+        setUser(nextUser);
+        setAuthStatus(nextUser ? 'authenticated' : 'unauthenticated');
+      };
+      window.addEventListener('storage', handleStorage);
+      return () => window.removeEventListener('storage', handleStorage);
+    }
+
+    let bc = null;
+    const triggerRevalidate = () => {
       authMutationVersionRef.current += 1;
-      setUser(readStoredSessionUser());
+      lastSyncRef.current = Date.now();
+      refreshBackendSession({ silent: true });
     };
-    window.addEventListener('storage', handleStorage);
-    return () => window.removeEventListener('storage', handleStorage);
-  }, []);
+
+    try {
+      if (typeof BroadcastChannel !== 'undefined') {
+        bc = new BroadcastChannel(BACKEND_SYNC_CHANNEL);
+        bc.onmessage = triggerRevalidate;
+      }
+    } catch {
+      bc = null;
+    }
+
+    const handleStoragePing = (e) => {
+      if (e.key === BACKEND_SYNC_PING_KEY || e.key === null) {
+        triggerRevalidate();
+      }
+    };
+
+    const handleFocus = () => {
+      if (Date.now() - lastSyncRef.current > 10_000) {
+        lastSyncRef.current = Date.now();
+        refreshBackendSession({ silent: true });
+      }
+    };
+
+    window.addEventListener('storage', handleStoragePing);
+    window.addEventListener('focus', handleFocus);
+    return () => {
+      if (bc) bc.close();
+      window.removeEventListener('storage', handleStoragePing);
+      window.removeEventListener('focus', handleFocus);
+    };
+  }, [refreshBackendSession]);
 
   const login = useCallback(async (credentialsOrUser, options = {}) => {
     authMutationVersionRef.current += 1;
-    const remember = options?.remember !== false;
+    const remember = options?.remember === true;
     setLoading(true);
     try {
-      // If full user object passed directly (e.g. from Google SSO or seed user)
+      if (!IS_DEMO_MODE) {
+        const res = await authApi.login({
+          email: credentialsOrUser?.email,
+          password: credentialsOrUser?.password,
+          rememberMe: remember
+        });
+        setUser(res.data);
+        setAuthStatus('authenticated');
+        setAuthError(null);
+        broadcastBackendAuthChange('login');
+        return res.data;
+      }
+
       if (credentialsOrUser && credentialsOrUser.email && !credentialsOrUser.password) {
         const { password: _p, password_hash: _ph, ...safeUser } = credentialsOrUser;
-        if (!isValidSessionUser(safeUser)) {
+        if (!isValidDemoSessionUser(safeUser)) {
           throw new Error('Invalid @chitkara.edu.in account session.');
         }
-        authApi.setCurrentUser(safeUser, remember);
+        authApi.setCurrentUser(safeUser, options?.remember !== false);
         setUser(safeUser);
+        setAuthStatus('authenticated');
         return safeUser;
       }
-      // If credentials object passed { email, password }
+
       const res = await authApi.login(credentialsOrUser);
-      authApi.setCurrentUser(res.data, remember);
+      authApi.setCurrentUser(res.data, options?.remember !== false);
       setUser(res.data);
+      setAuthStatus('authenticated');
       return res.data;
     } finally {
       setLoading(false);
@@ -166,12 +348,53 @@ export function AuthProvider({ children }) {
     setLoading(true);
     try {
       const res = await authApi.register(userData);
+      if (!IS_DEMO_MODE) {
+        // Backend registration always requires email verification before creating a session
+        return res;
+      }
       authApi.setCurrentUser(res.data, remember);
       setUser(res.data);
+      setAuthStatus('authenticated');
       return res.data;
     } finally {
       setLoading(false);
     }
+  }, []);
+
+  const verifyEmail = useCallback(async ({ email, otp, rememberMe = true }) => {
+    authMutationVersionRef.current += 1;
+    setLoading(true);
+    try {
+      const res = await authApi.verifyEmail({ email, otp, rememberMe });
+      if (res?.data) {
+        setUser(res.data);
+        setAuthStatus('authenticated');
+        setAuthError(null);
+        broadcastBackendAuthChange('login');
+      }
+      return res;
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  const resendVerification = useCallback(async ({ email }) => {
+    return authApi.resendVerification({ email });
+  }, []);
+
+  const forgotPassword = useCallback(async ({ email }) => {
+    return authApi.forgotPassword({ email });
+  }, []);
+
+  const resetPassword = useCallback(async ({ email, otp, newPassword }) => {
+    const res = await authApi.resetPassword({ email, otp, newPassword });
+    if (!IS_DEMO_MODE) {
+      authMutationVersionRef.current += 1;
+      setUser(null);
+      setAuthStatus('unauthenticated');
+      broadcastBackendAuthChange('logout');
+    }
+    return res;
   }, []);
 
   const logout = useCallback(async () => {
@@ -180,6 +403,10 @@ export function AuthProvider({ children }) {
     try {
       await authApi.logout();
       setUser(null);
+      setAuthStatus('unauthenticated');
+      if (!IS_DEMO_MODE) {
+        broadcastBackendAuthChange('logout');
+      }
     } finally {
       setLoading(false);
     }
@@ -200,6 +427,7 @@ export function AuthProvider({ children }) {
         const { password: _p, ...safeFound } = found;
         authApi.setCurrentUser(safeFound, true);
         setUser(safeFound);
+        setAuthStatus('authenticated');
       }
     },
     [logout]
@@ -209,15 +437,39 @@ export function AuthProvider({ children }) {
     () => ({
       user,
       loading,
+      authStatus,
+      authError,
+      authConfig,
+      isDemoMode: IS_DEMO_MODE,
       role: user?.role || 'guest',
       isAdmin: checkIsAdmin(user),
       login,
       register,
+      verifyEmail,
+      resendVerification,
+      forgotPassword,
+      resetPassword,
       logout,
+      refreshSession: () => refreshBackendSession({ silent: false }),
       switchAccount,
       seededUsers: IS_DEMO_MODE ? SEEDED_USERS : []
     }),
-    [user, loading, login, register, logout, switchAccount]
+    [
+      user,
+      loading,
+      authStatus,
+      authError,
+      authConfig,
+      login,
+      register,
+      verifyEmail,
+      resendVerification,
+      forgotPassword,
+      resetPassword,
+      logout,
+      refreshBackendSession,
+      switchAccount
+    ]
   );
 
   return (
