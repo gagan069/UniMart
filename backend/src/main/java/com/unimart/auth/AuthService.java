@@ -12,16 +12,19 @@ import com.unimart.model.ChallengePurpose;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.Objects;
 import java.util.Optional;
 
 /**
  * Core authentication service coordinating validation, PBKDF2 hashing,
- * opaque MySQL-backed sessions, email verification/recovery challenges, and rate limiting.
+ * opaque MySQL-backed sessions, HMAC-SHA256 verification/recovery challenges,
+ * stale unverified reservation reclamation, and rate limiting.
  */
 public class AuthService {
   public static final Duration CHALLENGE_TTL = Duration.ofMinutes(10);
   public static final Duration RESEND_COOLDOWN = Duration.ofSeconds(60);
+  public static final Duration DEFAULT_UNVERIFIED_RECLAIM_WINDOW = Duration.ofMinutes(15);
   public static final int MAX_CHALLENGE_ATTEMPTS = 5;
 
   public record RegisterOutcome(
@@ -47,6 +50,7 @@ public class AuthService {
   private final GoogleTokenVerifier googleVerifier;
   private final RateLimiter rateLimiter;
   private final Clock clock;
+  private final Duration unverifiedReclaimWindow;
 
   public AuthService(
       AuthSettings settings,
@@ -59,6 +63,32 @@ public class AuthService {
       RateLimiter rateLimiter,
       Clock clock
   ) {
+    this(
+        settings,
+        userDao,
+        sessionDao,
+        challengeDao,
+        passwordHasher,
+        emailSender,
+        googleVerifier,
+        rateLimiter,
+        clock,
+        DEFAULT_UNVERIFIED_RECLAIM_WINDOW
+    );
+  }
+
+  public AuthService(
+      AuthSettings settings,
+      UserDao userDao,
+      SessionDao sessionDao,
+      ChallengeDao challengeDao,
+      PasswordHasher passwordHasher,
+      EmailSender emailSender,
+      GoogleTokenVerifier googleVerifier,
+      RateLimiter rateLimiter,
+      Clock clock,
+      Duration unverifiedReclaimWindow
+  ) {
     this.settings = Objects.requireNonNull(settings);
     this.userDao = Objects.requireNonNull(userDao);
     this.sessionDao = Objects.requireNonNull(sessionDao);
@@ -68,14 +98,19 @@ public class AuthService {
     this.googleVerifier = Objects.requireNonNull(googleVerifier);
     this.rateLimiter = Objects.requireNonNull(rateLimiter);
     this.clock = Objects.requireNonNull(clock);
+    this.unverifiedReclaimWindow = Objects.requireNonNull(unverifiedReclaimWindow);
   }
 
   public AuthSettings settings() {
     return settings;
   }
 
+  public boolean isChallengeSecretConfigured() {
+    return settings.hasChallengeSecret();
+  }
+
   public boolean isEmailDeliveryConfigured() {
-    return emailSender.isConfigured();
+    return emailSender.isConfigured() && settings.hasChallengeSecret();
   }
 
   public boolean isGoogleAuthConfigured() {
@@ -103,26 +138,38 @@ public class AuthService {
     String department = AuthValidator.normalizeOptionalDepartment(rawDepartment);
     String password = AuthValidator.validateNewPassword(rawPassword);
 
+    Instant now = clock.instant().truncatedTo(ChronoUnit.SECONDS);
     String passwordHash = passwordHasher.hash(password);
-    AuthUser created = userDao.insertStudent(name, email, studentId, department, passwordHash);
+    AuthUser created = userDao.insertStudentWithSafeUnverifiedPolicy(
+        name,
+        email,
+        studentId,
+        department,
+        passwordHash,
+        now,
+        unverifiedReclaimWindow
+    );
 
-    if (!emailSender.isConfigured()) {
+    if (!settings.hasChallengeSecret() || !emailSender.isConfigured()) {
+      String reason = !settings.hasChallengeSecret()
+          ? "challenge secret configuration (AUTH_CHALLENGE_SECRET) is missing"
+          : "SMTP email delivery is not configured";
       return new RegisterOutcome(
           created,
           true,
           false,
           "unconfigured",
-          "Account created, but verification email delivery is not configured on this server. Configure SMTP or ask a Campus Admin to verify your account before signing in."
+          "Account created, but verification code delivery is unavailable because " + reason + " on this server."
       );
     }
 
-    Instant now = clock.instant();
+    byte[] hmacKey = settings.challengeHmacKeyCopy();
     String otp = TokenCrypto.generateSixDigitOtp();
-    String codeHash = TokenCrypto.hashChallengeCode(created.id(), ChallengePurpose.EMAIL_VERIFICATION.dbValue(), otp);
     challengeDao.issueChallenge(
         created.id(),
         ChallengePurpose.EMAIL_VERIFICATION,
-        codeHash,
+        otp,
+        hmacKey,
         now,
         CHALLENGE_TTL,
         RESEND_COOLDOWN,
@@ -140,6 +187,8 @@ public class AuthService {
   }
 
   public Optional<LoginOutcome> verifyEmail(String rawEmail, String rawOtp, boolean rememberMe, String clientIp) {
+    byte[] hmacKey = requireChallengeSecretBytes();
+
     rateLimiter.checkAndConsume(
         "verify:ip:" + clientIp,
         20,
@@ -167,11 +216,12 @@ public class AuthService {
       return Optional.empty();
     }
 
-    Instant now = clock.instant();
+    Instant now = clock.instant().truncatedTo(ChronoUnit.SECONDS);
     ChallengeDao.ConsumeResult result = challengeDao.verifyAndConsume(
         existing.id(),
         ChallengePurpose.EMAIL_VERIFICATION,
         otp,
+        hmacKey,
         now,
         conn -> userDao.markEmailVerified(conn, existing.id(), now)
     );
@@ -183,6 +233,7 @@ public class AuthService {
   }
 
   public void resendVerification(String rawEmail, String clientIp) {
+    byte[] hmacKey = requireChallengeSecretBytes();
     if (!emailSender.isConfigured()) {
       throw ApiException.serviceUnavailable(
           "EMAIL_DELIVERY_UNCONFIGURED",
@@ -214,13 +265,13 @@ public class AuthService {
       return;
     }
 
-    Instant now = clock.instant();
+    Instant now = clock.instant().truncatedTo(ChronoUnit.SECONDS);
     String otp = TokenCrypto.generateSixDigitOtp();
-    String codeHash = TokenCrypto.hashChallengeCode(user.id(), ChallengePurpose.EMAIL_VERIFICATION.dbValue(), otp);
     ChallengeDao.IssueResult issue = challengeDao.issueChallenge(
         user.id(),
         ChallengePurpose.EMAIL_VERIFICATION,
-        codeHash,
+        otp,
+        hmacKey,
         now,
         CHALLENGE_TTL,
         RESEND_COOLDOWN,
@@ -311,6 +362,7 @@ public class AuthService {
   }
 
   public void requestPasswordReset(String rawEmail, String clientIp) {
+    byte[] hmacKey = requireChallengeSecretBytes();
     if (!emailSender.isConfigured()) {
       throw ApiException.serviceUnavailable(
           "EMAIL_DELIVERY_UNCONFIGURED",
@@ -342,13 +394,13 @@ public class AuthService {
       return;
     }
 
-    Instant now = clock.instant();
+    Instant now = clock.instant().truncatedTo(ChronoUnit.SECONDS);
     String otp = TokenCrypto.generateSixDigitOtp();
-    String codeHash = TokenCrypto.hashChallengeCode(user.id(), ChallengePurpose.PASSWORD_RESET.dbValue(), otp);
     ChallengeDao.IssueResult issue = challengeDao.issueChallenge(
         user.id(),
         ChallengePurpose.PASSWORD_RESET,
-        codeHash,
+        otp,
+        hmacKey,
         now,
         CHALLENGE_TTL,
         RESEND_COOLDOWN,
@@ -365,6 +417,8 @@ public class AuthService {
   }
 
   public void resetPassword(String rawEmail, String rawOtp, String rawNewPassword, String clientIp) {
+    byte[] hmacKey = requireChallengeSecretBytes();
+
     rateLimiter.checkAndConsume(
         "reset:ip:" + clientIp,
         15,
@@ -391,11 +445,12 @@ public class AuthService {
     }
 
     String newPasswordHash = passwordHasher.hash(newPassword);
-    Instant now = clock.instant();
+    Instant now = clock.instant().truncatedTo(ChronoUnit.SECONDS);
     ChallengeDao.ConsumeResult result = challengeDao.verifyAndConsume(
         user.id(),
         ChallengePurpose.PASSWORD_RESET,
         otp,
+        hmacKey,
         now,
         conn -> {
           userDao.updatePasswordHash(conn, user.id(), newPasswordHash);
@@ -434,6 +489,16 @@ public class AuthService {
       user = userDao.findById(user.id()).orElse(user);
     }
     return issueSessionForUser(user, rememberMe, now);
+  }
+
+  private byte[] requireChallengeSecretBytes() {
+    if (!settings.hasChallengeSecret()) {
+      throw ApiException.serviceUnavailable(
+          "CHALLENGE_CONFIG_UNAVAILABLE",
+          "Verification challenges are disabled because AUTH_CHALLENGE_SECRET is not configured on this server."
+      );
+    }
+    return settings.challengeHmacKeyCopy();
   }
 
   private LoginOutcome issueSessionForUser(AuthUser user, boolean rememberMe, Instant now) {

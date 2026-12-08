@@ -1,6 +1,7 @@
 import React, { useState, useCallback, useMemo, useEffect } from 'react';
 import { useAuth } from './authContextState.js';
 import { getAccountKey } from '../lib/accountStorage.js';
+import { IS_DEMO_MODE } from '../lib/demoMode.js';
 import { ChatContext } from './chatContextState.js';
 
 const STORAGE_PREFIX = 'unimart_chat_conversations_v6_';
@@ -133,6 +134,9 @@ export function ChatProvider({ children }) {
   const openChatWithItem = useCallback(
     (item, options = {}) => {
       if (!user || !item) return;
+      if (!IS_DEMO_MODE) {
+        return;
+      }
 
       const refreshedListingSnapshot = {
         id: item.id,
@@ -246,6 +250,7 @@ export function ChatProvider({ children }) {
   // SEND MESSAGE: User sends a message. NO automatic replies.
   const sendMessage = useCallback(
     (text) => {
+      if (!IS_DEMO_MODE) return;
       const targetConvId = activeConversation?.id;
       const trimmedText = typeof text === 'string' ? text.trim().slice(0, MAX_MESSAGE_LENGTH) : '';
       if (!targetConvId || !trimmedText) return;

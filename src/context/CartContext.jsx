@@ -7,6 +7,7 @@ import { selectAllListings, selectListingsStatus } from '../store/selectors.js';
 import { fetchWishlist, clearWishlist } from '../store/slices/wishlistSlice.js';
 import { canViewListingDetails } from '../lib/listingUtils.js';
 import { isUserListingOwner } from '../lib/constants.js';
+import { IS_DEMO_MODE } from '../lib/demoMode.js';
 import { sanitizeInternalPath } from '../lib/pendingAuthIntent.js';
 import {
   getAccountKey,
@@ -276,6 +277,13 @@ export function CartProvider({ children }) {
 
   const handleAddToCart = useCallback(
     (product) => {
+      if (!IS_DEMO_MODE && user) {
+        setAdminAlert({
+          type: 'info',
+          text: 'Campus Cart persistence requires M4 backend integration. Switch to Demo Mode (--mode demo) to test interactive cart flows.'
+        });
+        return { added: false, backendBoundary: true };
+      }
       if (!acctKey) {
         setAdminAlert({
           type: 'danger',

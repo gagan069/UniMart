@@ -359,10 +359,17 @@ async function runSuite() {
     await client.navigate(`${baseUrl}/admin`, 300);
     for (let i = 0; i < 25; i++) {
       await wait(150);
-      if (await client.evalExpr(`document.body.innerText.includes('Campus Admin') && !/Loading UNIMART/i.test(document.body.innerText)`)) break;
+      if (await client.evalExpr(`(document.body?.innerText || '').includes('Campus Admin') && !/Loading UNIMART/i.test(document.body?.innerText || '')`)) break;
     }
-    const adminAllowed = await client.evalExpr(`window.location.pathname === '/admin' && document.body.innerText.includes('Campus Admin')`);
-    pass('RBAC', 'DB-provisioned admin signs in and accesses /admin cleanly', adminAllowed);
+    const adminAllowed = await client.evalExpr(`window.location.pathname === '/admin' && (document.body?.innerText || '').includes('Campus Admin') && Boolean(document.getElementById('admin-backend-boundary-notice'))`);
+    pass('RBAC', 'DB-provisioned admin accesses /admin cleanly with M4 boundary disclosure', adminAllowed);
+
+    // Confirm Backend Mode marketplace mutation actions surface M4/M5 boundary instead of faking local writes
+    await client.navigate(`${baseUrl}/`, 600);
+    await client.evalExpr(`document.querySelector('.unimart-sell-btn')?.click()`);
+    await wait(250);
+    const sellBlockedInBackend = await client.evalExpr(`!document.getElementById('listing-title') && /M4/i.test(document.body?.innerText || '')`);
+    pass('Boundary', 'Backend Mode restricts unbacked local Sell submission and explains M4 boundary', sellBlockedInBackend);
 
     // Responsive check on /login, /, /admin across key mobile/desktop viewports
     let overflowFailures = 0;

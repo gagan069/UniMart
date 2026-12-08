@@ -2,44 +2,107 @@ package com.unimart.config;
 
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.Arrays;
+import java.util.Base64;
 import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Set;
 
 /**
- * Runtime authentication, session, CSRF, email delivery, and OAuth settings.
+ * Runtime authentication, session, CSRF, challenge HMAC, email delivery, and OAuth settings.
  */
-public record AuthSettings(
-    String cookieName,
-    boolean cookieSecure,
-    Set<String> allowedOrigins,
-    Duration defaultSessionTtl,
-    Duration rememberSessionTtl,
-    String smtpHost,
-    int smtpPort,
-    String smtpUsername,
-    String smtpPassword,
-    String smtpFrom,
-    boolean smtpStartTls,
-    String googleClientId
-) {
+public final class AuthSettings {
   public static final String DEFAULT_COOKIE_NAME = "unimart_session";
   public static final int DEFAULT_SESSION_HOURS = 24;
   public static final int DEFAULT_REMEMBER_DAYS = 30;
   public static final int DEFAULT_SMTP_PORT = 587;
+  public static final int MIN_CHALLENGE_SECRET_BYTES = 32;
 
-  public AuthSettings {
-    cookieName = (cookieName == null || cookieName.isBlank()) ? DEFAULT_COOKIE_NAME : cookieName.trim();
-    allowedOrigins = allowedOrigins == null ? Set.of() : Collections.unmodifiableSet(new LinkedHashSet<>(allowedOrigins));
-    defaultSessionTtl = defaultSessionTtl == null ? Duration.ofHours(DEFAULT_SESSION_HOURS) : defaultSessionTtl;
-    rememberSessionTtl = rememberSessionTtl == null ? Duration.ofDays(DEFAULT_REMEMBER_DAYS) : rememberSessionTtl;
-    smtpHost = trimToEmpty(smtpHost);
-    smtpPort = smtpPort <= 0 || smtpPort > 65535 ? DEFAULT_SMTP_PORT : smtpPort;
-    smtpUsername = trimToEmpty(smtpUsername);
-    smtpPassword = smtpPassword == null ? "" : smtpPassword;
-    smtpFrom = trimToEmpty(smtpFrom);
-    googleClientId = trimToEmpty(googleClientId);
+  private final String cookieName;
+  private final boolean cookieSecure;
+  private final Set<String> allowedOrigins;
+  private final Duration defaultSessionTtl;
+  private final Duration rememberSessionTtl;
+  private final byte[] challengeHmacKey;
+  private final String smtpHost;
+  private final int smtpPort;
+  private final String smtpUsername;
+  private final String smtpPassword;
+  private final String smtpFrom;
+  private final boolean smtpStartTls;
+  private final String googleClientId;
+
+  public AuthSettings(
+      String cookieName,
+      boolean cookieSecure,
+      Set<String> allowedOrigins,
+      Duration defaultSessionTtl,
+      Duration rememberSessionTtl,
+      byte[] challengeHmacKey,
+      String smtpHost,
+      int smtpPort,
+      String smtpUsername,
+      String smtpPassword,
+      String smtpFrom,
+      boolean smtpStartTls,
+      String googleClientId
+  ) {
+    this.cookieName = (cookieName == null || cookieName.isBlank()) ? DEFAULT_COOKIE_NAME : cookieName.trim();
+    this.cookieSecure = cookieSecure;
+    this.allowedOrigins = allowedOrigins == null
+        ? Set.of()
+        : Collections.unmodifiableSet(new LinkedHashSet<>(allowedOrigins));
+    this.defaultSessionTtl = defaultSessionTtl == null ? Duration.ofHours(DEFAULT_SESSION_HOURS) : defaultSessionTtl;
+    this.rememberSessionTtl = rememberSessionTtl == null ? Duration.ofDays(DEFAULT_REMEMBER_DAYS) : rememberSessionTtl;
+    this.challengeHmacKey = challengeHmacKey == null ? null : Arrays.copyOf(challengeHmacKey, challengeHmacKey.length);
+    this.smtpHost = trimToEmpty(smtpHost);
+    this.smtpPort = smtpPort <= 0 || smtpPort > 65535 ? DEFAULT_SMTP_PORT : smtpPort;
+    this.smtpUsername = trimToEmpty(smtpUsername);
+    this.smtpPassword = smtpPassword == null ? "" : smtpPassword;
+    this.smtpFrom = trimToEmpty(smtpFrom);
+    this.smtpStartTls = smtpStartTls;
+    this.googleClientId = trimToEmpty(googleClientId);
+
+    boolean hasHttpsOrigin = this.allowedOrigins.stream().anyMatch(o -> o.startsWith("https://"));
+    boolean allLoopback = this.allowedOrigins.stream().allMatch(AuthSettings::isLoopbackOrigin);
+    if ((hasHttpsOrigin || !allLoopback) && !this.cookieSecure) {
+      throw new IllegalStateException(
+          "AUTH_COOKIE_SECURE=true is required when non-loopback or HTTPS origins are configured."
+      );
+    }
+  }
+
+  public String cookieName() { return cookieName; }
+  public boolean cookieSecure() { return cookieSecure; }
+  public Set<String> allowedOrigins() { return allowedOrigins; }
+  public Duration defaultSessionTtl() { return defaultSessionTtl; }
+  public Duration rememberSessionTtl() { return rememberSessionTtl; }
+  public String smtpHost() { return smtpHost; }
+  public int smtpPort() { return smtpPort; }
+  public String smtpUsername() { return smtpUsername; }
+  public String smtpPassword() { return smtpPassword; }
+  public String smtpFrom() { return smtpFrom; }
+  public boolean smtpStartTls() { return smtpStartTls; }
+  public String googleClientId() { return googleClientId; }
+
+  public boolean hasChallengeSecret() {
+    return challengeHmacKey != null && challengeHmacKey.length >= MIN_CHALLENGE_SECRET_BYTES;
+  }
+
+  public byte[] challengeHmacKeyCopy() {
+    if (!hasChallengeSecret()) {
+      throw new IllegalStateException("AUTH_CHALLENGE_SECRET is not configured (>= 32 bytes Base64 required).");
+    }
+    return Arrays.copyOf(challengeHmacKey, challengeHmacKey.length);
+  }
+
+  public boolean hasSmtpConfiguration() {
+    return !smtpHost.isEmpty() && !smtpFrom.isEmpty();
+  }
+
+  public boolean hasGoogleClientId() {
+    return !googleClientId.isEmpty();
   }
 
   public static AuthSettings load(AppConfig appConfig) {
@@ -78,6 +141,7 @@ public record AuthSettings(
 
     int sessionHours = parsePositiveInt(merged.get("AUTH_DEFAULT_SESSION_HOURS"), DEFAULT_SESSION_HOURS);
     int rememberDays = parsePositiveInt(merged.get("AUTH_REMEMBER_SESSION_DAYS"), DEFAULT_REMEMBER_DAYS);
+    byte[] challengeKey = parseChallengeKey(merged.get("AUTH_CHALLENGE_SECRET"));
 
     String smtpHost = trimToEmpty(merged.get("SMTP_HOST"));
     int smtpPort = parsePositiveInt(merged.get("SMTP_PORT"), DEFAULT_SMTP_PORT);
@@ -93,6 +157,7 @@ public record AuthSettings(
         origins,
         Duration.ofHours(sessionHours),
         Duration.ofDays(rememberDays),
+        challengeKey,
         smtpHost,
         smtpPort,
         smtpUsername,
@@ -103,16 +168,50 @@ public record AuthSettings(
     );
   }
 
+  /**
+   * Ephemeral test configuration carrying a fresh test-only HMAC challenge key.
+   */
   public static AuthSettings defaultsForTests() {
+    byte[] testKey = new byte[MIN_CHALLENGE_SECRET_BYTES];
+    new java.security.SecureRandom().nextBytes(testKey);
+    return load(
+        Map.of("AUTH_CHALLENGE_SECRET", Base64.getEncoder().encodeToString(testKey)),
+        null,
+        null
+    );
+  }
+
+  public static AuthSettings defaultsWithoutChallengeSecretForTests() {
     return load(Map.of(), null, null);
   }
 
-  public boolean hasSmtpConfiguration() {
-    return !smtpHost.isEmpty() && !smtpFrom.isEmpty();
+  private static byte[] parseChallengeKey(String rawSecret) {
+    if (rawSecret == null || rawSecret.isBlank()) {
+      return null;
+    }
+    String trimmed = rawSecret.trim();
+    if (trimmed.startsWith("REPLACE_WITH_")) {
+      return null;
+    }
+    byte[] decoded;
+    try {
+      decoded = Base64.getDecoder().decode(trimmed);
+    } catch (IllegalArgumentException ex) {
+      throw new IllegalStateException("AUTH_CHALLENGE_SECRET must be valid Base64 encoded random key material.", ex);
+    }
+    if (decoded.length < MIN_CHALLENGE_SECRET_BYTES) {
+      throw new IllegalStateException(
+          "AUTH_CHALLENGE_SECRET must decode to at least " + MIN_CHALLENGE_SECRET_BYTES + " bytes."
+      );
+    }
+    return decoded;
   }
 
-  public boolean hasGoogleClientId() {
-    return !googleClientId.isEmpty();
+  private static boolean isLoopbackOrigin(String origin) {
+    return origin.startsWith("http://127.0.0.1:")
+        || origin.equals("http://127.0.0.1")
+        || origin.startsWith("http://localhost:")
+        || origin.equals("http://localhost");
   }
 
   public static String normalizeOrigin(String value) {
@@ -150,6 +249,7 @@ public record AuthSettings(
         + ", allowedOrigins=" + allowedOrigins
         + ", defaultSessionTtl=" + defaultSessionTtl
         + ", rememberSessionTtl=" + rememberSessionTtl
+        + ", challengeSecretConfigured=" + hasChallengeSecret()
         + ", smtpConfigured=" + hasSmtpConfiguration()
         + ", smtpPassword=" + (smtpPassword.isEmpty() ? "<unset>" : "****")
         + ", googleConfigured=" + hasGoogleClientId()

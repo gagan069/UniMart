@@ -633,6 +633,19 @@ export default function AdminPage() {
           </div>
         </header>
 
+        {!IS_DEMO_MODE && (
+          <div
+            id="admin-backend-boundary-notice"
+            className="alert alert-info border rounded-3 py-2 px-3 mb-3 small d-flex align-items-center gap-2"
+            role="status"
+          >
+            <span className="material-symbols-outlined" style={{ fontSize: '18px' }}>verified_user</span>
+            <span>
+              Identity &amp; Admin RBAC are live on MySQL (M3). Catalog moderation writes are preview-only until M4 — database moderation is disabled in Backend Mode.
+            </span>
+          </div>
+        )}
+
         <ToastAlert toast={toast} onClose={hideToast} />
 
         {/* Main Workspace + Contextual Inspector Grid */}

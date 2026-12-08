@@ -269,6 +269,7 @@ public class AuthHandlers {
   private Map<String, Object> buildConfigMap() {
     Map<String, Object> config = new LinkedHashMap<>();
     config.put("emailDeliveryConfigured", authService.isEmailDeliveryConfigured());
+    config.put("challengeReady", authService.isChallengeSecretConfigured());
     config.put("googleAuthConfigured", authService.isGoogleAuthConfigured());
     config.put("passwordMinLength", AuthValidator.MIN_PASSWORD_LENGTH);
     return config;

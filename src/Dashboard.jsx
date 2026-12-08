@@ -6,6 +6,7 @@ import { useAuth } from './context/authContextState.js';
 import { useChat } from './context/chatContextState.js';
 import { useCart } from './context/cartContextState.js';
 import { canManageListing } from './lib/permissions.js';
+import { IS_DEMO_MODE } from './lib/demoMode.js';
 import { categories } from './lib/categories.js';
 import {
   fetchListings,
@@ -238,8 +239,15 @@ export default function Dashboard({ onGoToLogin }) {
       redirectGuestToLogin({ type: 'open_sell' }, '/');
       return false;
     }
+    if (!IS_DEMO_MODE) {
+      setAdminAlert({
+        type: 'info',
+        text: 'Listing creation requires M4 MySQL backend persistence. Switch to Demo Mode (--mode demo) to preview selling workflows.'
+      });
+      return false;
+    }
     return listingForm.openSellModal();
-  }, [user, redirectGuestToLogin, listingForm]);
+  }, [user, redirectGuestToLogin, listingForm, setAdminAlert]);
 
   const handleGoToLogin = useCallback(() => {
     if (closeChat) closeChat();
@@ -569,6 +577,13 @@ export default function Dashboard({ onGoToLogin }) {
       if (!item) return;
       if (!user) {
         redirectGuestToLogin({ type: 'open_chat', listingId: item.id });
+        return;
+      }
+      if (!IS_DEMO_MODE) {
+        setAdminAlert({
+          type: 'info',
+          text: 'Persistent cross-user messaging is scheduled for M5–M6. Switch to Demo Mode (--mode demo) to preview local chat threads.'
+        });
         return;
       }
       if (isUserListingOwner(item, user)) {

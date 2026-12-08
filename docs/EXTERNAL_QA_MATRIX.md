@@ -33,19 +33,19 @@ The Page 14 table sums (`45 passed`, `105 failed`, `150 total`) match the Page 1
 ## 2. Full 56-Issue Resolution Matrix
 
 Status legend:
-- **Fixed**: Resolved and verified in the frontend codebase (`Phase 8.1`).
-- **Scoped / Documented**: Resolved at frontend boundary and clearly documented while awaiting server enforcement.
-- **Deferred (M3 / M4 / M5–M6 / M7)**: Out of Phase 8.1 scope; assigned to upcoming full-stack phases.
+- **Fixed (Phase 8.1 / M3–M3.1)**: Resolved and verified in the codebase.
+- **Scoped / Documented**: Resolved at current architecture boundary and clearly documented while awaiting server configuration (`SMTP_*` / `GOOGLE_CLIENT_ID`).
+- **Deferred (M4 / M5–M6 / M7)**: Out of current M3.1 scope; assigned to upcoming full-stack phases.
 
 | # | Severity | Issue Summary | Status | Phase / Resolution Notes |
 | :---: | :---: | :--- | :---: | :--- |
 | 1 | Critical | Students can publish their own unapproved listings via Sold/Available toggle | **Fixed** | `src/api/listingsApi.js` restricts non-admin status transitions to `approved <-> sold`; `ListingCard.jsx` & `ListingDetailsPage.jsx` hide Sold toggle on pending/rejected items. |
 | 2 | Critical | `/?as=admin` grants admin access with no password in production builds | **Fixed** | `src/lib/demoMode.js` (`VITE_DEMO_MODE === 'true'`) gates `resolveUserFromQuery` (`AuthContext.jsx`) and demo tooling; ordinary `npm run build` ignores `?as=`. |
 | 3 | Critical | Two-word searches lose typed spaces (`"room spray"` -> `"roomspray"`) | **Fixed** | `Dashboard.jsx` keeps local raw search text while syncing trimmed URL `q` via `useSearchParams` functional updater. |
-| 4 | Critical | Password reset does not persist real server password | **Scoped / Deferred (M3)** | Ordinary builds report that live email verification requires M3 backend; simulated OTP recovery runs only in `--mode demo` without plaintext storage mutation outside demo. |
+| 4 | Critical | Password reset does not persist real server password | **Fixed (M3 / M3.1)** *(SMTP env pending)* | Java `/api/auth/password/forgot` + `/api/auth/password/reset` update MySQL `password_hash` (PBKDF2-HMAC-SHA256 `600k`) using HMAC-SHA256 single-use OTPs and revoke all sessions; returns `503 EMAIL_DELIVERY_UNCONFIGURED` when `SMTP_*` is unset. |
 | 5 | Critical | Google sign-in accepts non-college Gmail and leaks `password_hash` | **Fixed** | `LoginPage.jsx` & `authApi.upsertGoogleUser` enforce `@chitkara.edu.in` and strip both `password` and `password_hash`. |
 | 6 | Critical | Chat messages never reach another user across accounts/devices | **Deferred (M5–M6)** | Cross-account single-browser fallback explicitly deferred to native Java/MySQL messaging (`M5–M6`); local per-account reload drop fixed alongside `#8`. |
-| 7 | Critical | Passwords and roles sit in browser `localStorage` | **Deferred (M3)** | Demo quick-fill buttons are gated behind `IS_DEMO_MODE` (`#2`); real bcrypt hashing, HTTP-only sessions, and server RBAC belong to `M3`. |
+| 7 | Critical | Passwords and roles sit in browser `localStorage` | **Fixed (M3)** | Ordinary builds use MySQL `PBKDF2WithHmacSHA256` + `HttpOnly; SameSite=Lax` sessions with zero client-side role or token storage (`mockUsers` & `?as=` gated strictly to `--mode demo`). |
 | 8 | High | Chat message sent after page reload disappears | **Fixed** | `ChatContext.jsx` `sendMessage` and `toggleReaction` resolve `activeConversation?.id` cleanly after reload. |
 | 9 | High | `+ Cart` button slides off screen on 390px phone sticky bar | **Fixed** | `ListingDetailsPage.css` defines `.unimart-detail-mobile-sticky-bar .min-w-0 { min-width: 0; flex: 1 1 auto; }`. |
 | 10 | High | Photos are lost silently when browser storage quota is full | **Fixed** | `src/api/db.js` rethrows `QuotaExceededError`; `listingsApi.js` `createListing` & `updateListing` roll back atomically before writing `listings`. |
@@ -57,7 +57,7 @@ Status legend:
 | 16 | High | Chat draft moves across seller threads | **Fixed** | `ChatContext.jsx` stores drafts per conversation (`draftsByConvId`) instead of one global string. |
 | 17 | High | Admin can approve/reject content mutated after inspector opened | **Fixed** | `AdminPage.jsx`, `listingsSlice.js`, and `listingsApi.js` verify `updated_at` and `pendingEditCreatedAt` tokens and force refresh on conflict. |
 | 18 | High | Homepage loads 6.8 MB of full-resolution photos | **Fixed** | Generated 600px `< 80 KB` WebP thumbnails (`src/assets/products/thumbs/*.webp`, ~468 KB total) mapped to `item.thumb` on `ListingCard.jsx`. |
-| 19 | High | Anyone can register another person's `@chitkara.edu.in` email without server OTP | **Deferred (M3)** | Email domain & format validation tightened in Phase 8.1; server email ownership OTP verification is assigned to `M3`. |
+| 19 | High | Anyone can register another person's `@chitkara.edu.in` email without server OTP | **Fixed (M3 / M3.1)** *(SMTP env pending)* | Server issues HMAC-SHA256 email verification OTPs, blocks login (`403 EMAIL_NOT_VERIFIED`) until verified, never overwrites verified accounts, and reclaims stale unverified reservations after 15 minutes. |
 | 20 | High | Logo / Landing button leads signed-in users to silent logout | **Fixed** | `Navbar.jsx` logo navigates to `/`; `"Landing Page"` hidden when signed in; `LoginPage.jsx` `"Back to Marketplace"` preserves active session. |
 | 21 | Medium | Logging out in one tab leaves other tabs signed in | **Fixed** | `AuthContext.jsx` subscribes to `window` `storage` events on `unimart_active_session_user_v1`. |
 | 22 | Medium | Concurrent tabs overwrite cart items | **Fixed** | `CartContext.jsx` reads fresh `readPersistedCart` before writes and subscribes to cross-tab `storage` events. |
@@ -69,7 +69,7 @@ Status legend:
 | 28 | Medium | `"Reset demo data"` leaves carts, notifications, and chat history behind | **Fixed** | `db.js` `resetDatabase()` clears `unimart_chat_conversations_*`, `unimart_cart_*`, and `unimart_notifications_*` and broadcasts `unimart:database-reset`. |
 | 29 | Medium | Registration accepts malformed emails, symbols in student IDs, blank passwords, or reserved admin names | **Fixed** | `authApi.js` & `LoginPage.jsx` enforce strict email regex, 4–15 numeric student IDs, 2–60 char names excluding admin names, and non-whitespace passwords. |
 | 30 | Medium | Removing listing as Admin sends seller no alert | **Fixed** | `AdminPage.jsx` dispatches seller notification (`appendNotificationForUserId`) on permanent removal (`#30`; rejection reason UI enhancement scoped as optional admin workflow polish for `M4`). |
-| 31 | Medium | No rate limiting on login / OTP attempts | **Deferred (M3)** | Client-side lockouts are trivially bypassed; server attempt tracking & rate limiting assigned to `M3`. |
+| 31 | Medium | No rate limiting on login / OTP attempts | **Fixed (M3 / M3.1)** | Java `RateLimiter` returns HTTP `429` + `Retry-After` before PBKDF2 hashing; `ChallengeDao` enforces max `5` attempts and `60`-second resend cooldowns. |
 | 32 | Medium | Google users' listings display `"Campus Student"` instead of profile name | **Fixed** | `authApi.upsertGoogleUser` stores Google profile metadata in `unimart_db_users_v6` for seller attribution. |
 | 33 | Medium | Old chat messages always display `"Today"` | **Fixed** | `ChatContext.jsx` `sendMessage` persists formatted calendar dates (`toLocaleDateString('en-IN')`). |
 | 34 | Medium | Viva guide contradicts price-only auto-publish rule | **Fixed** | Updated `docs/VIVA_GUIDE.md` & `docs/DEMO_GUIDE.md` to match the live price auto-accept vs staged non-price diff rule accurately. |
@@ -93,5 +93,5 @@ Status legend:
 | 52 | Low | Filter panel renders duplicate desktop/mobile form DOM with repeating IDs | **Fixed** | `MarketplaceFilters.jsx` uses React `useId()` and mounts only the active viewport dialog (`!isMobileViewport` vs `isMobileViewport`). |
 | 53 | Low | Deleting a listing leaves orphaned `listing_pending_edits` & `wishlist` rows | **Fixed** | `listingsApi.js` `deleteListing` cleans up `listing_pending_edits` and `wishlist` alongside `listings` and `listing_photos`. |
 | 54 | Low | Damaged/forged session or `window.resetUniMartDemoData` active in production | **Fixed** | `AuthContext.jsx` validates session schema & user-table membership on load; `window.resetUniMartDemoData` gated behind `IS_DEMO_MODE`. |
-| 55 | Low | Forgot password reveals registered account existence | **Scoped / Deferred (M3)** | Ordinary builds refuse recovery with uniform server-OTP notice without leaking account existence; `--mode demo` retains test check (`M3` enforces uniform generic email response). |
+| 55 | Low | Forgot password reveals registered account existence | **Fixed (M3 / M3.1)** | `/api/auth/password/forgot` returns a uniform generic `200` message regardless of email existence when SMTP is configured (and `503` when SMTP is unconfigured without leaking emails). |
 | 56 | Low | Multi-user live catalog updates & server-enforced seller/admin policies | **Deferred (M4 / M7)** | Cross-device live updates & backend admin/seller policy enforcement assigned to `M4` (REST listings/moderation) and `M7` (deployment & ops). |

@@ -211,15 +211,27 @@ class AuthIntegrationTest {
     assertEquals(403, unverifiedLogin.statusCode());
     assertEquals("EMAIL_NOT_VERIFIED", JsonParser.parseString(unverifiedLogin.body()).getAsJsonObject().get("code").getAsString());
 
-    // Verify stored password_hash is PBKDF2, not plaintext
+    // Verify stored password_hash is PBKDF2, not plaintext, and OTP challenge uses HMAC-SHA256
     try (Connection conn = dbManager.openConnection();
-         PreparedStatement stmt = conn.prepareStatement("SELECT password_hash FROM users WHERE email = ?")) {
+         PreparedStatement stmt = conn.prepareStatement("SELECT id, password_hash FROM users WHERE email = ?")) {
       stmt.setString(1, "riya.verma@chitkara.edu.in");
       try (ResultSet rs = stmt.executeQuery()) {
         assertTrue(rs.next());
+        long userId = rs.getLong("id");
         String storedHash = rs.getString("password_hash");
         assertTrue(storedHash.startsWith("$pbkdf2-sha256$600000$"));
         assertFalse(storedHash.contains("Password123"));
+
+        try (PreparedStatement chStmt = conn.prepareStatement("SELECT code_hash FROM auth_challenges WHERE user_id = ?")) {
+          chStmt.setLong(1, userId);
+          try (ResultSet chRs = chStmt.executeQuery()) {
+            assertTrue(chRs.next());
+            String codeHash = chRs.getString("code_hash");
+            assertTrue(codeHash.startsWith("$hmac-sha256$v1$"), "Expected keyed HMAC-SHA256 prefix");
+            String sentOtp = emailSender.latestOtp("riya.verma@chitkara.edu.in", "verification");
+            assertFalse(codeHash.contains(sentOtp));
+          }
+        }
       }
     }
   }
@@ -465,15 +477,18 @@ class AuthIntegrationTest {
           """);
       assertEquals(401, wrong.statusCode());
     }
+    long t0 = System.nanoTime();
     HttpResponse<String> throttled = postJson(client, "/api/auth/login", """
         {"email":"rate.user@chitkara.edu.in","password":"WrongPassword123"}
         """);
+    long throttledMs = (System.nanoTime() - t0) / 1_000_000L;
     assertEquals(429, throttled.statusCode());
     assertTrue(throttled.headers().firstValue("Retry-After").isPresent());
+    assertTrue(throttledMs < 50, "Rate limiting should short-circuit before expensive PBKDF2 hashing (took " + throttledMs + "ms)");
 
     // Separate server with UnavailableEmailSender + UnconfiguredGoogleTokenVerifier behaves honestly (503 / 501)
     ExecutorService unconfExec = Executors.newFixedThreadPool(2);
-    AuthSettings unconfSettings = AuthSettings.defaultsForTests();
+    AuthSettings unconfSettings = AuthSettings.defaultsWithoutChallengeSecretForTests();
     HttpServer unconfServer = Main.startFullServer(
         "127.0.0.1",
         0,
@@ -494,7 +509,19 @@ class AuthIntegrationTest {
       assertEquals(200, cfgRes.statusCode());
       JsonObject cfg = JsonParser.parseString(cfgRes.body()).getAsJsonObject();
       assertFalse(cfg.get("emailDeliveryConfigured").getAsBoolean());
+      assertFalse(cfg.get("challengeReady").getAsBoolean());
       assertFalse(cfg.get("googleAuthConfigured").getAsBoolean());
+
+      HttpResponse<String> verifyNoSecret = client.send(
+          HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + unconfPort + "/api/auth/email/verify"))
+              .header("Content-Type", "application/json")
+              .header("X-Requested-With", "UniMart")
+              .POST(HttpRequest.BodyPublishers.ofString("{\"email\":\"rate.user@chitkara.edu.in\",\"otp\":\"123456\"}"))
+              .build(),
+          HttpResponse.BodyHandlers.ofString()
+      );
+      assertEquals(503, verifyNoSecret.statusCode());
+      assertEquals("CHALLENGE_CONFIG_UNAVAILABLE", JsonParser.parseString(verifyNoSecret.body()).getAsJsonObject().get("code").getAsString());
 
       HttpResponse<String> forgotUnconf = client.send(
           HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + unconfPort + "/api/auth/password/forgot"))
@@ -519,5 +546,42 @@ class AuthIntegrationTest {
       unconfServer.stop(0);
       unconfExec.shutdownNow();
     }
+  }
+
+  @Test
+  void staleUnverifiedRegistrationsReclaimSafelyWithoutEverOverwritingVerifiedUsers() throws Exception {
+    HttpClient client = newCookieClient();
+
+    // 1. Squatter registers victim email and student ID, leaves unverified
+    assertEquals(201, postJson(client, "/api/auth/register", """
+        {"name":"First Unverified","email":"victim@chitkara.edu.in","student_id":"2110996600","password":"SquatPassword1"}
+        """).statusCode());
+
+    // 2. Within 15-minute lock window, duplicate registration is blocked (409)
+    clock.advance(Duration.ofMinutes(5));
+    assertEquals(409, postJson(client, "/api/auth/register", """
+        {"name":"Legit Student","email":"victim@chitkara.edu.in","student_id":"2110996600","password":"RealPassword#2"}
+        """).statusCode());
+
+    // 3. Past 15-minute reclaim window (and past 10-minute OTP TTL), legitimate student reclaims cleanly
+    clock.advance(Duration.ofMinutes(11));
+    assertEquals(201, postJson(client, "/api/auth/register", """
+        {"name":"Legit Student","email":"victim@chitkara.edu.in","student_id":"2110996600","password":"RealPassword#2"}
+        """).statusCode());
+
+    String realOtp = emailSender.latestOtp("victim@chitkara.edu.in", "verification");
+    assertNotNull(realOtp);
+    assertEquals(200, postJson(client, "/api/auth/email/verify", String.format("""
+        {"email":"victim@chitkara.edu.in","otp":"%s"}
+        """, realOtp)).statusCode());
+
+    // 4. Verified accounts can NEVER be overwritten even much later
+    clock.advance(Duration.ofDays(5));
+    assertEquals(409, postJson(client, "/api/auth/register", """
+        {"name":"Attacker Later","email":"victim@chitkara.edu.in","student_id":"2110999999","password":"AttackPass#9"}
+        """).statusCode());
+    assertEquals(409, postJson(client, "/api/auth/register", """
+        {"name":"Attacker Later","email":"attacker@chitkara.edu.in","student_id":"2110996600","password":"AttackPass#9"}
+        """).statusCode());
   }
 }

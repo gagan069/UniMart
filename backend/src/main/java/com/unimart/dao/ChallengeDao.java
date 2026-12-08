@@ -12,11 +12,12 @@ import java.sql.Statement;
 import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.Objects;
 
 /**
  * Transactional JDBC DAO for auth_challenges (email verification & password reset OTPs).
- * Uses SELECT ... FOR UPDATE and atomic single-use consumption checks to prevent concurrent replay.
+ * Stores HMAC-SHA256 digests bound to user, purpose, unique challenge expiry, and random nonce.
  */
 public class ChallengeDao {
   @FunctionalInterface
@@ -50,12 +51,18 @@ public class ChallengeDao {
   public IssueResult issueChallenge(
       long userId,
       ChallengePurpose purpose,
-      String codeHash,
-      Instant now,
+      String rawOtp,
+      byte[] hmacKey,
+      Instant rawNow,
       Duration ttl,
       Duration cooldown,
       int maxAttempts
   ) {
+    // Truncate to seconds so JDBC Timestamp precision matches MySQL TIMESTAMP storage 1:1
+    Instant now = rawNow.truncatedTo(ChronoUnit.SECONDS);
+    Instant expiresAt = now.plus(ttl).truncatedTo(ChronoUnit.SECONDS);
+    String codeHash = TokenCrypto.hashChallengeCode(hmacKey, userId, purpose.dbValue(), expiresAt, rawOtp);
+
     try (Connection conn = dbManager.openConnection()) {
       boolean prevAutoCommit = conn.getAutoCommit();
       conn.setAutoCommit(false);
@@ -98,7 +105,7 @@ public class ChallengeDao {
           insStmt.setString(2, purpose.dbValue());
           insStmt.setString(3, codeHash);
           insStmt.setInt(4, maxAttempts);
-          insStmt.setTimestamp(5, Timestamp.from(now.plus(ttl)));
+          insStmt.setTimestamp(5, Timestamp.from(expiresAt));
           insStmt.setTimestamp(6, Timestamp.from(now));
           insStmt.executeUpdate();
           try (ResultSet keys = insStmt.getGeneratedKeys()) {
@@ -134,9 +141,11 @@ public class ChallengeDao {
       long userId,
       ChallengePurpose purpose,
       String rawCode,
-      Instant now,
+      byte[] hmacKey,
+      Instant rawNow,
       ConnectionAction onConsumed
   ) {
+    Instant now = rawNow.truncatedTo(ChronoUnit.SECONDS);
     try (Connection conn = dbManager.openConnection()) {
       boolean prevAutoCommit = conn.getAutoCommit();
       conn.setAutoCommit(false);
@@ -180,7 +189,14 @@ public class ChallengeDao {
           return new ConsumeResult(ConsumeStatus.TOO_MANY_ATTEMPTS, 0);
         }
 
-        boolean matches = TokenCrypto.verifyChallengeCode(userId, purpose.dbValue(), rawCode, storedHash);
+        boolean matches = TokenCrypto.verifyChallengeCode(
+            hmacKey,
+            userId,
+            purpose.dbValue(),
+            expiresAt,
+            rawCode,
+            storedHash
+        );
         if (!matches) {
           int nextAttempts = attempts + 1;
           boolean lockNow = nextAttempts >= maxAttempts;

@@ -21,6 +21,9 @@ export const wishlistApi = {
    */
   async getWishlist(userId) {
     await delay(250);
+    if (!IS_DEMO_MODE) {
+      return { data: [], listingIds: [] };
+    }
     const scopedId = scopeWishlistUserId(userId);
     if (!scopedId) {
       throw new Error('Please log in with your Chitkara account to view your wishlist.');
@@ -48,6 +51,11 @@ export const wishlistApi = {
    */
   async addToWishlist(userId, listingId) {
     await delay(200);
+    if (!IS_DEMO_MODE) {
+      throw new Error(
+        'Saved items persistence requires M4 backend integration. Switch to Demo Mode (--mode demo) to preview local wishlists.'
+      );
+    }
     const scopedId = scopeWishlistUserId(userId);
     if (!scopedId) {
       throw new Error('Please log in with your Chitkara account to save items.');
@@ -75,6 +83,11 @@ export const wishlistApi = {
    */
   async removeFromWishlist(userId, listingId) {
     await delay(200);
+    if (!IS_DEMO_MODE) {
+      throw new Error(
+        'Saved items persistence requires M4 backend integration. Switch to Demo Mode (--mode demo) to preview local wishlists.'
+      );
+    }
     const scopedId = scopeWishlistUserId(userId);
     if (!scopedId) {
       throw new Error('Authentication required.');

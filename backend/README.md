@@ -10,7 +10,7 @@ This directory contains the Java 21 HTTP backend, JDBC data access layer, crypto
 - **Database Readiness (`DatabaseManager.java`)**: Verifies MySQL 8.0 connectivity and validates both `V001` (`users`, `schema_migrations`) and `V002` (`sessions`, `auth_challenges`) schema metadata via JDBC `DatabaseMetaData` for `GET /api/ready`.
 - **Cryptographic Auth (`com.unimart.auth`)**:
   - `PasswordHasher`: `PBKDF2WithHmacSHA256` (`600,000` iterations, 16-byte random salt, constant-time `MessageDigest.isEqual` check + dummy check on missing accounts).
-  - `TokenCrypto`: 32-byte `SecureRandom` opaque session tokens stored strictly as SHA-256 hex digests in `sessions.token_hash`; salted per-challenge OTP hashes bound to `(userId, purpose)`.
+  - `TokenCrypto`: 32-byte `SecureRandom` opaque session tokens stored strictly as SHA-256 hex digests in `sessions.token_hash`; keyed **HMAC-SHA256 (`AUTH_CHALLENGE_SECRET`, >= 32 bytes Base64)** OTP challenge digests bound to nonce, userId, purpose, and expiration (never falling back to unkeyed hashing).
   - `AuthValidator`: Enforces `@chitkara.edu.in` domain, numeric Student ID, reserved-name guards on registration, `8..128` char password strength, and 6-digit OTP format.
   - `CsrfGuard` & `RateLimiter`: Origin/Referer allowlist + `application/json` / `X-Requested-With` custom-header protection on unsafe methods, plus sliding fixed-window HTTP `429` throttling with `Retry-After`.
   - `EmailSender` & `GoogleTokenVerifier`: Explicit honest unconfigured behavior (`503 EMAIL_DELIVERY_UNCONFIGURED`, `501 GOOGLE_AUTH_UNCONFIGURED`) unless real SMTP / Google OAuth environment variables are configured.
@@ -49,16 +49,23 @@ java -jar target\unimart-backend-0.1.0-SNAPSHOT.jar
 
 ---
 
-## 3. Local Admin Provisioning CLI (`AdminProvisionCli`)
+## 3. Local Development Account Provisioning CLI (`AdminProvisionCli`)
 
-Never store admin credentials in migrations or source files. Provision or promote a verified Campus Admin interactively:
+Never store passwords in migrations or source files, and never pass `--password` on command-line arguments. Provision a verified Campus Admin or development student accounts interactively for M4/M5 testing:
 
 ```powershell
 cd backend
-java -cp "target\classes;target\lib\*" com.unimart.cli.AdminProvisionCli --email admin@chitkara.edu.in --name "Campus Admin" --student-id ADMIN-001
+$env:JAVA_HOME = "C:\Program Files\Java\jdk-26.0.1"
+
+# Development Administrator
+java -cp "target\classes;target\lib\*" com.unimart.cli.AdminProvisionCli --role admin --email dev.admin@chitkara.edu.in --name "Dev Campus Admin" --student-id ADMIN-001
+
+# Development Students (for M4 marketplace & M5 messaging testing)
+java -cp "target\classes;target\lib\*" com.unimart.cli.AdminProvisionCli --role student --email dev.student1@chitkara.edu.in --name "Dev Student One" --student-id 2110999001
+java -cp "target\classes;target\lib\*" com.unimart.cli.AdminProvisionCli --role student --email dev.student2@chitkara.edu.in --name "Dev Student Two" --student-id 2110999002
 ```
 
-When testing registration locally without SMTP credentials configured, you can locally verify a registered user's email:
+When testing registration locally without SMTP credentials configured, you can locally mark a registered user verified:
 
 ```powershell
 java -cp "target\classes;target\lib\*" com.unimart.cli.AdminProvisionCli --verify-email student@chitkara.edu.in

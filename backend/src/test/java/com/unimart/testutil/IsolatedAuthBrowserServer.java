@@ -46,9 +46,13 @@ public final class IsolatedAuthBrowserServer {
         base.dbUser(),
         base.dbPassword()
     );
+    byte[] testHmacKey = new byte[32];
+    new java.security.SecureRandom().nextBytes(testHmacKey);
+    String testChallengeSecret = java.util.Base64.getEncoder().encodeToString(testHmacKey);
     AuthSettings settings = AuthSettings.load(
         Map.of(
             "APP_PORT", String.valueOf(port),
+            "AUTH_CHALLENGE_SECRET", testChallengeSecret,
             "AUTH_ALLOWED_ORIGINS",
             "http://127.0.0.1:4173,http://localhost:4173,http://127.0.0.1:4179,http://localhost:4179,http://127.0.0.1:5173,http://localhost:5173,http://127.0.0.1:" + port
         ),

@@ -3,6 +3,10 @@ package com.unimart.auth;
 import com.unimart.http.ApiException;
 import org.junit.jupiter.api.Test;
 
+import java.security.SecureRandom;
+import java.time.Instant;
+import java.util.Arrays;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
@@ -12,30 +16,46 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class PasswordHasherAndCryptoTest {
 
   @Test
-  void pbkdf2UsesRandomSaltsHighIterationsAndConstantTimeVerify() {
+  void pbkdf2UsesRandomSaltsHighIterationsConstantTimeVerifyAndBenchmark() {
     PasswordHasher hasher = new PasswordHasher();
     assertTrue(hasher.iterations() >= 600_000);
 
-    long startNanos = System.nanoTime();
-    String hashA = hasher.hash("CampusPass#2026");
-    long hashDurationMs = (System.nanoTime() - startNanos) / 1_000_000L;
+    // Warmup
+    String warmupHash = hasher.hash("WarmupPass#2026");
+    assertTrue(hasher.verify("WarmupPass#2026", warmupHash));
+
+    long[] hashTimesMs = new long[5];
+    long[] verifyTimesMs = new long[5];
+    String sampleHash = null;
+    for (int i = 0; i < 5; i++) {
+      long t0 = System.nanoTime();
+      String h = hasher.hash("CampusPass#2026");
+      long t1 = System.nanoTime();
+      assertTrue(hasher.verify("CampusPass#2026", h));
+      long t2 = System.nanoTime();
+      hashTimesMs[i] = (t1 - t0) / 1_000_000L;
+      verifyTimesMs[i] = (t2 - t1) / 1_000_000L;
+      sampleHash = h;
+    }
+    long[] sortedHash = Arrays.copyOf(hashTimesMs, hashTimesMs.length);
+    long[] sortedVerify = Arrays.copyOf(verifyTimesMs, verifyTimesMs.length);
+    Arrays.sort(sortedHash);
+    Arrays.sort(sortedVerify);
+    System.out.println("[BENCHMARK] PBKDF2WithHmacSHA256 iterations=" + hasher.iterations()
+        + " hash_median_ms=" + sortedHash[2] + " verify_median_ms=" + sortedVerify[2]);
+
     String hashB = hasher.hash("CampusPass#2026");
-
-    assertNotEquals(hashA, hashB, "Identical passwords must receive distinct salts");
-    assertTrue(hashA.startsWith("$pbkdf2-sha256$600000$"));
-    assertTrue(hasher.verify("CampusPass#2026", hashA));
-    assertTrue(hasher.verify("CampusPass#2026", hashB));
-    assertFalse(hasher.verify("WrongPass#2026", hashA));
+    assertNotEquals(sampleHash, hashB, "Identical passwords must receive distinct salts");
+    assertTrue(sampleHash.startsWith("$pbkdf2-sha256$600000$"));
+    assertFalse(hasher.verify("WrongPass#2026", sampleHash));
     assertFalse(hasher.verify("CampusPass#2026", "$pbkdf2-sha256$100$AAAA$BBBB"));
-    assertFalse(hasher.verify(null, hashA));
+    assertFalse(hasher.verify(null, sampleHash));
     assertFalse(hasher.verify("CampusPass#2026", "malformed"));
-    assertTrue(hashDurationMs >= 0);
-
     assertThrows(IllegalArgumentException.class, () -> new PasswordHasher(10_000));
   }
 
   @Test
-  void tokenCryptoBindsChallengesToUserAndPurpose() {
+  void tokenCryptoEnforcesHmacSecretAndContextBinding() {
     String tokenA = TokenCrypto.generateOpaqueSessionToken();
     String tokenB = TokenCrypto.generateOpaqueSessionToken();
     assertNotEquals(tokenA, tokenB);
@@ -48,12 +68,30 @@ class PasswordHasherAndCryptoTest {
     String otp = TokenCrypto.generateSixDigitOtp();
     assertTrue(otp.matches("^\\d{6}$"));
 
-    String challengeHash = TokenCrypto.hashChallengeCode(42L, "email_verification", otp);
-    assertFalse(challengeHash.contains(otp));
-    assertTrue(TokenCrypto.verifyChallengeCode(42L, "email_verification", otp, challengeHash));
-    assertFalse(TokenCrypto.verifyChallengeCode(99L, "email_verification", otp, challengeHash));
-    assertFalse(TokenCrypto.verifyChallengeCode(42L, "password_reset", otp, challengeHash));
-    assertFalse(TokenCrypto.verifyChallengeCode(42L, "email_verification", "000000", challengeHash));
+    byte[] key = new byte[32];
+    new SecureRandom().nextBytes(key);
+    byte[] wrongKey = new byte[32];
+    new SecureRandom().nextBytes(wrongKey);
+    Instant expiresAt = Instant.parse("2026-12-08T12:10:00Z");
+
+    assertThrows(IllegalStateException.class, () ->
+        TokenCrypto.hashChallengeCode(null, 42L, "email_verification", expiresAt, otp));
+    assertThrows(IllegalStateException.class, () ->
+        TokenCrypto.hashChallengeCode(new byte[16], 42L, "email_verification", expiresAt, otp));
+
+    String challengeMac = TokenCrypto.hashChallengeCode(key, 42L, "email_verification", expiresAt, otp);
+    assertTrue(challengeMac.startsWith("$hmac-sha256$v1$"));
+    assertFalse(challengeMac.contains(otp));
+
+    assertTrue(TokenCrypto.verifyChallengeCode(key, 42L, "email_verification", expiresAt, otp, challengeMac));
+    assertFalse(TokenCrypto.verifyChallengeCode(wrongKey, 42L, "email_verification", expiresAt, otp, challengeMac));
+    assertFalse(TokenCrypto.verifyChallengeCode(key, 99L, "email_verification", expiresAt, otp, challengeMac));
+    assertFalse(TokenCrypto.verifyChallengeCode(key, 42L, "password_reset", expiresAt, otp, challengeMac));
+    assertFalse(TokenCrypto.verifyChallengeCode(key, 42L, "email_verification", expiresAt.plusSeconds(1), otp, challengeMac));
+    assertFalse(TokenCrypto.verifyChallengeCode(key, 42L, "email_verification", expiresAt, "000000", challengeMac));
+
+    // Legacy unkeyed salt:sha256 formats must be strictly rejected
+    assertFalse(TokenCrypto.verifyChallengeCode(key, 42L, "email_verification", expiresAt, otp, "abcdef123456:0123456789abcdef"));
   }
 
   @Test

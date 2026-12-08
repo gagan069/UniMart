@@ -13,6 +13,15 @@
 
 import { getTable, setTable, delay } from './db.js';
 import { categories } from '../lib/categories.js';
+import { IS_DEMO_MODE } from '../lib/demoMode.js';
+
+function assertDemoModeForMutation(featureLabel) {
+  if (!IS_DEMO_MODE) {
+    throw new Error(
+      `${featureLabel} requires M4 MySQL persistence. Switch to Demo Mode (--mode demo) to preview browser-local catalog writes.`
+    );
+  }
+}
 import imgCalcBook from '../assets/products/calculus.jpg';
 import imgMatchaMug from '../assets/products/matcha_mug.jpg';
 import imgGraphCalc from '../assets/products/graphing_calc.jpg';
@@ -170,6 +179,7 @@ export const listingsApi = {
    * Create new listing (starts in 'pending' status for admin approval)
    */
   async createListing(data, currentUser) {
+    assertDemoModeForMutation('Listing submission');
     await delay(350);
     if (!currentUser) {
       throw new Error('Guests cannot list items. Please log in with your Chitkara credentials.');
@@ -241,6 +251,7 @@ export const listingsApi = {
    *   Proposed changes are recorded in listing_pending_edits. Replaces any prior pending edit.
    */
   async updateListing(id, updates, currentUser) {
+    assertDemoModeForMutation('Listing editing');
     await delay(300);
     if (!currentUser) {
       throw new Error('Authentication required to edit listings.');
@@ -533,6 +544,7 @@ export const listingsApi = {
    * - If new listing: marks status 'approved' and keeps each listing's own badge. Brand-new student listings get 'Verified'.
    */
   async approveListing(id, currentUser, options = {}) {
+    assertDemoModeForMutation('Admin moderation approvals');
     await delay(250);
     if (currentUser?.role !== 'admin') {
       throw new Error('Only campus administrators can approve marketplace listings.');
@@ -632,6 +644,7 @@ export const listingsApi = {
    * - If new listing: sets status 'rejected' instead of deleting it. Owner sees it in My Listings.
    */
   async rejectListing(id, currentUser, options = {}) {
+    assertDemoModeForMutation('Admin moderation rejections');
     await delay(250);
     if (currentUser?.role !== 'admin') {
       throw new Error('Only campus administrators can reject marketplace listings.');
@@ -695,6 +708,7 @@ export const listingsApi = {
    * Delete listing (Owner or Admin)
    */
   async deleteListing(id, currentUser) {
+    assertDemoModeForMutation('Listing deletion');
     await delay(250);
     if (!currentUser) throw new Error('Authentication required.');
 

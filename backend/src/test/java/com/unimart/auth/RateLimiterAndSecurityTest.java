@@ -9,10 +9,15 @@ import com.unimart.http.ApiRouter;
 import com.unimart.http.JsonUtil;
 import org.junit.jupiter.api.Test;
 
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.net.Socket;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -22,6 +27,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -73,13 +79,37 @@ class RateLimiterAndSecurityTest {
   }
 
   @Test
-  void csrfAndJsonGuardsBlockUnsafeOriginsWrongMediaTypesAndOversizePayloads() throws Exception {
+  void authSettingsRequireSecureCookiesForHttpsOriginsAndEmitCookieFlags() {
+    assertThrows(IllegalStateException.class, () ->
+        AuthSettings.load(Map.of(
+            "AUTH_ALLOWED_ORIGINS", "https://unimart.edu.in",
+            "AUTH_COOKIE_SECURE", "false"
+        ), null, null));
+
+    AuthSettings prod = AuthSettings.load(Map.of(
+        "AUTH_ALLOWED_ORIGINS", "https://unimart.edu.in",
+        "AUTH_COOKIE_SECURE", "true"
+    ), null, null);
+    assertTrue(prod.cookieSecure());
+    assertFalse(prod.hasChallengeSecret());
+
+    AuthSettings local = AuthSettings.defaultsForTests();
+    assertFalse(local.cookieSecure());
+    assertTrue(local.hasChallengeSecret());
+  }
+
+  @Test
+  void csrfAndJsonGuardsEnforceOriginRefererCustomHeaderAndMediaTypes() throws Exception {
     AuthSettings settings = AuthSettings.defaultsForTests();
     ApiRouter router = new ApiRouter();
-    router.register("POST", "/api/auth/test-guard", exchange -> {
-      CsrfGuard.verifyUnsafeRequest(exchange, settings, true);
+    router.register("POST", "/api/auth/test-json", exchange -> {
+      CsrfGuard.verifyJsonMutation(exchange, settings);
       Map<?, ?> body = JsonUtil.readJsonObject(exchange, Map.class);
       JsonUtil.sendJson(exchange, 200, Map.of("ok", body != null));
+    });
+    router.register("POST", "/api/auth/test-action", exchange -> {
+      CsrfGuard.verifyActionMutation(exchange, settings);
+      JsonUtil.sendJson(exchange, 200, Map.of("ok", true));
     });
 
     ExecutorService exec = Executors.newFixedThreadPool(2);
@@ -92,50 +122,83 @@ class RateLimiterAndSecurityTest {
 
     try {
       HttpClient client = HttpClient.newHttpClient();
-      URI endpoint = URI.create("http://127.0.0.1:" + port + "/api/auth/test-guard");
+      URI jsonEndpoint = URI.create("http://127.0.0.1:" + port + "/api/auth/test-json");
 
-      // Note: HttpClient restricts setting Origin header directly unless allowed via jdk.httpclient.allowRestrictedHeaders;
-      // verify Content-Type 415, malformed JSON 400, missing custom/json headers 415, and oversized body 413 cleanly.
+      // Missing X-Requested-With -> 403
+      HttpResponse<String> noHeader = client.send(
+          HttpRequest.newBuilder(jsonEndpoint)
+              .header("Content-Type", "application/json")
+              .POST(HttpRequest.BodyPublishers.ofString("{}"))
+              .build(),
+          HttpResponse.BodyHandlers.ofString()
+      );
+      assertEquals(403, noHeader.statusCode());
+
+      // Wrong Content-Type -> 415
       HttpResponse<String> wrongType = client.send(
-          HttpRequest.newBuilder(endpoint)
+          HttpRequest.newBuilder(jsonEndpoint)
               .header("Content-Type", "text/plain")
+              .header("X-Requested-With", "UniMart")
               .POST(HttpRequest.BodyPublishers.ofString("hello"))
               .build(),
           HttpResponse.BodyHandlers.ofString()
       );
       assertEquals(415, wrongType.statusCode());
 
+      // Malformed JSON -> 400
       HttpResponse<String> badJson = client.send(
-          HttpRequest.newBuilder(endpoint)
+          HttpRequest.newBuilder(jsonEndpoint)
               .header("Content-Type", "application/json")
+              .header("X-Requested-With", "UniMart")
               .POST(HttpRequest.BodyPublishers.ofString("{not-json"))
               .build(),
           HttpResponse.BodyHandlers.ofString()
       );
       assertEquals(400, badJson.statusCode());
 
+      // Oversized body -> 413
       String hugeJson = "{\"pad\":\"" + "a".repeat(20_000) + "\"}";
       HttpResponse<String> tooLarge = client.send(
-          HttpRequest.newBuilder(endpoint)
+          HttpRequest.newBuilder(jsonEndpoint)
               .header("Content-Type", "application/json")
+              .header("X-Requested-With", "UniMart")
               .POST(HttpRequest.BodyPublishers.ofString(hugeJson))
               .build(),
           HttpResponse.BodyHandlers.ofString()
       );
       assertEquals(413, tooLarge.statusCode());
 
-      HttpResponse<String> valid = client.send(
-          HttpRequest.newBuilder(endpoint)
-              .header("Content-Type", "application/json")
-              .header("X-Requested-With", "UniMart")
-              .POST(HttpRequest.BodyPublishers.ofString("{\"hello\":\"world\"}"))
-              .build(),
-          HttpResponse.BodyHandlers.ofString()
-      );
-      assertEquals(200, valid.statusCode());
+      // Raw HTTP socket verification for Origin & Referer policy
+      assertEquals(403, sendRawPost(port, "/api/auth/test-json", "Origin: https://evil.example\r\nX-Requested-With: UniMart\r\nContent-Type: application/json\r\n", "{}"));
+      assertEquals(403, sendRawPost(port, "/api/auth/test-json", "Origin: null\r\nX-Requested-With: UniMart\r\nContent-Type: application/json\r\n", "{}"));
+      assertEquals(403, sendRawPost(port, "/api/auth/test-json", "Referer: https://evil.example/steal\r\nX-Requested-With: UniMart\r\nContent-Type: application/json\r\n", "{}"));
+      assertEquals(403, sendRawPost(port, "/api/auth/test-action", "Content-Type: application/x-www-form-urlencoded\r\n", "a=1"));
+      assertEquals(200, sendRawPost(port, "/api/auth/test-json", "Origin: http://127.0.0.1:5173\r\nX-Requested-With: UniMart\r\nContent-Type: application/json\r\n", "{\"hello\":\"world\"}"));
+      assertEquals(200, sendRawPost(port, "/api/auth/test-action", "Origin: http://127.0.0.1:5173\r\nX-Requested-With: UniMart\r\n", ""));
     } finally {
       server.stop(0);
       exec.shutdownNow();
+    }
+  }
+
+  private static int sendRawPost(int port, String path, String extraHeaders, String body) throws Exception {
+    byte[] bodyBytes = body.getBytes(StandardCharsets.UTF_8);
+    String req = "POST " + path + " HTTP/1.1\r\n"
+        + "Host: 127.0.0.1:" + port + "\r\n"
+        + "Connection: close\r\n"
+        + extraHeaders
+        + "Content-Length: " + bodyBytes.length + "\r\n\r\n"
+        + body;
+    try (Socket socket = new Socket("127.0.0.1", port)) {
+      OutputStream out = socket.getOutputStream();
+      out.write(req.getBytes(StandardCharsets.UTF_8));
+      out.flush();
+      BufferedReader reader = new BufferedReader(new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8));
+      String statusLine = reader.readLine();
+      if (statusLine == null || statusLine.split(" ").length < 2) {
+        return -1;
+      }
+      return Integer.parseInt(statusLine.split(" ")[1]);
     }
   }
 }

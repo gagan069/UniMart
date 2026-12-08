@@ -15,12 +15,13 @@ import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.HashMap;
+import java.util.Locale;
 import java.util.Map;
 
 /**
- * Local CLI tool for provisioning or promoting a genuine Campus Admin account
- * and optionally verifying a registered student account when email SMTP is unconfigured.
- * Passwords are entered interactively and never stored in source code or migrations.
+ * Local CLI tool for provisioning verified development accounts (admin or student)
+ * and locally verifying registered accounts when SMTP is unconfigured.
+ * Passwords are entered interactively and never accepted on command-line arguments.
  */
 public final class AdminProvisionCli {
   private AdminProvisionCli() {}
@@ -29,6 +30,10 @@ public final class AdminProvisionCli {
     if (args.length == 0 || hasFlag(args, "--help")) {
       printUsage();
       return;
+    }
+    if (hasFlag(args, "--password") || hasFlag(args, "-p")) {
+      System.err.println("[CLI] Passing passwords on command-line arguments is forbidden for security. Omit --password and enter it interactively.");
+      System.exit(1);
     }
 
     AppConfig config = AppConfig.load();
@@ -49,36 +54,59 @@ public final class AdminProvisionCli {
         System.err.println("[CLI] No user found with email: " + email);
         System.exit(1);
       }
-      System.out.println("[CLI] Verified email for user: " + email);
+      System.out.println("[CLI] Local dev verification override applied to: " + email + " (local development only; not externally SMTP-verified)");
       return;
     }
 
-    String email = AuthValidator.normalizeEmail(flags.get("--email"));
-    String name = flags.containsKey("--name")
-        ? AuthValidator.validateFullName(flags.get("--name"), false)
-        : "Campus Admin";
-    String studentId = flags.getOrDefault("--student-id", "ADMIN-001").trim();
-    String department = AuthValidator.normalizeOptionalDepartment(flags.getOrDefault("--department", "Administration"));
+    String role = flags.getOrDefault("--role", "admin").trim().toLowerCase(Locale.ROOT);
+    if (!"admin".equals(role) && !"student".equals(role)) {
+      System.err.println("[CLI] Invalid --role value. Expected 'admin' or 'student'.");
+      System.exit(1);
+    }
 
-    String password = promptPasswordConfirmed();
+    String email = AuthValidator.normalizeEmail(flags.get("--email"));
+    boolean isAdmin = "admin".equals(role);
+    String name = flags.containsKey("--name")
+        ? AuthValidator.validateFullName(flags.get("--name"), !isAdmin)
+        : (isAdmin ? "Campus Admin" : "Dev Student");
+    String studentId = isAdmin
+        ? flags.getOrDefault("--student-id", "ADMIN-001").trim()
+        : AuthValidator.validateStudentId(flags.get("--student-id"));
+    String department = AuthValidator.normalizeOptionalDepartment(
+        flags.getOrDefault("--department", isAdmin ? "Administration" : "Computer Science & Engineering")
+    );
+
+    String password = promptPasswordConfirmed(role, email);
     AuthValidator.validateNewPassword(password);
     String passwordHash = new PasswordHasher().hash(password);
 
-    AuthUser admin = userDao.upsertAdminAccount(name, email, studentId, department, passwordHash, Instant.now());
-    System.out.println("[CLI] Admin account ready: id=" + admin.id()
-        + ", email=" + admin.email()
-        + ", role=" + admin.role()
-        + ", verified=" + admin.isEmailVerified());
+    AuthUser provisioned = userDao.upsertDevelopmentAccount(
+        name,
+        email,
+        studentId,
+        department,
+        role,
+        passwordHash,
+        Instant.now()
+    );
+    System.out.println("[CLI] Locally provisioned verified development account: id=" + provisioned.id()
+        + ", role=" + provisioned.role()
+        + ", email=" + provisioned.email()
+        + ", student_id=" + provisioned.studentId()
+        + ", source=local-dev-cli (not externally SMTP-verified)");
   }
 
-  private static String promptPasswordConfirmed() throws IOException {
+  private static String promptPasswordConfirmed(String role, String email) throws IOException {
     Console console = System.console();
     if (console != null) {
-      char[] first = console.readPassword("Enter admin password (min %d chars): ", AuthValidator.MIN_PASSWORD_LENGTH);
+      char[] first = console.readPassword(
+          "Enter password for %s (%s, min %d chars): ",
+          role, email, AuthValidator.MIN_PASSWORD_LENGTH
+      );
       if (first == null) {
         throw new IllegalStateException("Password input cancelled.");
       }
-      char[] confirm = console.readPassword("Confirm admin password: ");
+      char[] confirm = console.readPassword("Confirm password: ");
       if (confirm == null || !String.valueOf(first).equals(String.valueOf(confirm))) {
         throw new IllegalArgumentException("Passwords do not match.");
       }
@@ -86,7 +114,7 @@ public final class AdminProvisionCli {
     }
 
     BufferedReader reader = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8));
-    System.out.print("Enter admin password (min " + AuthValidator.MIN_PASSWORD_LENGTH + " chars): ");
+    System.out.print("Enter password for " + role + " (" + email + ", min " + AuthValidator.MIN_PASSWORD_LENGTH + " chars): ");
     System.out.flush();
     String line = reader.readLine();
     if (line == null || line.isEmpty()) {
@@ -114,11 +142,13 @@ public final class AdminProvisionCli {
   }
 
   private static void printUsage() {
-    System.out.println("UniMart Local Admin Provisioning CLI (M3)");
+    System.out.println("UniMart Local Development Account Provisioning CLI (M3.1)");
     System.out.println("Usage:");
-    System.out.println("  Create or promote a verified Campus Admin (prompts securely for password):");
-    System.out.println("    java -cp target/classes;target/lib/* com.unimart.cli.AdminProvisionCli --email admin@chitkara.edu.in [--name \"Campus Admin\"] [--student-id ADMIN-001]");
-    System.out.println("  Verify a registered user's email locally when SMTP is unconfigured:");
-    System.out.println("    java -cp target/classes;target/lib/* com.unimart.cli.AdminProvisionCli --verify-email student@chitkara.edu.in");
+    System.out.println("  Provision or update a verified development administrator (interactive password prompt):");
+    System.out.println("    java -cp \"target/classes;target/lib/*\" com.unimart.cli.AdminProvisionCli --role admin --email dev.admin@chitkara.edu.in --name \"Dev Campus Admin\" --student-id ADMIN-001");
+    System.out.println("  Provision or update a verified development student account (interactive password prompt):");
+    System.out.println("    java -cp \"target/classes;target/lib/*\" com.unimart.cli.AdminProvisionCli --role student --email dev.student1@chitkara.edu.in --name \"Dev Student One\" --student-id 2110999001");
+    System.out.println("  Locally mark a registered user email as verified when SMTP is unconfigured:");
+    System.out.println("    java -cp \"target/classes;target/lib/*\" com.unimart.cli.AdminProvisionCli --verify-email student@chitkara.edu.in");
   }
 }
