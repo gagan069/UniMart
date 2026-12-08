@@ -1,4 +1,6 @@
 import React from 'react';
+import ListingImage from '../ListingImage.jsx';
+import { formatListingPrice } from '../../lib/constants.js';
 import imgCalcBook from '../../assets/products/calculus.jpg';
 import imgMatchaMug from '../../assets/products/matcha_mug.jpg';
 import imgGraphCalc from '../../assets/products/graphing_calc.jpg';
@@ -17,33 +19,35 @@ export default function Step2Photos({
   handleAddSamplePhoto,
   handleMovePhoto,
   handleRemovePhoto,
-  handlePublishListing
+  handlePublishListing,
+  isSubmitting = false,
+  submitError = ''
 }) {
   return (
     <div>
       {/* Step 2 Form */}
       <form onSubmit={handlePublishListing} noValidate>
         {/* Summary Review Strip */}
-        <div className="unimart-review-summary-card d-flex justify-content-between align-items-center mb-3">
-          <div>
-            <div className="fw-bold text-truncate" style={{ maxWidth: '320px', fontSize: '0.92rem' }}>
+        <div className="unimart-review-summary-card d-flex justify-content-between align-items-center mb-3 gap-2">
+          <div style={{ minWidth: 0, flex: 1 }}>
+            <div className="fw-bold text-truncate" style={{ fontSize: '0.92rem' }}>
               {formData.title || 'Untitled Item'}
             </div>
-            <div className="small text-muted d-flex align-items-center gap-2 mt-1">
+            <div className="small text-muted d-flex align-items-center flex-wrap gap-1 mt-1">
               <span className="badge bg-light text-dark border rounded-pill px-2 py-0.5">
                 {selectedCategoryObj?.name || 'Category'}
               </span>
               <span>•</span>
-              <span className="fw-bold text-success">₹{Number(formData.price || 0).toLocaleString('en-IN')}</span>
+              <span className="fw-bold text-success">{formatListingPrice(formData.price)}</span>
               <span>•</span>
               <span>{formData.condition}</span>
               <span>•</span>
-              <span>📍 {formData.meetupSpot === 'Other' ? formData.customMeetupSpot : formData.meetupSpot}</span>
+              <span className="text-break">📍 {formData.meetupSpot === 'Other' ? formData.customMeetupSpot : formData.meetupSpot}</span>
             </div>
           </div>
           <button
             type="button"
-            className="btn btn-sm btn-link text-decoration-none fw-semibold p-0 text-muted"
+            className="btn btn-sm btn-link text-decoration-none fw-semibold p-0 text-muted flex-shrink-0"
             onClick={() => setCurrentStep(1)}
             title="Edit item details"
           >
@@ -67,8 +71,9 @@ export default function Step2Photos({
             onChange={(e) => handlePhotoFiles(e.target.files)}
           />
 
-          <div
-            className={`unimart-photo-dropzone ${isDragging ? 'dragging' : ''}`}
+          <button
+            type="button"
+            className={`unimart-photo-dropzone w-100 text-center ${isDragging ? 'dragging' : ''}`}
             onClick={() => fileInputRef.current && fileInputRef.current.click()}
             onDragOver={(e) => {
               e.preventDefault();
@@ -83,6 +88,7 @@ export default function Step2Photos({
               setIsDragging(false);
               handlePhotoFiles(e.dataTransfer.files);
             }}
+            aria-label="Upload listing photos by browsing or dropping image files"
           >
             <div className="unimart-dropzone-icon-wrap mb-2">
               <span className="material-symbols-outlined" style={{ fontSize: '36px' }}>
@@ -95,7 +101,7 @@ export default function Step2Photos({
             <div className="text-muted" style={{ fontSize: '0.75rem' }}>
               Supports JPG, PNG, WebP (Max 15MB each, auto-compressed, up to 4 photos)
             </div>
-          </div>
+          </button>
 
           {formErrors.photos && (
             <div className="invalid-feedback d-block text-danger small mt-1" role="alert">
@@ -156,7 +162,13 @@ export default function Step2Photos({
             <div className="unimart-photo-previews-grid">
               {formData.photos.map((photo, idx) => (
                 <div key={idx} className="unimart-photo-preview-item">
-                  <img src={photo} alt={`Upload ${idx + 1}`} className="unimart-photo-preview-img" />
+                  <ListingImage
+                    src={photo}
+                    alt={`Upload ${idx + 1}`}
+                    className="unimart-photo-preview-img"
+                    fallbackIcon="broken_image"
+                    iconSize={26}
+                  />
                   {idx === 0 && (
                     <span className="unimart-cover-badge">★ Cover</span>
                   )}
@@ -211,11 +223,19 @@ export default function Step2Photos({
           </div>
         )}
 
+        {submitError && (
+          <div className="alert alert-danger py-2 px-3 small rounded-3 mb-3 d-flex align-items-center gap-2" role="alert">
+            <span className="material-symbols-outlined" style={{ fontSize: '18px' }}>error_outline</span>
+            <span>{submitError}</span>
+          </div>
+        )}
+
         {/* Action Buttons: Back & Publish / Save Changes */}
-        <div className="d-flex align-items-center justify-content-between gap-3 pt-2">
+        <div className="d-flex flex-column-reverse flex-sm-row align-items-stretch align-items-sm-center justify-content-between gap-2 gap-sm-3 pt-2">
           <button
             type="button"
-            className="btn btn-outline-secondary rounded-pill px-4 py-2"
+            className="btn btn-outline-secondary rounded-pill px-4 py-2 d-inline-flex align-items-center justify-content-center"
+            disabled={isSubmitting}
             onClick={() => setCurrentStep(1)}
           >
             <span className="d-flex align-items-center gap-1">
@@ -227,12 +247,22 @@ export default function Step2Photos({
           <button
             type="submit"
             className="unimart-sell-btn py-2 px-4 justify-content-center flex-grow-1"
+            disabled={isSubmitting}
             id="save-changes-btn"
           >
-            <span>{isEditing ? 'Save Changes' : 'Publish Item to Campus'}</span>
-            <span className="material-symbols-outlined" style={{ fontSize: '19px' }}>
-              {isEditing ? 'save' : 'check_circle'}
-            </span>
+            {isSubmitting ? (
+              <>
+                <span className="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span>
+                <span>{isEditing ? 'Saving Changes...' : 'Publishing...'}</span>
+              </>
+            ) : (
+              <>
+                <span>{isEditing ? 'Save Changes' : 'Publish Item to Campus'}</span>
+                <span className="material-symbols-outlined" style={{ fontSize: '19px' }}>
+                  {isEditing ? 'save' : 'check_circle'}
+                </span>
+              </>
+            )}
           </button>
         </div>
       </form>

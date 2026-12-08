@@ -4,10 +4,25 @@
  * Easily handles standard smartphone photos (3MB - 12MB) and converts them to crisp ~100-250KB images.
  */
 
+export const MAX_UPLOAD_SIZE_BYTES = 15 * 1024 * 1024;
+const ALLOWED_MIME_TYPES = new Set([
+  'image/jpeg',
+  'image/jpg',
+  'image/png',
+  'image/webp',
+  'image/gif'
+]);
+
 export async function compressImage(file, maxDimension = 1200, quality = 0.75) {
   return new Promise((resolve, reject) => {
     if (!file || !file.type || !file.type.startsWith('image/')) {
       return reject(new Error(`"${file?.name || 'File'}" is not a valid image.`));
+    }
+    if (!ALLOWED_MIME_TYPES.has(file.type.toLowerCase())) {
+      return reject(new Error(`"${file.name}" uses an unsupported image format. Use JPG, PNG, or WebP.`));
+    }
+    if (typeof file.size === 'number' && file.size > MAX_UPLOAD_SIZE_BYTES) {
+      return reject(new Error(`"${file.name}" exceeds the 15 MB size limit.`));
     }
 
     const reader = new FileReader();

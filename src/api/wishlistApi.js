@@ -8,6 +8,12 @@
 
 import { getTable, setTable, delay } from './db.js';
 import { listingsApi } from './listingsApi.js';
+import { IS_DEMO_MODE } from '../lib/demoMode.js';
+
+function scopeWishlistUserId(userId) {
+  if (userId === undefined || userId === null || userId === '') return null;
+  return IS_DEMO_MODE ? String(userId) : `backend_${String(userId)}`;
+}
 
 export const wishlistApi = {
   /**
@@ -15,12 +21,16 @@ export const wishlistApi = {
    */
   async getWishlist(userId) {
     await delay(250);
-    if (!userId) {
+    if (!IS_DEMO_MODE) {
+      return { data: [], listingIds: [] };
+    }
+    const scopedId = scopeWishlistUserId(userId);
+    if (!scopedId) {
       throw new Error('Please log in with your Chitkara account to view your wishlist.');
     }
 
     const wishlistTable = getTable('wishlist') || [];
-    const userWishlist = wishlistTable.filter((w) => w.user_id === userId);
+    const userWishlist = wishlistTable.filter((w) => String(w.user_id) === scopedId);
 
     // Fetch listing details for each wishlisted item
     const listingsRes = await listingsApi.getListings();
@@ -41,18 +51,24 @@ export const wishlistApi = {
    */
   async addToWishlist(userId, listingId) {
     await delay(200);
-    if (!userId) {
+    if (!IS_DEMO_MODE) {
+      throw new Error(
+        'Saved items persistence requires M4 backend integration. Switch to Demo Mode (--mode demo) to preview local wishlists.'
+      );
+    }
+    const scopedId = scopeWishlistUserId(userId);
+    if (!scopedId) {
       throw new Error('Please log in with your Chitkara account to save items.');
     }
 
     const wishlistTable = getTable('wishlist') || [];
     const exists = wishlistTable.some(
-      (w) => w.user_id === userId && Number(w.listing_id) === Number(listingId)
+      (w) => String(w.user_id) === scopedId && Number(w.listing_id) === Number(listingId)
     );
 
     if (!exists) {
       wishlistTable.push({
-        user_id: userId,
+        user_id: scopedId,
         listing_id: Number(listingId),
         created_at: new Date().toISOString()
       });
@@ -67,33 +83,38 @@ export const wishlistApi = {
    */
   async removeFromWishlist(userId, listingId) {
     await delay(200);
-    if (!userId) {
+    if (!IS_DEMO_MODE) {
+      throw new Error(
+        'Saved items persistence requires M4 backend integration. Switch to Demo Mode (--mode demo) to preview local wishlists.'
+      );
+    }
+    const scopedId = scopeWishlistUserId(userId);
+    if (!scopedId) {
       throw new Error('Authentication required.');
     }
 
     let wishlistTable = getTable('wishlist') || [];
     wishlistTable = wishlistTable.filter(
-      (w) => !(w.user_id === userId && Number(w.listing_id) === Number(listingId))
+      (w) => !(String(w.user_id) === scopedId && Number(w.listing_id) === Number(listingId))
     );
     setTable('wishlist', wishlistTable);
 
     return { success: true, message: 'Removed from wishlist.' };
   },
 
-  /**
-   * Toggle item in user's wishlist
-   */
   async toggleWishlist(userId, listingId) {
-    const wishlistTable = getTable('wishlist') || [];
-    const isSaved = wishlistTable.some(
-      (w) => w.user_id === userId && Number(w.listing_id) === Number(listingId)
-    );
-
-    if (isSaved) {
-      return wishlistApi.removeFromWishlist(userId, listingId);
-    } else {
-      return wishlistApi.addToWishlist(userId, listingId);
+    const scopedId = scopeWishlistUserId(userId);
+    if (!scopedId) {
+      throw new Error('Please log in with your Chitkara account to save items.');
     }
+    const wishlistTable = getTable('wishlist') || [];
+    const exists = wishlistTable.some(
+      (w) => String(w.user_id) === scopedId && Number(w.listing_id) === Number(listingId)
+    );
+    if (exists) {
+      return wishlistApi.removeFromWishlist(userId, listingId);
+    }
+    return wishlistApi.addToWishlist(userId, listingId);
   }
 };
 

@@ -1,0 +1,889 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState, lazy, Suspense } from 'react';
+import { useParams, useNavigate, useLocation, Link } from 'react-router-dom';
+import { useSelector, useDispatch } from 'react-redux';
+import { useTheme } from '../context/themeContextState.js';
+import { useAuth } from '../context/authContextState.js';
+import { useChat } from '../context/chatContextState.js';
+import { useCart } from '../context/cartContextState.js';
+import { canManageListing, isAdmin as checkIsAdmin } from '../lib/permissions.js';
+import { IS_DEMO_MODE } from '../lib/demoMode.js';
+import { categories } from '../lib/categories.js';
+import {
+  CATEGORY_THEME_MAP,
+  resolveCategoryId,
+  getDisplaySellerName,
+  isUserListingOwner,
+  formatListingPrice
+} from '../lib/constants.js';
+import {
+  canViewListingDetails,
+  getListingSavings,
+  getRelatedListings
+} from '../lib/listingUtils.js';
+import {
+  fetchListings,
+  updateListing as updateListingAction,
+  deleteListing as deleteListingAction
+} from '../store/slices/listingsSlice.js';
+import { toggleWishlistItem } from '../store/slices/wishlistSlice.js';
+import {
+  savePendingAuthIntent,
+  consumePendingAuthIntent,
+  peekPendingAuthIntent,
+  sanitizeInternalPath
+} from '../lib/pendingAuthIntent.js';
+import {
+  selectListingById,
+  selectVisibleListings,
+  selectListingsStatus,
+  selectListingsError,
+  selectAllListings,
+  selectWishlistItems,
+  selectWishlistStatus
+} from '../store/selectors.js';
+import { useListingForm } from '../hooks/useListingForm.js';
+
+import Navbar from '../components/Navbar.jsx';
+import ToastAlert from '../components/ToastAlert.jsx';
+import ProductImageGallery from '../components/ProductImageGallery.jsx';
+import RelatedListings from '../components/RelatedListings.jsx';
+import FloatingChatButton from '../components/chat/FloatingChatButton.jsx';
+import '../Dashboard.css';
+import './ListingDetailsPage.css';
+
+const SellListingModal = lazy(() => import('../components/SellListingModal/SellListingModal.jsx'));
+const ChatModal = lazy(() => import('../components/chat/ChatModal.jsx'));
+
+function formatListedDate(isoString) {
+  if (!isoString) return null;
+  const date = new Date(isoString);
+  if (Number.isNaN(date.getTime())) return null;
+  return new Intl.DateTimeFormat('en-IN', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric'
+  }).format(date);
+}
+
+export default function ListingDetailsPage() {
+  const { id } = useParams();
+  const navigate = useNavigate();
+  const location = useLocation();
+  const dispatch = useDispatch();
+
+  const { theme, toggleTheme } = useTheme();
+  const { user, logout } = useAuth() || {};
+  const { openChatWithItem, closeChat, isOpen: isChatOpen, isMinimized: isChatMinimized } = useChat();
+  const {
+    adminAlert,
+    setAdminAlert,
+    hideAdminAlert,
+    handleAddToCart,
+    addNotification
+  } = useCart();
+
+  const [navSearchQuery, setNavSearchQuery] = useState('');
+  const [hasLoadedChat, setHasLoadedChat] = useState(false);
+
+  if (isChatOpen && !isChatMinimized && !hasLoadedChat) {
+    setHasLoadedChat(true);
+  }
+
+  const item = useSelector(selectListingById(id));
+  const rawListings = useSelector(selectAllListings);
+  const visibleListings = useSelector(selectVisibleListings(user));
+  const listingsStatus = useSelector(selectListingsStatus);
+  const listingsError = useSelector(selectListingsError);
+  const wishlistIds = useSelector(selectWishlistItems);
+  const wishlistStatus = useSelector(selectWishlistStatus);
+
+  const listingForm = useListingForm({
+    user,
+    productList: rawListings,
+    dispatch,
+    setAdminAlert,
+    onNotify: addNotification
+  });
+
+  // Scroll to top when opening or switching listing details
+  useEffect(() => {
+    window.scrollTo({ top: 0, behavior: 'auto' });
+  }, [id]);
+
+  const userId = user?.id || null;
+  const userRole = user?.role || null;
+  const currentAuthKey = `${userId || 'guest'}:${userRole || 'none'}`;
+  const prevAuthKeyRef = useRef(currentAuthKey);
+
+  // Ensure listings are loaded on direct URL entry, refresh, or account change
+  useEffect(() => {
+    if (listingsStatus === 'idle' || prevAuthKeyRef.current !== currentAuthKey) {
+      prevAuthKeyRef.current = currentAuthKey;
+      dispatch(fetchListings({ currentUser: user }));
+    }
+  }, [dispatch, listingsStatus, currentAuthKey, user]);
+
+  const backTarget = sanitizeInternalPath(
+    location.state?.from || peekPendingAuthIntent()?.returnFrom,
+    '/'
+  );
+
+  const redirectGuestToLogin = useCallback(
+    (action = null, targetPath = `${location.pathname}${location.search}`) => {
+      if (closeChat) closeChat();
+      const preservedFrom =
+        typeof location.state?.from === 'string'
+          ? sanitizeInternalPath(location.state.from, null)
+          : null;
+      savePendingAuthIntent({
+        returnTo: targetPath,
+        returnFrom: preservedFrom,
+        action
+      });
+      navigate('/login', {
+        state: {
+          from: targetPath,
+          returnFrom: preservedFrom
+        }
+      });
+    },
+    [closeChat, location.pathname, location.search, location.state, navigate]
+  );
+
+  const handleSellClickWithAuth = useCallback(() => {
+    if (!user) {
+      redirectGuestToLogin({ type: 'open_sell' });
+      return false;
+    }
+    if (!IS_DEMO_MODE) {
+      setAdminAlert({
+        type: 'info',
+        text: 'Listing creation requires M4 MySQL backend persistence. Switch to Demo Mode (--mode demo) to preview selling workflows.'
+      });
+      return false;
+    }
+    return listingForm.openSellModal();
+  }, [user, redirectGuestToLogin, listingForm, setAdminAlert]);
+
+  const handleGoToLogin = () => {
+    if (closeChat) closeChat();
+    navigate('/login');
+  };
+
+  useEffect(() => {
+    document.title = item ? `${item.title} | UNIMART` : 'Listing Details | UNIMART';
+    return () => {
+      document.title = 'UNIMART | College Campus Marketplace';
+    };
+  }, [item]);
+
+  const handleBackToMarketplace = () => {
+    navigate(backTarget);
+  };
+
+  const handleNavSearchSubmit = (qValue) => {
+    const trimmed = (qValue || '').trim();
+    if (trimmed) {
+      navigate(`/?q=${encodeURIComponent(trimmed)}`);
+    } else {
+      navigate('/');
+    }
+  };
+
+  const handleOpenListing = (targetItem) => {
+    if (!targetItem) return;
+    navigate(`/listing/${targetItem.id}`, {
+      state: { from: backTarget }
+    });
+  };
+
+  const handleWishlistClick = async (e, targetItem = item) => {
+    if (e) e.stopPropagation();
+    if (!user) {
+      redirectGuestToLogin({ type: 'save', listingId: targetItem?.id });
+      return;
+    }
+    if (!targetItem) return;
+    const actionResult = await dispatch(
+      toggleWishlistItem({ userId: user.id, listingId: targetItem.id })
+    );
+    if (toggleWishlistItem.fulfilled.match(actionResult)) {
+      const saved = actionResult.payload?.saved;
+      setAdminAlert({
+        type: saved ? 'success' : 'info',
+        text: saved
+          ? `Saved "${targetItem.title}" to your wishlist.`
+          : `Removed "${targetItem.title}" from Saved Items.`
+      });
+    } else {
+      setAdminAlert({
+        type: 'info',
+        text: actionResult.payload || 'Unable to update saved items right now.'
+      });
+    }
+  };
+
+  const handleChatClick = (e, targetItem = item) => {
+    if (e) e.stopPropagation();
+    if (!targetItem) return;
+    if (!user) {
+      redirectGuestToLogin({ type: 'open_chat', listingId: targetItem.id });
+      return;
+    }
+    if (!IS_DEMO_MODE) {
+      setAdminAlert({
+        type: 'info',
+        text: 'Persistent cross-user messaging is scheduled for M5–M6. Switch to Demo Mode (--mode demo) to preview local chat threads.'
+      });
+      return;
+    }
+    if (isUserListingOwner(targetItem, user)) {
+      setAdminAlert({
+        type: 'info',
+        text: 'This is your own listing! You can manage it directly here or under "My Listings".'
+      });
+      return;
+    }
+    openChatWithItem(targetItem);
+  };
+
+  const handleBuyClick = (e, targetItem = item) => {
+    if (e) e.stopPropagation();
+    if (!targetItem) return;
+    if (!user) {
+      redirectGuestToLogin({ type: 'add_to_cart', listingId: targetItem.id });
+      return;
+    }
+    if (targetItem.status === 'sold') {
+      setAdminAlert({
+        type: 'warning',
+        text: 'This listing has already been sold.'
+      });
+      return;
+    }
+    if (targetItem.status && targetItem.status !== 'approved' && targetItem.status !== 'reserved') {
+      setAdminAlert({
+        type: 'warning',
+        text: 'This listing is not currently available for cart meetup.'
+      });
+      return;
+    }
+    handleAddToCart(targetItem);
+  };
+
+  // Replay pending guest intent after returning from login
+  useEffect(() => {
+    if (!user || listingsStatus !== 'succeeded') return;
+    if (wishlistStatus !== 'succeeded' && wishlistStatus !== 'failed') return;
+
+    const intent = consumePendingAuthIntent();
+    if (!intent?.action) return;
+
+    const { type, listingId } = intent.action;
+    if (type === 'open_sell') {
+      listingForm.openSellModal();
+      return;
+    }
+    const target = listingId
+      ? rawListings.find((l) => String(l.id) === String(listingId))
+      : item;
+    if (!target) return;
+
+    if (type === 'save') {
+      if (wishlistIds.includes(String(target.id))) {
+        setAdminAlert({
+          type: 'info',
+          text: `"${target.title}" is already in your Saved Items.`
+        });
+      } else {
+        dispatch(toggleWishlistItem({ userId: user.id, listingId: target.id }));
+        setAdminAlert({
+          type: 'success',
+          text: `Saved "${target.title}" to your wishlist.`
+        });
+      }
+      return;
+    }
+    if (type === 'add_to_cart') {
+      handleAddToCart(target);
+      return;
+    }
+    if (type === 'open_chat') {
+      if (isUserListingOwner(target, user)) {
+        setAdminAlert({
+          type: 'info',
+          text: 'This is your own listing! You can manage it directly here or under "My Listings".'
+        });
+      } else {
+        openChatWithItem(target);
+      }
+    }
+  }, [
+    user,
+    listingsStatus,
+    wishlistStatus,
+    rawListings,
+    item,
+    wishlistIds,
+    dispatch,
+    handleAddToCart,
+    openChatWithItem,
+    listingForm,
+    setAdminAlert
+  ]);
+
+  const handleToggleSoldClick = async () => {
+    if (!item || !canManageListing(user, item)) return;
+    const nextStatus = item.status === 'sold' ? 'approved' : 'sold';
+    const res = await dispatch(
+      updateListingAction({
+        id: item.id,
+        updates: { status: nextStatus },
+        currentUser: user
+      })
+    );
+    if (updateListingAction.fulfilled.match(res)) {
+      addNotification?.({
+        eventKey: `status_${item.id}_${nextStatus}_${Date.now()}`,
+        title: nextStatus === 'sold' ? 'Listing Marked as Sold' : 'Listing Relisted',
+        desc:
+          nextStatus === 'sold'
+            ? `"${item.title}" is now marked as Sold.`
+            : `"${item.title}" is available in the catalog again.`,
+        icon: nextStatus === 'sold' ? 'sell' : 'check_circle',
+        listingId: String(item.id),
+        linkTo: `/listing/${item.id}`
+      });
+      setAdminAlert({
+        type: 'success',
+        text: nextStatus === 'sold' ? `"${item.title}" marked as Sold.` : `"${item.title}" marked as Available.`
+      });
+    } else {
+      setAdminAlert({
+        type: 'danger',
+        text: res.payload || 'Unable to update listing status.'
+      });
+    }
+  };
+
+  const handleDeleteClick = async () => {
+    if (!item || !canManageListing(user, item)) return;
+    const confirmed = window.confirm(`Delete '${item.title}'? This can't be undone.`);
+    if (!confirmed) return;
+    const res = await dispatch(deleteListingAction({ id: item.id, currentUser: user }));
+    if (deleteListingAction.fulfilled.match(res)) {
+      addNotification?.({
+        eventKey: `delete_${item.id}_${Date.now()}`,
+        title: 'Listing Removed',
+        desc: `"${item.title}" was deleted from your listings.`,
+        icon: 'delete'
+      });
+      setAdminAlert({
+        type: 'success',
+        text: 'Listing deleted'
+      });
+      navigate(backTarget);
+    } else {
+      setAdminAlert({
+        type: 'danger',
+        text: res.payload || 'Failed to delete listing. Please try again.'
+      });
+    }
+  };
+
+  const relatedListings = useMemo(
+    () => getRelatedListings(item, visibleListings, 4),
+    [item, visibleListings]
+  );
+
+  const selectedCategoryObj = categories.find((c) => c.id === listingForm.formData.category_id);
+  const isBooksCategory = selectedCategoryObj?.name === 'Books & Notes' || selectedCategoryObj?.id === 'books-notes';
+
+  const isLoadingView = (listingsStatus === 'loading' || listingsStatus === 'idle') && !item;
+  const isErrorView = listingsStatus === 'failed' && !item;
+  const accessCheck = useMemo(() => canViewListingDetails(item, user), [item, user]);
+
+  // Derived safe details (computed only when allowed)
+  const isAllowed = Boolean(item && accessCheck.allowed);
+  const photosList = isAllowed
+    ? item.photos && item.photos.length > 0
+      ? item.photos
+      : item.image
+      ? [item.image]
+      : []
+    : [];
+  const itemCatId = isAllowed ? item.category_id || resolveCategoryId(item) : 'books-notes';
+  const themeClass = CATEGORY_THEME_MAP[itemCatId] || item?.categoryTheme || 'theme-academic';
+  const catObj = categories.find((c) => c.id === itemCatId);
+  const subcategoryName = isAllowed
+    ? item.subcategory || catObj?.subcategories?.find((s) => s.id === item.subcategory_id)?.name
+    : null;
+  const savings = isAllowed ? getListingSavings(item) : { amount: 0, percent: 0 };
+  const isOwner = isAllowed && isUserListingOwner(item, user);
+  const canOwnerManage = isAllowed && canManageListing(user, item) && !checkIsAdmin(user);
+  const isSold = isAllowed && item.status === 'sold';
+  const isNonPublicStatus = isAllowed && (item.status === 'pending' || item.status === 'rejected');
+  const isCartDisabled = isSold || isNonPublicStatus;
+  const isCurrentWishlisted = Boolean(user && item && wishlistIds.includes(String(item.id)));
+  const meetupSpot = isAllowed ? item.meetupSpot || item.notes || item.meetup_spot || item.pickupSpot : null;
+  const listedDate = isAllowed ? formatListedDate(item.created_at) : null;
+
+  return (
+    <div className="unimart-dashboard-wrap unimart-detail-page-wrap">
+      <Navbar
+        handleGoToLogin={handleGoToLogin}
+        searchQuery={navSearchQuery}
+        setSearchQuery={setNavSearchQuery}
+        categories={categories}
+        selectedCategory="All"
+        setSelectedCategory={(catId) => {
+          navigate(catId === 'All' ? '/' : `/?category=${encodeURIComponent(catId)}`);
+        }}
+        visibleListings={visibleListings}
+        onNavigateToListing={(target) => handleOpenListing(target)}
+        handleSellClick={handleSellClickWithAuth}
+        onSearchSubmit={handleNavSearchSubmit}
+        onSavedClick={() => {
+          if (!user) {
+            redirectGuestToLogin(null, '/saved');
+            return;
+          }
+          navigate('/saved');
+        }}
+        theme={theme}
+        toggleTheme={toggleTheme}
+        user={user}
+        logout={logout}
+        closeChat={closeChat}
+        navigate={navigate}
+        hideMobileBottomNav={isAllowed && !canOwnerManage}
+      />
+
+      <main id="main-content" tabIndex={-1} className="container-fluid px-lg-5 py-4 unimart-detail-main">
+        <div className="unimart-detail-container">
+          <ToastAlert toast={adminAlert} onClose={hideAdminAlert} />
+
+          {/* Top Navigation Bar: Back to Marketplace + Category Breadcrumb */}
+          <div className="d-flex align-items-center justify-content-between flex-wrap gap-2 mb-4">
+            <button
+              type="button"
+              className="unimart-back-link-btn"
+              onClick={handleBackToMarketplace}
+              id="back-to-marketplace-btn"
+            >
+              <span className="material-symbols-outlined" style={{ fontSize: '18px' }}>arrow_back</span>
+              <span>Back to Marketplace</span>
+            </button>
+
+            {isAllowed && (
+              <nav aria-label="Breadcrumb" className="unimart-detail-breadcrumb d-none d-sm-flex align-items-center gap-2 small text-muted">
+                <Link to={backTarget} className="text-decoration-none text-muted">
+                  Marketplace
+                </Link>
+                <span aria-hidden="true">/</span>
+                <Link
+                  to={`/?category=${encodeURIComponent(itemCatId)}`}
+                  className="text-decoration-none text-muted"
+                >
+                  {catObj?.name || item.category}
+                </Link>
+                {subcategoryName && (
+                  <>
+                    <span aria-hidden="true">/</span>
+                    <span className="fw-medium">{subcategoryName}</span>
+                  </>
+                )}
+              </nav>
+            )}
+          </div>
+
+          {/* 1. Loading Skeleton (prevents false Not Found during initial fetch/refresh) */}
+          {isLoadingView ? (
+            <div className="unimart-detail-grid" aria-busy="true" aria-label="Loading listing details">
+              <div className="unimart-skeleton-card" style={{ borderRadius: '22px', overflow: 'hidden' }}>
+                <div className="unimart-skeleton-block" style={{ height: '400px', borderRadius: 0 }} />
+              </div>
+              <div className="d-flex flex-column gap-3 p-2">
+                <div className="unimart-skeleton-block" style={{ height: '24px', width: '40%' }} />
+                <div className="unimart-skeleton-block" style={{ height: '38px', width: '82%' }} />
+                <div className="unimart-skeleton-block" style={{ height: '34px', width: '45%' }} />
+                <div className="unimart-skeleton-block" style={{ height: '120px', width: '100%' }} />
+                <div className="unimart-skeleton-block" style={{ height: '48px', width: '100%' }} />
+              </div>
+            </div>
+          ) : isErrorView ? (
+            /* 2. Failed Fetch State */
+            <div className="unimart-empty-state" role="alert">
+              <div className="unimart-empty-icon-box">
+                <span className="material-symbols-outlined" style={{ fontSize: '36px', color: 'var(--unimart-danger)' }}>
+                  error_outline
+                </span>
+              </div>
+              <h4 className="fw-bold mb-1">Unable to Load Listing</h4>
+              <p className="text-muted small mb-3 text-center" style={{ maxWidth: '440px' }}>
+                {listingsError || 'Something went wrong while retrieving listing details.'}
+              </p>
+              <div className="d-flex flex-wrap gap-2 justify-content-center">
+                <button
+                  type="button"
+                  className="btn btn-dark rounded-pill px-4 py-2 fw-semibold btn-sm d-inline-flex align-items-center gap-2"
+                  onClick={() => dispatch(fetchListings({ currentUser: user }))}
+                >
+                  <span className="material-symbols-outlined" style={{ fontSize: '18px' }}>refresh</span>
+                  <span>Try Again</span>
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-outline-secondary rounded-pill px-4 py-2 fw-semibold btn-sm"
+                  onClick={() => navigate('/')}
+                >
+                  Return to Marketplace
+                </button>
+              </div>
+            </div>
+          ) : !isAllowed ? (
+            /* 3. Invalid, Deleted, Missing, or Non-Public Listing Guard */
+            <div className="unimart-empty-state" role="status">
+              <div className="unimart-empty-icon-box">
+                <span className="material-symbols-outlined" style={{ fontSize: '38px', color: 'var(--unimart-maroon)' }}>
+                  {accessCheck.reason === 'restricted' ? 'lock' : 'inventory_2'}
+                </span>
+              </div>
+              <h4 className="fw-bold mb-1">
+                {accessCheck.reason === 'restricted' ? 'Listing Not Publicly Available' : 'Listing Not Found'}
+              </h4>
+              <p className="text-muted small mb-3 text-center" style={{ maxWidth: '480px' }}>
+                {accessCheck.reason === 'restricted'
+                  ? 'This listing is currently awaiting campus admin review or is private to its creator.'
+                  : 'This listing may have been removed, expired, or created only in another browser’s local demo session.'}
+              </p>
+              <button
+                type="button"
+                className="unimart-sell-btn px-4 py-2"
+                onClick={handleBackToMarketplace}
+              >
+                <span className="material-symbols-outlined" style={{ fontSize: '18px' }}>storefront</span>
+                <span>Return to Marketplace</span>
+              </button>
+            </div>
+          ) : (
+            /* 4. Valid Product Details Experience */
+            <>
+              <div className="unimart-detail-grid">
+                {/* Left Column: Enhanced Image Gallery */}
+                <div className="unimart-detail-gallery-col">
+                  <ProductImageGallery
+                    photos={photosList}
+                    title={item.title}
+                    categoryIcon={item.icon || catObj?.icon}
+                    condition={item.condition}
+                    themeClass={themeClass}
+                  />
+                </div>
+
+                {/* Right Column: Info, Pricing, Seller, Actions */}
+                <div className="unimart-detail-info-col">
+                  <div className="unimart-detail-info-card">
+                    {/* Status Notices */}
+                    {isSold && (
+                      <div className="unimart-detail-status-banner banner-sold mb-3" role="status">
+                        <span className="material-symbols-outlined" style={{ fontSize: '18px' }}>sell</span>
+                        <span>This item has been marked as Sold.</span>
+                      </div>
+                    )}
+                    {item.status === 'pending' && (
+                      <div className="unimart-detail-status-banner banner-pending mb-3" role="status">
+                        <span className="material-symbols-outlined unimart-timer-pulse" style={{ fontSize: '18px' }}>schedule</span>
+                        <span>Pending campus admin approval — visible only to you and admins.</span>
+                      </div>
+                    )}
+                    {item.status === 'rejected' && (
+                      <div className="unimart-detail-status-banner banner-rejected mb-3" role="status">
+                        <span className="material-symbols-outlined" style={{ fontSize: '18px' }}>cancel</span>
+                        <span>This listing was rejected during review.</span>
+                      </div>
+                    )}
+                    {isOwner && item.hasPendingEdit && (
+                      <div className="unimart-detail-status-banner banner-pending mb-3" role="status">
+                        <span className="material-symbols-outlined unimart-timer-pulse" style={{ fontSize: '18px' }}>schedule</span>
+                        <span>Your proposed edits are awaiting campus admin approval.</span>
+                      </div>
+                    )}
+
+                    {/* Category & Badges Row */}
+                    <div className="d-flex align-items-center justify-content-between flex-wrap gap-2 mb-2">
+                      <div className="d-flex align-items-center flex-wrap gap-2">
+                        <span className="unimart-detail-cat-label">
+                          {catObj?.name || item.category}
+                          {subcategoryName ? ` • ${subcategoryName}` : ''}
+                        </span>
+                        {item.badge && (
+                          <span className="unimart-badge-chip">{item.badge}</span>
+                        )}
+                        {item.isNegotiable && (
+                          <span className="unimart-badge-chip">Negotiable</span>
+                        )}
+                      </div>
+
+                      <button
+                        type="button"
+                        className={`unimart-detail-wishlist-pill${isCurrentWishlisted ? ' is-wishlisted' : ''}`}
+                        onClick={(e) => handleWishlistClick(e, item)}
+                        aria-label={isCurrentWishlisted ? 'Remove item from saved wishlist' : 'Save item to wishlist'}
+                        aria-pressed={isCurrentWishlisted}
+                        title={isCurrentWishlisted ? 'Saved to wishlist' : 'Save to wishlist'}
+                      >
+                        <span className="material-symbols-outlined" style={{ fontSize: '18px' }}>
+                          {isCurrentWishlisted ? 'favorite' : 'favorite_border'}
+                        </span>
+                        <span>{isCurrentWishlisted ? 'Saved' : 'Save'}</span>
+                      </button>
+                    </div>
+
+                    {/* Title */}
+                    <h1 className="unimart-detail-title">{item.title}</h1>
+
+                    {/* Pricing & Savings */}
+                    <div className="unimart-detail-price-block">
+                      <div className="d-flex align-items-baseline flex-wrap gap-2">
+                        <span className="unimart-detail-price">
+                          {formatListingPrice(item.price)}
+                        </span>
+                        {savings.amount > 0 && (
+                          <span className="unimart-detail-orig-price">
+                            ₹{Number(item.origPrice ?? item.original_price).toLocaleString('en-IN')}
+                          </span>
+                        )}
+                        {savings.percent > 0 && (
+                          <span className="unimart-discount-tag">
+                            Save ₹{savings.amount.toLocaleString('en-IN')} ({savings.percent}% OFF)
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Availability & Action Buttons (Inline on Desktop or Owner View; Mobile buyer uses compact sticky bar) */}
+                    <div className={canOwnerManage ? 'unimart-detail-actions mt-3' : 'unimart-detail-actions mt-3 d-none d-md-block'}>
+                      {canOwnerManage ? (
+                        <div className="d-flex flex-wrap gap-2">
+                          {(item.status === 'approved' || item.status === 'sold') && (
+                            <button
+                              type="button"
+                              className="btn btn-outline-secondary rounded-pill px-3 py-2 fw-semibold d-inline-flex align-items-center gap-2 flex-fill justify-content-center"
+                              onClick={handleToggleSoldClick}
+                            >
+                              <span className="material-symbols-outlined" style={{ fontSize: '18px' }}>
+                                {isSold ? 'published_with_changes' : 'sell'}
+                              </span>
+                              <span>{isSold ? 'Mark as Available' : 'Mark as Sold'}</span>
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            className="btn btn-outline-primary rounded-pill px-3 py-2 fw-semibold d-inline-flex align-items-center gap-2 flex-fill justify-content-center"
+                            onClick={(e) => listingForm.handleEditListingClick(e, item)}
+                          >
+                            <span className="material-symbols-outlined" style={{ fontSize: '18px' }}>edit</span>
+                            <span>Edit Listing</span>
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-outline-danger rounded-pill px-3 py-2 fw-semibold d-inline-flex align-items-center gap-2 justify-content-center"
+                            onClick={handleDeleteClick}
+                          >
+                            <span className="material-symbols-outlined" style={{ fontSize: '18px' }}>delete</span>
+                            <span>Delete</span>
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="d-flex flex-wrap gap-2">
+                          <button
+                            type="button"
+                            id="detail-add-to-cart-btn"
+                            className="unimart-sell-btn flex-fill justify-content-center py-2 px-4"
+                            disabled={isCartDisabled}
+                            onClick={(e) => handleBuyClick(e, item)}
+                          >
+                            <span className="material-symbols-outlined" style={{ fontSize: '20px' }}>add_shopping_cart</span>
+                            <span>{isSold ? 'Already Sold' : isNonPublicStatus ? 'Unavailable' : 'Add to Campus Cart'}</span>
+                          </button>
+                          <button
+                            type="button"
+                            id="detail-chat-seller-btn"
+                            className="unimart-detail-chat-btn flex-fill justify-content-center py-2 px-4"
+                            onClick={(e) => handleChatClick(e, item)}
+                          >
+                            <span className="material-symbols-outlined" style={{ fontSize: '20px' }}>chat</span>
+                            <span>Chat with Seller</span>
+                          </button>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Key Attribute Grid (genuine fields only) */}
+                    <div className="unimart-detail-specs mt-4">
+                      {item.condition && (
+                        <div className="unimart-spec-item">
+                          <span className="material-symbols-outlined unimart-spec-icon">verified</span>
+                          <div>
+                            <div className="unimart-spec-label">Condition</div>
+                            <div className="unimart-spec-val">{item.condition}</div>
+                          </div>
+                        </div>
+                      )}
+
+                      {meetupSpot && (
+                        <div className="unimart-spec-item">
+                          <span className="material-symbols-outlined unimart-spec-icon">location_on</span>
+                          <div>
+                            <div className="unimart-spec-label">Campus Meetup Spot</div>
+                            <div className="unimart-spec-val">{meetupSpot}</div>
+                          </div>
+                        </div>
+                      )}
+
+                      <div className="unimart-spec-item">
+                        <span className="material-symbols-outlined unimart-spec-icon">person</span>
+                        <div>
+                          <div className="unimart-spec-label">Listed By</div>
+                          <div className="unimart-spec-val">
+                            {getDisplaySellerName(item, user)}
+                            {item.seller_department && !String(item.seller || '').includes(item.seller_department)
+                              ? ` • ${item.seller_department}`
+                              : ''}
+                          </div>
+                        </div>
+                      </div>
+
+                      {listedDate && (
+                        <div className="unimart-spec-item">
+                          <span className="material-symbols-outlined unimart-spec-icon">calendar_today</span>
+                          <div>
+                            <div className="unimart-spec-label">Listed On</div>
+                            <div className="unimart-spec-val">{listedDate}</div>
+                          </div>
+                        </div>
+                      )}
+
+                      {item.hasNotes && (
+                        <div className="unimart-spec-item">
+                          <span className="material-symbols-outlined unimart-spec-icon">edit_note</span>
+                          <div>
+                            <div className="unimart-spec-label">Study Material</div>
+                            <div className="unimart-spec-val">Includes highlighting / handwritten notes</div>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Full Product Description */}
+                    {item.description && (
+                      <div className="unimart-detail-desc-section mt-4 pt-3 border-top">
+                        <h2 className="h6 fw-bold mb-2">About this item</h2>
+                        <p className="unimart-detail-desc-text mb-0">{item.description}</p>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              {/* Related Products Discovery */}
+              <RelatedListings
+                items={relatedListings}
+                user={user}
+                onOpenListing={handleOpenListing}
+                onWishlistClick={handleWishlistClick}
+                onChatClick={handleChatClick}
+                onBuyClick={handleBuyClick}
+              />
+            </>
+          )}
+        </div>
+      </main>
+
+      {/* Mobile Compact Sticky Action Bar (< 768px) for viewable public listings */}
+      {isAllowed && !canOwnerManage && (
+        <div className="unimart-detail-mobile-sticky-bar d-md-none" role="region" aria-label="Listing quick actions">
+          <div className="min-w-0">
+            <div className="unimart-mobile-sticky-price">
+              {formatListingPrice(item.price)}
+            </div>
+            <div className="text-muted text-truncate" style={{ fontSize: '0.72rem' }}>
+              {meetupSpot || (catObj?.name || item.category)}
+            </div>
+          </div>
+          <div className="d-flex align-items-center gap-2 flex-shrink-0">
+            <button
+              type="button"
+              className="unimart-detail-chat-btn py-2 px-3"
+              style={{ fontSize: '0.84rem' }}
+              onClick={(e) => handleChatClick(e, item)}
+            >
+              <span className="material-symbols-outlined" style={{ fontSize: '18px' }}>chat</span>
+              <span>Chat</span>
+            </button>
+            <button
+              type="button"
+              className="unimart-sell-btn py-2 px-3"
+              style={{ fontSize: '0.84rem' }}
+              disabled={isCartDisabled}
+              onClick={(e) => handleBuyClick(e, item)}
+            >
+              <span className="material-symbols-outlined" style={{ fontSize: '18px' }}>add_shopping_cart</span>
+              <span>{isSold ? 'Sold' : '+ Cart'}</span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Sell / Edit Modal when managing own listing */}
+      {listingForm.isSellModalOpen && (
+        <Suspense fallback={null}>
+          <SellListingModal
+            isOpen={listingForm.isSellModalOpen}
+            onClose={listingForm.closeSellModal}
+            isEditing={listingForm.isEditing}
+            currentStep={listingForm.currentStep}
+            setCurrentStep={listingForm.setCurrentStep}
+            isPublishedSuccess={listingForm.isPublishedSuccess}
+            setIsPublishedSuccess={listingForm.setIsPublishedSuccess}
+            editResultType={listingForm.editResultType}
+            formData={listingForm.formData}
+            setFormData={listingForm.setFormData}
+            formErrors={listingForm.formErrors}
+            categories={categories}
+            selectedCategoryObj={selectedCategoryObj}
+            isBooksCategory={isBooksCategory}
+            handleFieldChange={listingForm.handleFieldChange}
+            handleCategoryChange={listingForm.handleCategoryChange}
+            handleBlur={listingForm.handleBlur}
+            handleNextStep={listingForm.handleNextStep}
+            conditionDropdownRef={listingForm.conditionDropdownRef}
+            isConditionOpen={listingForm.isConditionOpen}
+            setIsConditionOpen={listingForm.setIsConditionOpen}
+            handleSelectCondition={listingForm.handleSelectCondition}
+            handleMeetupChange={listingForm.handleMeetupChange}
+            resetForm={listingForm.resetForm}
+            fileInputRef={listingForm.fileInputRef}
+            handlePhotoFiles={listingForm.handlePhotoFiles}
+            isDragging={listingForm.isDragging}
+            setIsDragging={listingForm.setIsDragging}
+            handleAddSamplePhoto={listingForm.handleAddSamplePhoto}
+            handleMovePhoto={listingForm.handleMovePhoto}
+            handleRemovePhoto={listingForm.handleRemovePhoto}
+            handlePublishListing={listingForm.handlePublishListing}
+            isSubmitting={listingForm.isSubmitting}
+            submitError={listingForm.submitError}
+          />
+        </Suspense>
+      )}
+
+      {hasLoadedChat && (
+        <Suspense fallback={null}>
+          <ChatModal />
+        </Suspense>
+      )}
+      {!listingForm.isSellModalOpen && <FloatingChatButton />}
+    </div>
+  );
+}

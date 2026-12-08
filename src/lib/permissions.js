@@ -3,6 +3,8 @@
  * Centralizes role-based access control (RBAC) across the platform.
  */
 
+import { IS_DEMO_MODE } from './demoMode.js';
+
 export function isAdmin(user) {
   return Boolean(user && user.role === 'admin');
 }
@@ -18,11 +20,14 @@ export function isGuest(user) {
 /**
  * Checks if the current user can manage (edit, mark sold, or delete) a listing.
  * - Admin: can manage ANY listing.
- * - Student: can manage ONLY their own listings (listing.seller_id === user.id).
+ * - Student: can manage ONLY their own listings.
  * - Guest: cannot manage any listing.
  */
 export function canManageListing(user, listing) {
   if (!user || !listing) return false;
   if (isAdmin(user)) return true;
+  if (!IS_DEMO_MODE) {
+    return Boolean(listing.seller_id && user.id && String(listing.seller_id) === `backend_${String(user.id)}`);
+  }
   return Boolean(listing.seller_id && user.id && listing.seller_id === user.id);
 }

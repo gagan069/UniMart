@@ -1,15 +1,42 @@
-import React, { useRef, useEffect } from 'react';
+import React, { useRef, useEffect, memo } from 'react';
+import { useSearchAutocomplete } from '../hooks/useSearchAutocomplete.js';
+import SearchSuggestions from './SearchSuggestions.jsx';
 
-export default function CategoryBar({
+const CategoryBar = memo(function CategoryBar({
   searchQuery,
   setSearchQuery,
   categoryDefs,
   selectedCategory,
   setSelectedCategory,
   getCategoryCount,
-  pendingCount
+  pendingCount,
+  visibleListings = [],
+  onNavigateToListing,
+  onSearchSubmit
 }) {
   const pillsRef = useRef(null);
+
+  const {
+    containerRef: mobileSearchRef,
+    isOpen: isMobileSugOpen,
+    setIsOpen: setMobileSugOpen,
+    activeIndex: mobileSugActiveIdx,
+    suggestions: mobileSuggestions,
+    handleInputChange,
+    handleInputKeyDown,
+    handleSubmit: handleMobileSearchSubmit,
+    triggerSelectProduct,
+    triggerSelectCategory,
+    triggerSelectRecent,
+    handleClearRecent
+  } = useSearchAutocomplete({
+    searchQuery,
+    setSearchQuery,
+    visibleListings,
+    onSelectCategory: setSelectedCategory,
+    onSelectProduct: onNavigateToListing,
+    onSearchSubmit
+  });
 
   useEffect(() => {
     const el = pillsRef.current;
@@ -30,30 +57,60 @@ export default function CategoryBar({
   return (
     <>
       {/* Responsive Mobile Search Bar */}
-      <div className="unimart-mobile-search-bar d-md-none px-3 py-2 bg-white border-bottom">
-        <div className="unimart-search-bar w-100">
-          <span className="material-symbols-outlined text-muted me-2" style={{ fontSize: '20px' }}>
-            search
-          </span>
-          <input
-            type="text"
-            placeholder="Search textbooks, crafts, tech..."
-            className="unimart-search-input"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            aria-label="Search marketplace products"
+      <div className="unimart-mobile-search-bar d-md-none px-3 py-2 border-bottom">
+        <div ref={mobileSearchRef} className="position-relative">
+          <form className="unimart-search-bar w-100" onSubmit={handleMobileSearchSubmit} role="search">
+            <span className="material-symbols-outlined text-muted me-2" style={{ fontSize: '20px' }}>
+              search
+            </span>
+            <input
+              type="text"
+              role="combobox"
+              placeholder="Search textbooks, crafts, tech..."
+              className="unimart-search-input"
+              value={searchQuery}
+              onFocus={() => setMobileSugOpen(true)}
+              onChange={(e) => handleInputChange(e.target.value)}
+              onKeyDown={handleInputKeyDown}
+              aria-label="Search marketplace products"
+              aria-autocomplete="list"
+              aria-expanded={isMobileSugOpen}
+              aria-controls="mobile-search-suggestions"
+              aria-activedescendant={
+                isMobileSugOpen && mobileSugActiveIdx >= 0
+                  ? `mobile-search-suggestions-opt-${mobileSugActiveIdx}`
+                  : undefined
+              }
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                className="btn btn-sm btn-link text-muted p-0 me-1 d-flex align-items-center"
+                onClick={() => {
+                  setSearchQuery('');
+                  setMobileSugOpen(false);
+                  if (onSearchSubmit) onSearchSubmit('');
+                }}
+                title="Clear search"
+                aria-label="Clear search"
+                style={{ textDecoration: 'none' }}
+              >
+                <span className="material-symbols-outlined" style={{ fontSize: '18px' }}>close</span>
+              </button>
+            )}
+          </form>
+
+          <SearchSuggestions
+            listboxId="mobile-search-suggestions"
+            isOpen={isMobileSugOpen}
+            query={searchQuery}
+            suggestions={mobileSuggestions}
+            activeIndex={mobileSugActiveIdx}
+            onSelectProduct={triggerSelectProduct}
+            onSelectCategory={triggerSelectCategory}
+            onSelectRecent={triggerSelectRecent}
+            onClearRecent={handleClearRecent}
           />
-          {searchQuery && (
-            <button
-              type="button"
-              className="btn btn-sm btn-link text-muted p-0 me-1 d-flex align-items-center"
-              onClick={() => setSearchQuery('')}
-              title="Clear search"
-              style={{ textDecoration: 'none' }}
-            >
-              <span className="material-symbols-outlined" style={{ fontSize: '18px' }}>close</span>
-            </button>
-          )}
         </div>
       </div>
 
@@ -100,4 +157,6 @@ export default function CategoryBar({
       </div>
     </>
   );
-}
+});
+
+export default CategoryBar;

@@ -1,10 +1,12 @@
-import React, { useState, useEffect } from 'react';
-import { useLocation, useNavigate } from 'react-router-dom';
+import React, { useState, useEffect, useMemo, useCallback, lazy, Suspense } from 'react';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { useSelector, useDispatch } from 'react-redux';
-import { useTheme } from './context/ThemeContext.jsx';
-import { useAuth } from './context/AuthContext.jsx';
-import { useChat } from './context/ChatContext.jsx';
+import { useTheme } from './context/themeContextState.js';
+import { useAuth } from './context/authContextState.js';
+import { useChat } from './context/chatContextState.js';
+import { useCart } from './context/cartContextState.js';
 import { canManageListing } from './lib/permissions.js';
+import { IS_DEMO_MODE } from './lib/demoMode.js';
 import { categories } from './lib/categories.js';
 import {
   fetchListings,
@@ -12,40 +14,53 @@ import {
   deleteListing as deleteListingAction
 } from './store/slices/listingsSlice.js';
 import {
+  selectAllListings,
+  selectListingsStatus,
+  selectListingsError,
   selectVisibleListings,
-  selectMyListings
+  selectMyListings,
+  selectWishlistItems,
+  selectWishlistStatus
 } from './store/selectors.js';
+import { toggleWishlistItem } from './store/slices/wishlistSlice.js';
+import { savePendingAuthIntent, consumePendingAuthIntent } from './lib/pendingAuthIntent.js';
 import { useListingForm } from './hooks/useListingForm.js';
-import { useToast } from './hooks/useToast.js';
 import ToastAlert from './components/ToastAlert.jsx';
 
 import {
-  CONDITION_OPTIONS,
-  MEETUP_OPTIONS,
-  CATEGORY_THEME_MAP,
   resolveCategoryId,
-  getDisplaySellerName,
-  isUserListingOwner
+  isUserListingOwner,
+  formatListingPrice,
+  hasValidListingPrice
 } from './lib/constants.js';
+import {
+  parseBrowseParams,
+  serializeBrowseParams,
+  filterListings,
+  sortListings,
+  getAvailableConditions,
+  getAvailableMeetupSpots
+} from './lib/listingUtils.js';
 
 import Navbar from './components/Navbar.jsx';
 import CategoryBar from './components/CategoryBar.jsx';
 import SpotlightCard from './components/SpotlightCard.jsx';
 import ListingGrid from './components/ListingGrid.jsx';
-import SellListingModal from './components/SellListingModal/SellListingModal.jsx';
+import CampusInfoModal from './components/CampusInfoModal.jsx';
 import FloatingChatButton from './components/chat/FloatingChatButton.jsx';
-import ChatModal from './components/chat/ChatModal.jsx';
 import './Dashboard.css';
 
-// Re-export constants and helpers for backward compatibility
-export {
-  CONDITION_OPTIONS,
-  MEETUP_OPTIONS,
-  CATEGORY_THEME_MAP,
-  resolveCategoryId,
-  getDisplaySellerName,
-  isUserListingOwner
-};
+const SellListingModal = lazy(() => import('./components/SellListingModal/SellListingModal.jsx'));
+const ChatModal = lazy(() => import('./components/chat/ChatModal.jsx'));
+
+const CATEGORY_DEFS = [
+  { key: 'All', name: 'All Categories', icon: 'apps' },
+  ...categories.map((c) => ({
+    key: c.id,
+    name: c.name,
+    icon: c.icon
+  }))
+];
 
 export default function Dashboard({ onGoToLogin }) {
   const { theme, toggleTheme } = useTheme();
@@ -53,173 +68,298 @@ export default function Dashboard({ onGoToLogin }) {
   const dispatch = useDispatch();
   const location = useLocation();
   const navigate = useNavigate();
-  const { openChatWithItem, closeChat } = useChat();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const { openChatWithItem, closeChat, isOpen: isChatOpen, isMinimized: isChatMinimized } = useChat();
+  const {
+    adminAlert,
+    setAdminAlert,
+    hideAdminAlert,
+    handleAddToCart,
+    addNotification
+  } = useCart();
 
-  const { toast: adminAlert, showToast: setAdminAlert, hideToast: hideAdminAlert } = useToast(3500);
-  const [selectedCategory, setSelectedCategory] = useState('All');
-  const [searchQuery, setSearchQuery] = useState(() => {
-    try {
-      if (typeof window !== 'undefined' && window.location.search) {
-        const q = new URLSearchParams(window.location.search).get('q');
-        if (q) return q;
-      }
-    } catch {
-      // ignore
-    }
-    return '';
-  });
   const [cardPhotoIndex, setCardPhotoIndex] = useState({});
+  const [infoTopic, setInfoTopic] = useState(null);
+  const [hasLoadedChat, setHasLoadedChat] = useState(false);
 
-  // Interactive notifications state
-  const [notifications, setNotifications] = useState([
-    {
-      id: 1,
-      title: 'Swap Offer Accepted',
-      desc: 'Priya K. accepted your Calculus notes exchange. Meet at Central Library 2F.',
-      time: '12m ago',
-      read: false,
-      icon: 'verified'
-    },
-    {
-      id: 2,
-      title: 'Price Drop Alert',
-      desc: 'TI-84 Plus Color Graphing Calculator dropped to ₹2,499 in Engineering Club.',
-      time: '1h ago',
-      read: false,
-      icon: 'trending_down'
-    },
-    {
-      id: 3,
-      title: 'New Student Artisan Listing',
-      desc: 'Aishwarya N. listed a Hand-Embroidered Canvas Botanical Tote Bag.',
-      time: '3h ago',
-      read: false,
-      icon: 'palette'
+  if (isChatOpen && !isChatMinimized && !hasLoadedChat) {
+    setHasLoadedChat(true);
+  }
+
+  const browseState = useMemo(
+    () => parseBrowseParams(searchParams.toString()),
+    [searchParams]
+  );
+
+  const selectedCategory = browseState.category;
+  const minPrice = browseState.minPrice;
+  const maxPrice = browseState.maxPrice;
+  const selectedConditions = browseState.conditions;
+  const meetupSpot = browseState.meetupSpot;
+  const sortBy = browseState.sort;
+  const currentPage = browseState.page;
+  const catalogTab = user && browseState.tab === 'my' ? 'my' : 'all';
+
+  // Preserve in-progress spaces while typing; sync URL param q trimmed only when external URL navigation changes q
+  const [searchQuery, setLocalSearchQuery] = useState(() => browseState.q);
+  const [prevUrlQ, setPrevUrlQ] = useState(() => browseState.q);
+  if (browseState.q !== prevUrlQ) {
+    setPrevUrlQ(browseState.q);
+    setLocalSearchQuery(browseState.q);
+  }
+
+  useEffect(() => {
+    const activeCat = categories.find((c) => c.id === selectedCategory);
+    if (searchQuery.trim()) {
+      document.title = `Search "${searchQuery.trim()}" | UNIMART`;
+    } else if (activeCat) {
+      document.title = `${activeCat.name} | UNIMART`;
+    } else {
+      document.title = 'UNIMART | College Campus Marketplace';
     }
-  ]);
+  }, [selectedCategory, searchQuery]);
 
-  // Interactive cart state
-  const [cartItems, setCartItems] = useState([
-    {
-      id: 'init-1',
-      title: 'Calculus: Early Transcendentals (8th Ed)',
-      price: 450,
-      qty: 1,
-      icon: 'menu_book'
+  const updateBrowseState = useCallback(
+    (patch, { resetPage = true, replace = false } = {}) => {
+      setSearchParams(
+        (prevParams) => {
+          const current = parseBrowseParams(prevParams.toString());
+          const merged = {
+            ...current,
+            ...patch,
+            page: resetPage ? 1 : (patch.page ?? current.page)
+          };
+          return serializeBrowseParams(merged);
+        },
+        { replace }
+      );
     },
-    {
-      id: 'init-2',
-      title: 'Handcrafted Ceramic Matcha Mug & Saucer',
-      price: 350,
-      qty: 1,
-      icon: 'palette'
-    }
-  ]);
+    [setSearchParams]
+  );
 
-  const handleAddToCart = (product) => {
-    setCartItems((prevItems) => {
-      const existing = prevItems.find((i) => i.id === product.id);
-      if (existing) {
-        return prevItems.map((i) =>
-          i.id === product.id ? { ...i, qty: (i.qty || 1) + 1 } : i
-        );
-      }
-      return [
-        ...prevItems,
+  const setSelectedCategory = useCallback(
+    (category) => updateBrowseState({ category }, { resetPage: true }),
+    [updateBrowseState]
+  );
+
+  const setSearchQuery = useCallback(
+    (q) => {
+      const nextVal = typeof q === 'string' ? q : '';
+      setLocalSearchQuery(nextVal);
+      const trimmed = nextVal.trim();
+      setPrevUrlQ(trimmed);
+      updateBrowseState({ q: trimmed }, { resetPage: true, replace: true });
+    },
+    [updateBrowseState]
+  );
+
+  const setCatalogTab = useCallback(
+    (tab) => updateBrowseState({ tab }, { resetPage: true }),
+    [updateBrowseState]
+  );
+
+  const handleApplyFilters = useCallback(
+    (nextFilters) => {
+      updateBrowseState(
         {
-          id: product.id,
-          title: product.title,
-          category: product.category,
-          price: product.price,
-          qty: 1,
-          icon: product.icon || 'shopping_bag'
-        }
-      ];
-    });
-    setAdminAlert({
-      type: 'success',
-      text: `Added "${product.title}" to campus cart!`
-    });
-    setTimeout(() => setAdminAlert(null), 3000);
-  };
+          category: nextFilters.category,
+          minPrice: nextFilters.minPrice,
+          maxPrice: nextFilters.maxPrice,
+          conditions: nextFilters.conditions,
+          meetupSpot: nextFilters.meetupSpot
+        },
+        { resetPage: true }
+      );
+    },
+    [updateBrowseState]
+  );
 
-  const handleUpdateCartQty = (id, delta) => {
-    setCartItems((prev) =>
-      prev
-        .map((item) => {
-          if (item.id === id) {
-            const newQty = (item.qty || 1) + delta;
-            return newQty > 0 ? { ...item, qty: newQty } : null;
-          }
-          return item;
-        })
-        .filter(Boolean)
+  const handleResetAllFilters = useCallback(() => {
+    setLocalSearchQuery('');
+    setPrevUrlQ('');
+    updateBrowseState(
+      {
+        category: 'All',
+        q: '',
+        minPrice: '',
+        maxPrice: '',
+        conditions: [],
+        meetupSpot: ''
+      },
+      { resetPage: true }
     );
-  };
+  }, [updateBrowseState]);
 
-  const handleRemoveFromCart = (id) => {
-    setCartItems((prev) => prev.filter((item) => item.id !== id));
-    setAdminAlert({
-      type: 'info',
-      text: 'Item removed from cart.'
-    });
-    setTimeout(() => setAdminAlert(null), 2500);
-  };
+  const handleSortChange = useCallback(
+    (nextSort) => updateBrowseState({ sort: nextSort }, { resetPage: true }),
+    [updateBrowseState]
+  );
 
-  const handleCheckout = () => {
-    if (cartItems.length === 0) return;
-    setCartItems([]);
-    setAdminAlert({
-      type: 'success',
-      text: 'Campus meetup order confirmed! Meetup details sent to sellers.'
-    });
-    setTimeout(() => setAdminAlert(null), 4000);
-  };
+  const handlePageChange = useCallback(
+    (nextPage) => updateBrowseState({ page: nextPage }, { resetPage: false }),
+    [updateBrowseState]
+  );
 
-  const handleMarkAllNotificationsRead = () => {
-    setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
-    setAdminAlert({
-      type: 'info',
-      text: 'All notifications marked as read.'
-    });
-    setTimeout(() => setAdminAlert(null), 2500);
-  };
-
-  const handleMarkNotificationRead = (id) => {
-    setNotifications((prev) =>
-      prev.map((n) => (n.id === id ? { ...n, read: true } : n))
-    );
-  };
-
-  const handleSearchSubmit = () => {
+  const handleSearchSubmit = useCallback(() => {
     const catalogEl = document.querySelector('.unimart-subnav') || document.querySelector('.unimart-hero-grid');
     if (catalogEl) {
       catalogEl.scrollIntoView({ behavior: 'smooth' });
     }
-  };
+  }, []);
 
-  // Listings from Redux store using centralized selectors
+  // Listings & wishlist from Redux store using centralized memoized selectors
   const visibleListings = useSelector(selectVisibleListings(user));
   const myListings = useSelector(selectMyListings(user?.id));
-  const rawListings = useSelector((state) => state.listings.items) || [];
+  const rawListings = useSelector(selectAllListings);
+  const listingsStatus = useSelector(selectListingsStatus);
+  const listingsError = useSelector(selectListingsError);
+  const wishlistIds = useSelector(selectWishlistItems);
+  const wishlistStatus = useSelector(selectWishlistStatus);
 
   // Form management via custom hook
   const listingForm = useListingForm({
     user,
     productList: rawListings,
     dispatch,
-    setAdminAlert
+    setAdminAlert,
+    onNotify: addNotification
   });
 
-  const handleGoToLogin = () => {
+  const redirectGuestToLogin = useCallback(
+    (action = null, targetPath = `${location.pathname}${location.search}`) => {
+      if (closeChat) closeChat();
+      savePendingAuthIntent({ returnTo: targetPath, action });
+      navigate('/login', { state: { from: targetPath } });
+    },
+    [closeChat, location.pathname, location.search, navigate]
+  );
+
+  const handleSellClickWithAuth = useCallback(() => {
+    if (!user) {
+      redirectGuestToLogin({ type: 'open_sell' }, '/');
+      return false;
+    }
+    if (!IS_DEMO_MODE) {
+      setAdminAlert({
+        type: 'info',
+        text: 'Listing creation requires M4 MySQL backend persistence. Switch to Demo Mode (--mode demo) to preview selling workflows.'
+      });
+      return false;
+    }
+    return listingForm.openSellModal();
+  }, [user, redirectGuestToLogin, listingForm, setAdminAlert]);
+
+  const handleGoToLogin = useCallback(() => {
     if (closeChat) closeChat();
     if (onGoToLogin) onGoToLogin();
-  };
+  }, [closeChat, onGoToLogin]);
+
+  const handleOpenListing = useCallback(
+    (item) => {
+      if (!item) return;
+      try {
+        sessionStorage.setItem('unimart_restore_scroll_y', String(window.scrollY || 0));
+      } catch {
+        // ignore storage errors
+      }
+      navigate(`/listing/${item.id}`, {
+        state: { from: `${location.pathname}${location.search}` }
+      });
+    },
+    [navigate, location.pathname, location.search]
+  );
+
+  // Restore browsing scroll position when returning from a product details page
+  useEffect(() => {
+    if (listingsStatus !== 'succeeded') return;
+    try {
+      const savedY = sessionStorage.getItem('unimart_restore_scroll_y');
+      if (savedY !== null) {
+        sessionStorage.removeItem('unimart_restore_scroll_y');
+        const y = Number(savedY);
+        if (Number.isFinite(y) && y > 0) {
+          requestAnimationFrame(() => {
+            window.scrollTo({ top: y, behavior: 'auto' });
+          });
+        }
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, [listingsStatus]);
 
   // Fetch listings on mount and user change
   useEffect(() => {
     dispatch(fetchListings({ currentUser: user }));
   }, [dispatch, user]);
+
+  // Replay deferred guest action once after authentication and catalog/wishlist hydration
+  useEffect(() => {
+    if (!user || listingsStatus !== 'succeeded') return;
+    if (wishlistStatus !== 'succeeded' && wishlistStatus !== 'failed') return;
+
+    const intent = consumePendingAuthIntent();
+    if (!intent?.action) return;
+
+    const { type, listingId } = intent.action;
+    if (type === 'open_sell') {
+      listingForm.openSellModal();
+      return;
+    }
+    if (!listingId) return;
+
+    const target = rawListings.find((l) => String(l.id) === String(listingId));
+    if (!target) {
+      setAdminAlert({
+        type: 'warning',
+        text: 'That listing is no longer available.'
+      });
+      return;
+    }
+
+    if (type === 'save') {
+      if (wishlistIds.includes(String(target.id))) {
+        setAdminAlert({
+          type: 'info',
+          text: `"${target.title}" is already in your Saved Items.`
+        });
+      } else {
+        dispatch(toggleWishlistItem({ userId: user.id, listingId: target.id }));
+        setAdminAlert({
+          type: 'success',
+          text: `Saved "${target.title}" to your wishlist.`
+        });
+      }
+      return;
+    }
+
+    if (type === 'add_to_cart') {
+      handleAddToCart(target);
+      return;
+    }
+
+    if (type === 'open_chat') {
+      if (isUserListingOwner(target, user)) {
+        setAdminAlert({
+          type: 'info',
+          text: 'This is your own listing! You can manage it under "My Listings".'
+        });
+      } else {
+        openChatWithItem(target);
+      }
+    }
+  }, [
+    user,
+    listingsStatus,
+    wishlistStatus,
+    rawListings,
+    wishlistIds,
+    dispatch,
+    handleAddToCart,
+    openChatWithItem,
+    listingForm,
+    setAdminAlert
+  ]);
 
   // Listen for access denied redirect from /admin route
   useEffect(() => {
@@ -230,185 +370,254 @@ export default function Dashboard({ onGoToLogin }) {
       });
       window.history.replaceState({}, document.title);
     }
-  }, [location.state]);
-
-  // Sync search query when navigating with URL params (?q=)
-  useEffect(() => {
-    try {
-      const params = new URLSearchParams(location.search);
-      const q = params.get('q');
-      if (q !== null && q !== undefined) {
-        setSearchQuery((prev) => (prev !== q ? q : prev));
-      }
-    } catch {
-      // ignore
-    }
-  }, [location.search]);
-
-  const [catalogTab, setCatalogTab] = useState(() => {
-    try {
-      if (typeof window !== 'undefined' && window.location.search) {
-        const t = new URLSearchParams(window.location.search).get('tab');
-        if (t === 'my' || t === 'all') return t;
-      }
-    } catch {
-      // ignore
-    }
-    return 'all';
-  });
-
-  // Revert to 'all' if user logs out while on 'my' tab
-  useEffect(() => {
-    if (!user && catalogTab === 'my') {
-      setCatalogTab('all');
-    }
-  }, [user, catalogTab]);
+  }, [location.state, setAdminAlert]);
 
   // Photo carousel navigation on individual cards
-  const handlePrevPhoto = (e, itemId, totalPhotos) => {
+  const handlePrevPhoto = useCallback((e, itemId, totalPhotos) => {
     if (e) e.stopPropagation();
     setCardPhotoIndex((prev) => ({
       ...prev,
       [itemId]: ((prev[itemId] || 0) - 1 + totalPhotos) % totalPhotos
     }));
-  };
+  }, []);
 
-  const handleNextPhoto = (e, itemId, totalPhotos) => {
+  const handleNextPhoto = useCallback((e, itemId, totalPhotos) => {
     if (e) e.stopPropagation();
     setCardPhotoIndex((prev) => ({
       ...prev,
       [itemId]: ((prev[itemId] || 0) + 1) % totalPhotos
     }));
-  };
-
-  // Category filter definitions derived from categories.js
-  const categoryDefs = [
-    { key: 'All', name: 'All Categories', icon: 'apps' },
-    ...categories.map((c) => ({
-      key: c.id,
-      name: c.name,
-      icon: c.icon
-    }))
-  ];
+  }, []);
 
   // Active pool of products scoped by catalog tab ('all' vs 'my')
-  const activeScopedProducts = catalogTab === 'my' && user ? myListings : visibleListings;
+  const activeScopedProducts = useMemo(
+    () => (catalogTab === 'my' && user ? myListings : visibleListings),
+    [catalogTab, user, myListings, visibleListings]
+  );
   const myListingsCount = myListings.length;
-  const pendingCount = activeScopedProducts.filter((item) => item.status === 'pending').length;
 
-  const getCategoryCount = (key) => {
-    if (key === 'All') return `${activeScopedProducts.length} items`;
-    if (key === 'Pending') return `${pendingCount} items`;
-    const count = activeScopedProducts.filter((item) => {
+  const { pendingCount, categoryCounts } = useMemo(() => {
+    let pending = 0;
+    const counts = new Map();
+    for (const cat of categories) {
+      counts.set(cat.id, 0);
+    }
+
+    for (const item of activeScopedProducts) {
+      if (item.status === 'pending') pending += 1;
       const itemCatId = resolveCategoryId(item);
-      const catObj = categories.find((c) => c.id === key);
-      return itemCatId === key || item.category === key || (catObj && item.category === catObj.name);
-    }).length;
-    return `${count} items`;
-  };
+      if (itemCatId && counts.has(itemCatId)) {
+        counts.set(itemCatId, counts.get(itemCatId) + 1);
+      } else {
+        const matchedCat = categories.find(
+          (c) => item.category === c.id || item.category === c.name
+        );
+        if (matchedCat) {
+          counts.set(matchedCat.id, (counts.get(matchedCat.id) || 0) + 1);
+        }
+      }
+    }
 
-  // Dynamic product filtering by category and live search query
-  const filteredProducts = activeScopedProducts.filter((item) => {
-    const itemCatId = resolveCategoryId(item);
-    const catObj = categories.find((c) => c.id === selectedCategory);
-    const matchesCategory =
-      selectedCategory === 'All'
-        ? true
-        : selectedCategory === 'Pending'
-        ? item.status === 'pending'
-        : itemCatId === selectedCategory ||
-          item.category === selectedCategory ||
-          (catObj && item.category === catObj.name);
+    return { pendingCount: pending, categoryCounts: counts };
+  }, [activeScopedProducts]);
 
-    const q = searchQuery.trim().toLowerCase();
-    if (!q) return matchesCategory;
+  const availableConditions = useMemo(
+    () => getAvailableConditions(activeScopedProducts),
+    [activeScopedProducts]
+  );
 
-    const matchesSearch =
-      (item.title || '').toLowerCase().includes(q) ||
-      (item.category || '').toLowerCase().includes(q) ||
-      (item.seller || '').toLowerCase().includes(q) ||
-      (item.notes && item.notes.toLowerCase().includes(q)) ||
-      (item.badge && item.badge.toLowerCase().includes(q)) ||
-      (item.condition && item.condition.toLowerCase().includes(q)) ||
-      (item.description && item.description.toLowerCase().includes(q)) ||
-      (item.status && item.status.toLowerCase().includes(q));
+  const availableMeetupSpots = useMemo(
+    () => getAvailableMeetupSpots(activeScopedProducts),
+    [activeScopedProducts]
+  );
 
-    return matchesCategory && matchesSearch;
-  });
+  const getCategoryCount = useCallback(
+    (key) => {
+      if (key === 'All') return `${activeScopedProducts.length} items`;
+      if (key === 'Pending') return `${pendingCount} items`;
+      return `${categoryCounts.get(key) || 0} items`;
+    },
+    [activeScopedProducts.length, pendingCount, categoryCounts]
+  );
 
-  const handleDeleteListingClick = (e, item) => {
-    if (e) e.stopPropagation();
-    if (!canManageListing(user, item)) return;
+  const spotlightPrices = useMemo(() => {
+    const getMinForCat = (catId) => {
+      const prices = activeScopedProducts
+        .filter((item) => item.status !== 'sold' && resolveCategoryId(item) === catId && hasValidListingPrice(item.price))
+        .map((item) => Number(item.price));
+      if (prices.length === 0) return null;
+      return Math.min(...prices);
+    };
+    return {
+      books: getMinForCat('books-notes'),
+      art: getMinForCat('handmade-art'),
+      lab: getMinForCat('lab-engineering-gear')
+    };
+  }, [activeScopedProducts]);
 
-    const confirmed = window.confirm(`Delete '${item.title}'? This can't be undone.`);
-    if (!confirmed) return;
-
-    dispatch(deleteListingAction({ id: item.id, currentUser: user }));
-    setAdminAlert({
-      type: 'success',
-      text: 'Listing deleted'
+  // Dynamic filtering & deterministic sorting over complete visible pool before pagination
+  const filteredProducts = useMemo(() => {
+    const filtered = filterListings(activeScopedProducts, {
+      category: selectedCategory,
+      searchQuery,
+      minPrice,
+      maxPrice,
+      conditions: selectedConditions,
+      meetupSpot
     });
-    setTimeout(() => setAdminAlert(null), 3500);
-  };
+    return sortListings(filtered, sortBy);
+  }, [
+    activeScopedProducts,
+    selectedCategory,
+    searchQuery,
+    minPrice,
+    maxPrice,
+    selectedConditions,
+    meetupSpot,
+    sortBy
+  ]);
 
-  const handleToggleSoldClick = (e, item) => {
-    if (e) e.stopPropagation();
-    if (!canManageListing(user, item)) return;
-    const nextStatus = item.status === 'sold' ? 'approved' : 'sold';
-    dispatch(
-      updateListingAction({
-        id: item.id,
-        updates: { status: nextStatus },
-        currentUser: user
-      })
-    );
-    setAdminAlert({
-      type: 'success',
-      text: nextStatus === 'sold' ? `"${item.title}" marked as Sold.` : `"${item.title}" marked as Available.`
-    });
-    setTimeout(() => setAdminAlert(null), 3000);
-  };
+  const handleDeleteListingClick = useCallback(
+    async (e, item) => {
+      if (e) e.stopPropagation();
+      if (!canManageListing(user, item)) return;
 
-  const handleWishlistClick = (e) => {
-    e.stopPropagation();
+      const confirmed = window.confirm(`Delete '${item.title}'? This can't be undone.`);
+      if (!confirmed) return;
+
+      const res = await dispatch(deleteListingAction({ id: item.id, currentUser: user }));
+      if (deleteListingAction.fulfilled.match(res)) {
+        addNotification?.({
+          eventKey: `delete_${item.id}_${Date.now()}`,
+          title: 'Listing Removed',
+          desc: `"${item.title}" was deleted from your listings.`,
+          icon: 'delete'
+        });
+        setAdminAlert({
+          type: 'success',
+          text: 'Listing deleted'
+        });
+      } else {
+        setAdminAlert({
+          type: 'danger',
+          text: res.payload || 'Failed to delete listing. Please try again.'
+        });
+      }
+    },
+    [user, dispatch, addNotification, setAdminAlert]
+  );
+
+  const handleToggleSoldClick = useCallback(
+    async (e, item) => {
+      if (e) e.stopPropagation();
+      if (!canManageListing(user, item)) return;
+      const nextStatus = item.status === 'sold' ? 'approved' : 'sold';
+      const res = await dispatch(
+        updateListingAction({
+          id: item.id,
+          updates: { status: nextStatus },
+          currentUser: user
+        })
+      );
+      if (updateListingAction.fulfilled.match(res)) {
+        addNotification?.({
+          eventKey: `status_${item.id}_${nextStatus}_${Date.now()}`,
+          title: nextStatus === 'sold' ? 'Listing Marked as Sold' : 'Listing Relisted',
+          desc:
+            nextStatus === 'sold'
+              ? `"${item.title}" is now marked as Sold.`
+              : `"${item.title}" is available in the catalog again.`,
+          icon: nextStatus === 'sold' ? 'sell' : 'check_circle',
+          listingId: String(item.id),
+          linkTo: `/listing/${item.id}`
+        });
+        setAdminAlert({
+          type: 'success',
+          text: nextStatus === 'sold' ? `"${item.title}" marked as Sold.` : `"${item.title}" marked as Available.`
+        });
+      } else {
+        setAdminAlert({
+          type: 'danger',
+          text: res.payload || 'Unable to update listing status.'
+        });
+      }
+    },
+    [user, dispatch, addNotification, setAdminAlert]
+  );
+
+  const handleWishlistClick = useCallback(
+    async (e, item) => {
+      if (e) e.stopPropagation();
+      if (!user) {
+        redirectGuestToLogin({ type: 'save', listingId: item?.id });
+        return;
+      }
+      if (!item) return;
+
+      const actionResult = await dispatch(toggleWishlistItem({ userId: user.id, listingId: item.id }));
+      if (toggleWishlistItem.fulfilled.match(actionResult)) {
+        const saved = actionResult.payload?.saved;
+        setAdminAlert({
+          type: saved ? 'success' : 'info',
+          text: saved ? `Saved "${item.title}" to your wishlist.` : `Removed "${item.title}" from Saved Items.`
+        });
+      } else {
+        setAdminAlert({
+          type: 'danger',
+          text: actionResult.payload || 'Unable to update saved items right now.'
+        });
+      }
+    },
+    [user, redirectGuestToLogin, dispatch, setAdminAlert]
+  );
+
+  const handleChatClick = useCallback(
+    (e, item) => {
+      if (e) e.stopPropagation();
+      if (!item) return;
+      if (!user) {
+        redirectGuestToLogin({ type: 'open_chat', listingId: item.id });
+        return;
+      }
+      if (!IS_DEMO_MODE) {
+        setAdminAlert({
+          type: 'info',
+          text: 'Persistent cross-user messaging is scheduled for M5–M6. Switch to Demo Mode (--mode demo) to preview local chat threads.'
+        });
+        return;
+      }
+      if (isUserListingOwner(item, user)) {
+        setAdminAlert({
+          type: 'info',
+          text: 'This is your own listing! You can manage it under "My Listings".'
+        });
+        return;
+      }
+      openChatWithItem(item);
+    },
+    [user, redirectGuestToLogin, setAdminAlert, openChatWithItem]
+  );
+
+  const handleBuyClick = useCallback(
+    (e, item) => {
+      if (e) e.stopPropagation();
+      if (!item) return;
+      if (!user) {
+        redirectGuestToLogin({ type: 'add_to_cart', listingId: item.id });
+        return;
+      }
+      handleAddToCart(item);
+    },
+    [user, redirectGuestToLogin, handleAddToCart]
+  );
+
+  const handleSavedClick = useCallback(() => {
     if (!user) {
-      setAdminAlert({
-        type: 'danger',
-        text: 'Please sign in to add items to your wishlist.'
-      });
+      redirectGuestToLogin(null, '/saved');
       return;
     }
-    setAdminAlert({
-      type: 'success',
-      text: 'Wishlist feature will be available in Phase 6.'
-    });
-    setTimeout(() => setAdminAlert(null), 2500);
-  };
-
-  const handleChatClick = (e, item) => {
-    e.stopPropagation();
-    if (!user) {
-      setAdminAlert({
-        type: 'danger',
-        text: 'Please sign in to chat with campus sellers.'
-      });
-      return;
-    }
-    if (isUserListingOwner(item, user)) {
-      setAdminAlert({
-        type: 'info',
-        text: 'This is your own listing! You can manage it under "My Listings".'
-      });
-      return;
-    }
-    openChatWithItem(item);
-  };
-
-  const handleBuyClick = (e, item) => {
-    if (e) e.stopPropagation();
-    if (!item) return;
-    handleAddToCart(item);
-  };
+    navigate('/saved');
+  }, [user, redirectGuestToLogin, navigate]);
 
   const selectedCategoryObj = categories.find((c) => c.id === listingForm.formData.category_id);
   const isBooksCategory = selectedCategoryObj?.name === 'Books & Notes' || selectedCategoryObj?.id === 'books-notes';
@@ -423,15 +632,13 @@ export default function Dashboard({ onGoToLogin }) {
         categories={categories}
         selectedCategory={selectedCategory}
         setSelectedCategory={setSelectedCategory}
-        cartItems={cartItems}
-        onUpdateCartQty={handleUpdateCartQty}
-        onRemoveFromCart={handleRemoveFromCart}
-        onCheckout={handleCheckout}
-        notifications={notifications}
-        onMarkAllNotificationsRead={handleMarkAllNotificationsRead}
-        onMarkNotificationRead={handleMarkNotificationRead}
-        handleSellClick={listingForm.openSellModal}
+        visibleListings={activeScopedProducts}
+        onNavigateToListing={handleOpenListing}
+        handleSellClick={handleSellClickWithAuth}
         onSearchSubmit={handleSearchSubmit}
+        onSavedClick={handleSavedClick}
+        catalogTab={catalogTab}
+        setCatalogTab={setCatalogTab}
         theme={theme}
         toggleTheme={toggleTheme}
         user={user}
@@ -444,15 +651,18 @@ export default function Dashboard({ onGoToLogin }) {
       <CategoryBar
         searchQuery={searchQuery}
         setSearchQuery={setSearchQuery}
-        categoryDefs={categoryDefs}
+        categoryDefs={CATEGORY_DEFS}
         selectedCategory={selectedCategory}
         setSelectedCategory={setSelectedCategory}
         getCategoryCount={getCategoryCount}
         pendingCount={pendingCount}
+        visibleListings={activeScopedProducts}
+        onNavigateToListing={handleOpenListing}
+        onSearchSubmit={handleSearchSubmit}
       />
 
       {/* Main Dashboard Body */}
-      <main className="container-fluid px-lg-5 py-4">
+      <main id="main-content" tabIndex={-1} className="container-fluid px-lg-5 py-4">
         {/* Welcome Banner */}
         <div className="d-flex justify-content-between align-items-end mb-4 flex-wrap gap-2">
           <div>
@@ -460,9 +670,9 @@ export default function Dashboard({ onGoToLogin }) {
               <span className="material-symbols-outlined" style={{ fontSize: '16px', color: 'var(--unimart-maroon)' }}>verified</span>
               <span>Chitkara Campus Student Exchange</span>
             </div>
-            <h2 className="fw-bolder mb-1" style={{ letterSpacing: '-0.025em' }}>
+            <h1 className="fw-bolder mb-1 fs-2" style={{ letterSpacing: '-0.025em' }}>
               {user ? `Hi ${user.name ? user.name.split(' ')[0] : 'there'}!` : 'Hi Guest!'} What are you looking for today?
-            </h2>
+            </h1>
             <p className="text-muted mb-0">
               Explore pre-owned textbooks, handmade crafts, campus tech tools, and student-crafted products.
             </p>
@@ -482,7 +692,11 @@ export default function Dashboard({ onGoToLogin }) {
             icon="menu_book"
             tagName="Books & Notes"
             serifTitle="Pre-owned books"
-            subtitle="Course textbooks & verified notes starting at just ₹250"
+            subtitle={
+              spotlightPrices.books !== null
+                ? `Course textbooks & verified notes from ${formatListingPrice(spotlightPrices.books)}`
+                : 'Course textbooks & verified student notes across departments'
+            }
             collectionLabel="Academic Collection"
             artIcon="📚"
             selectedCategory={selectedCategory}
@@ -495,7 +709,11 @@ export default function Dashboard({ onGoToLogin }) {
             icon="palette"
             tagName="Handmade & Art"
             serifTitle="Best of student art"
-            subtitle="Canvases, Posters, Crochet & Tote bags from ₹199"
+            subtitle={
+              spotlightPrices.art !== null
+                ? `Canvases, Posters, Crochet & Tote bags from ${formatListingPrice(spotlightPrices.art)}`
+                : 'Canvases, Posters, Crochet & Student-crafted pieces'
+            }
             collectionLabel="Art Collections"
             artIcon="🎨"
             selectedCategory={selectedCategory}
@@ -508,7 +726,11 @@ export default function Dashboard({ onGoToLogin }) {
             icon="precision_manufacturing"
             tagName="Lab & Engineering"
             serifTitle="Tech & Engineering tools"
-            subtitle="Calculators, robotics kits & lab equipment from ₹450"
+            subtitle={
+              spotlightPrices.lab !== null
+                ? `Calculators, robotics kits & lab gear from ${formatListingPrice(spotlightPrices.lab)}`
+                : 'Calculators, robotics kits & verified lab equipment'
+            }
             collectionLabel="Lab & Tech Collection"
             artIcon="⚙️"
             selectedCategory={selectedCategory}
@@ -522,6 +744,10 @@ export default function Dashboard({ onGoToLogin }) {
         {/* Catalog & Product Grid */}
         <ListingGrid
           filteredProducts={filteredProducts}
+          totalAvailableCount={activeScopedProducts.length}
+          listingsStatus={listingsStatus}
+          listingsError={listingsError}
+          onRetryLoad={() => dispatch(fetchListings({ currentUser: user }))}
           catalogTab={catalogTab}
           setCatalogTab={setCatalogTab}
           myListingsCount={myListingsCount}
@@ -529,10 +755,30 @@ export default function Dashboard({ onGoToLogin }) {
           setSelectedCategory={setSelectedCategory}
           searchQuery={searchQuery}
           setSearchQuery={setSearchQuery}
+          minPrice={minPrice}
+          maxPrice={maxPrice}
+          selectedConditions={selectedConditions}
+          meetupSpot={meetupSpot}
+          sortBy={sortBy}
+          onSortChange={handleSortChange}
+          availableConditions={availableConditions}
+          availableMeetupSpots={availableMeetupSpots}
+          onApplyFilters={handleApplyFilters}
+          onResetAllFilters={handleResetAllFilters}
+          onClearPriceFilter={() => updateBrowseState({ minPrice: '', maxPrice: '' }, { resetPage: true })}
+          onRemoveConditionFilter={(cond) =>
+            updateBrowseState(
+              { conditions: selectedConditions.filter((c) => c !== cond) },
+              { resetPage: true }
+            )
+          }
+          onClearMeetupSpot={() => updateBrowseState({ meetupSpot: '' }, { resetPage: true })}
+          currentPage={currentPage}
+          onPageChange={handlePageChange}
           categories={categories}
           user={user}
           handleGoToLogin={handleGoToLogin}
-          handleSellClick={listingForm.openSellModal}
+          handleSellClick={handleSellClickWithAuth}
           cardPhotoIndex={cardPhotoIndex}
           handlePrevPhoto={handlePrevPhoto}
           handleNextPhoto={handleNextPhoto}
@@ -543,6 +789,7 @@ export default function Dashboard({ onGoToLogin }) {
           handleEditListingClick={listingForm.handleEditListingClick}
           handleDeleteListingClick={handleDeleteListingClick}
           onToggleSoldClick={handleToggleSoldClick}
+          onOpenListing={handleOpenListing}
         />
 
         {/* Sell CTA Banner */}
@@ -559,7 +806,7 @@ export default function Dashboard({ onGoToLogin }) {
               <button 
                 type="button" 
                 className="btn btn-light rounded-pill px-4 py-2 fw-bold text-dark d-inline-flex align-items-center gap-2"
-                onClick={listingForm.openSellModal}
+                onClick={handleSellClickWithAuth}
               >
                 <span className="material-symbols-outlined">add_circle</span>
                 <span>Sell on Campus</span>
@@ -573,40 +820,46 @@ export default function Dashboard({ onGoToLogin }) {
       </main>
 
       {/* Sell Item Modal */}
-      <SellListingModal
-        isOpen={listingForm.isSellModalOpen}
-        onClose={listingForm.closeSellModal}
-        isEditing={listingForm.isEditing}
-        currentStep={listingForm.currentStep}
-        setCurrentStep={listingForm.setCurrentStep}
-        isPublishedSuccess={listingForm.isPublishedSuccess}
-        setIsPublishedSuccess={listingForm.setIsPublishedSuccess}
-        editResultType={listingForm.editResultType}
-        formData={listingForm.formData}
-        setFormData={listingForm.setFormData}
-        formErrors={listingForm.formErrors}
-        categories={categories}
-        selectedCategoryObj={selectedCategoryObj}
-        isBooksCategory={isBooksCategory}
-        handleFieldChange={listingForm.handleFieldChange}
-        handleCategoryChange={listingForm.handleCategoryChange}
-        handleBlur={listingForm.handleBlur}
-        handleNextStep={listingForm.handleNextStep}
-        conditionDropdownRef={listingForm.conditionDropdownRef}
-        isConditionOpen={listingForm.isConditionOpen}
-        setIsConditionOpen={listingForm.setIsConditionOpen}
-        handleSelectCondition={listingForm.handleSelectCondition}
-        handleMeetupChange={listingForm.handleMeetupChange}
-        resetForm={listingForm.resetForm}
-        fileInputRef={listingForm.fileInputRef}
-        handlePhotoFiles={listingForm.handlePhotoFiles}
-        isDragging={listingForm.isDragging}
-        setIsDragging={listingForm.setIsDragging}
-        handleAddSamplePhoto={listingForm.handleAddSamplePhoto}
-        handleMovePhoto={listingForm.handleMovePhoto}
-        handleRemovePhoto={listingForm.handleRemovePhoto}
-        handlePublishListing={listingForm.handlePublishListing}
-      />
+      {listingForm.isSellModalOpen && (
+        <Suspense fallback={null}>
+          <SellListingModal
+            isOpen={listingForm.isSellModalOpen}
+            onClose={listingForm.closeSellModal}
+            isEditing={listingForm.isEditing}
+            currentStep={listingForm.currentStep}
+            setCurrentStep={listingForm.setCurrentStep}
+            isPublishedSuccess={listingForm.isPublishedSuccess}
+            setIsPublishedSuccess={listingForm.setIsPublishedSuccess}
+            editResultType={listingForm.editResultType}
+            formData={listingForm.formData}
+            setFormData={listingForm.setFormData}
+            formErrors={listingForm.formErrors}
+            categories={categories}
+            selectedCategoryObj={selectedCategoryObj}
+            isBooksCategory={isBooksCategory}
+            handleFieldChange={listingForm.handleFieldChange}
+            handleCategoryChange={listingForm.handleCategoryChange}
+            handleBlur={listingForm.handleBlur}
+            handleNextStep={listingForm.handleNextStep}
+            conditionDropdownRef={listingForm.conditionDropdownRef}
+            isConditionOpen={listingForm.isConditionOpen}
+            setIsConditionOpen={listingForm.setIsConditionOpen}
+            handleSelectCondition={listingForm.handleSelectCondition}
+            handleMeetupChange={listingForm.handleMeetupChange}
+            resetForm={listingForm.resetForm}
+            fileInputRef={listingForm.fileInputRef}
+            handlePhotoFiles={listingForm.handlePhotoFiles}
+            isDragging={listingForm.isDragging}
+            setIsDragging={listingForm.setIsDragging}
+            handleAddSamplePhoto={listingForm.handleAddSamplePhoto}
+            handleMovePhoto={listingForm.handleMovePhoto}
+            handleRemovePhoto={listingForm.handleRemovePhoto}
+            handlePublishListing={listingForm.handlePublishListing}
+            isSubmitting={listingForm.isSubmitting}
+            submitError={listingForm.submitError}
+          />
+        </Suspense>
+      )}
 
       {/* Footer */}
       <footer className="unimart-dash-footer">
@@ -614,18 +867,36 @@ export default function Dashboard({ onGoToLogin }) {
           <div>
             <span className="fw-bold">UNIMART</span> — The Peer-to-Peer College E-Commerce Platform.
           </div>
-          <div className="d-flex gap-4">
+          <div className="d-flex flex-wrap justify-content-center gap-3 gap-md-4">
             <button type="button" className="btn btn-link p-0 text-muted small text-decoration-none" onClick={handleGoToLogin}>
               View Onboarding / Login
             </button>
-            <span className="text-muted small">Campus Meetup Safety</span>
-            <span className="text-muted small">Student Maker Guidelines</span>
+            <button
+              type="button"
+              className="btn btn-link p-0 text-muted small text-decoration-none"
+              onClick={() => setInfoTopic('safety')}
+            >
+              Campus Meetup Safety
+            </button>
+            <button
+              type="button"
+              className="btn btn-link p-0 text-muted small text-decoration-none"
+              onClick={() => setInfoTopic('makers')}
+            >
+              Student Maker Guidelines
+            </button>
           </div>
         </div>
       </footer>
 
+      <CampusInfoModal topic={infoTopic} onClose={() => setInfoTopic(null)} />
+
       {/* Real-time Campus Marketplace Chat */}
-      <ChatModal />
+      {hasLoadedChat && (
+        <Suspense fallback={null}>
+          <ChatModal />
+        </Suspense>
+      )}
       {/* Hide FloatingChatButton while Sell modal is open so it doesn't obstruct or show above backdrop */}
       {!listingForm.isSellModalOpen && <FloatingChatButton />}
     </div>

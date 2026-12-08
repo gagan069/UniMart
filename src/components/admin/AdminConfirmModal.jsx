@@ -1,127 +1,140 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef } from 'react';
+import { useFocusTrap } from '../../hooks/useFocusTrap.js';
 
 /**
- * Reusable modal for admin confirmation actions (Approve, Reject, Remove).
- * Styled consistently with the existing UNIMART sell modal.
+ * Architectural confirmation dialog for Admin moderation actions
+ * (Approve, Reject, Delete, and Reset Demo Data).
  */
 export default function AdminConfirmModal({
   isOpen,
-  type, // 'approve' | 'reject' | 'remove'
+  type,
   item,
+  isProcessing = false,
   onConfirm,
   onCancel
 }) {
+  const cancelBtnRef = useRef(null);
+  const dialogRef = useRef(null);
+
+  useFocusTrap(Boolean(isOpen && item), dialogRef, { initialFocusRef: cancelBtnRef });
+
   useEffect(() => {
     if (!isOpen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+
     const handleKeyDown = (e) => {
-      if (e.key === 'Escape') onCancel();
+      if (e.key === 'Escape' && !isProcessing) onCancel();
     };
     window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, onCancel]);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [isOpen, onCancel, isProcessing]);
 
   if (!isOpen || !item) return null;
 
   const isEdit = Boolean(item.hasPendingEdit);
 
   let icon = 'check_circle';
-  let title = 'Approve Listing';
-  let message = `Approve "${item.title}"? It will go live immediately on the campus marketplace.`;
-  let confirmBtnText = 'Approve Listing';
-  let confirmBtnClass = 'btn-success';
-  let iconClass = 'unimart-confirm-icon-approve';
+  let title = 'Approve listing';
+  let message = `Approve "${item.title}"? It will be published immediately to the campus marketplace.`;
+  let confirmBtnText = 'Approve & Publish';
+  let tone = 'tone-approve';
+  let confirmVariant = 'adm-btn-success';
 
   if (type === 'approve') {
-    iconClass = 'unimart-confirm-icon-approve';
     if (isEdit) {
-      title = 'Approve Proposed Edits';
-      message = `Apply proposed updates to "${item.title}"? The live listing will be updated immediately.`;
+      title = 'Approve proposed edits';
+      message = `Apply proposed updates to "${item.title}"? The live listing will reflect these changes immediately.`;
       confirmBtnText = 'Apply & Approve';
     } else {
-      title = 'Approve New Listing';
+      title = 'Approve new listing';
       confirmBtnText = 'Approve & Publish';
     }
   } else if (type === 'reject') {
-    icon = isEdit ? 'rule' : 'cancel';
-    iconClass = 'unimart-confirm-icon-reject';
+    icon = isEdit ? 'rule' : 'block';
+    tone = 'tone-warn';
+    confirmVariant = 'adm-btn-warn';
     if (isEdit) {
-      title = 'Reject Proposed Edits';
-      message = `Reject pending edits for "${item.title}"? The live listing will remain untouched with its existing details.`;
+      title = 'Reject proposed edits';
+      message = `Reject pending edits for "${item.title}"? The existing live listing will remain unchanged.`;
       confirmBtnText = 'Reject Edits';
-      confirmBtnClass = 'btn-warning text-dark';
     } else {
-      title = 'Reject New Listing';
-      message = `Reject "${item.title}"? The owner will see it as Rejected in My Listings and can edit it to resubmit.`;
+      title = 'Reject new listing';
+      message = `Reject "${item.title}"? The seller will see Rejected status in My Listings and may revise and resubmit.`;
       confirmBtnText = 'Reject Listing';
-      confirmBtnClass = 'btn-warning text-dark';
     }
   } else if (type === 'remove') {
     icon = 'delete';
-    iconClass = 'unimart-confirm-icon-remove';
-    title = 'Delete Listing';
-    message = `Are you sure you want to permanently delete "${item.title}"? This cannot be undone.`;
+    tone = 'tone-danger';
+    confirmVariant = 'adm-btn-danger';
+    title = 'Delete listing';
+    message = `Permanently delete "${item.title}" from UniMart? This action cannot be undone.`;
     confirmBtnText = 'Delete Listing';
-    confirmBtnClass = 'btn-danger';
   } else if (type === 'reset_data') {
     icon = 'restart_alt';
-    iconClass = 'unimart-confirm-icon-reject';
-    title = 'Reset Demo Data & Conversations';
-    message = 'Reset all marketplace listings, approvals, and chat conversations back to pristine factory demo defaults? All test changes and messages will be cleared.';
+    tone = 'tone-danger';
+    confirmVariant = 'adm-btn-danger';
+    title = 'Reset demo data';
+    message =
+      'Restore all demo marketplace listings, approvals, and chat threads to factory defaults? Test additions and edits will be cleared.';
     confirmBtnText = 'Reset Everything';
-    confirmBtnClass = 'btn-danger';
   }
 
   return (
     <div
-      className="unimart-sell-modal-overlay"
-      onClick={onCancel}
+      className="adm-modal-backdrop"
+      onClick={() => {
+        if (!isProcessing) onCancel();
+      }}
       role="dialog"
       aria-modal="true"
       aria-labelledby="admin-confirm-title"
     >
-      <div
-        className="unimart-sell-modal-box"
-        style={{ maxWidth: '440px', padding: '2rem 1.85rem' }}
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="d-flex align-items-center justify-content-between mb-3">
-          <div className={`unimart-confirm-icon-bubble ${iconClass}`}>
-            <span className="material-symbols-outlined" style={{ fontSize: '24px' }}>
-              {icon}
-            </span>
+      <div ref={dialogRef} className="adm-modal-card adm-confirm-card" onClick={(e) => e.stopPropagation()}>
+        <div className="adm-confirm-top">
+          <div className={`adm-confirm-icon ${tone}`} aria-hidden="true">
+            <span className="material-symbols-outlined" style={{ fontSize: '20px' }}>{icon}</span>
           </div>
           <button
             type="button"
-            className="unimart-close-btn"
+            className="adm-icon-btn"
+            disabled={isProcessing}
             onClick={onCancel}
-            aria-label="Close modal"
+            aria-label="Close confirmation dialog"
           >
             <span className="material-symbols-outlined" style={{ fontSize: '18px' }}>close</span>
           </button>
         </div>
 
-        <h5 id="admin-confirm-title" className="fw-bold mb-2">
+        <h3 id="admin-confirm-title" className="adm-confirm-title">
           {title}
-        </h5>
-        <p className="text-muted small mb-4" style={{ lineHeight: '1.5' }}>
-          {message}
-        </p>
+        </h3>
+        <p className="adm-confirm-message">{message}</p>
 
-        <div className="d-flex align-items-center justify-content-end gap-2">
+        <div className="adm-confirm-actions">
           <button
+            ref={cancelBtnRef}
             type="button"
-            className="btn btn-sm btn-outline-secondary rounded-pill px-3.5 py-1.5"
+            className="adm-btn adm-btn-outline"
+            disabled={isProcessing}
             onClick={onCancel}
           >
             Cancel
           </button>
           <button
             type="button"
-            className={`btn btn-sm ${confirmBtnClass} rounded-pill px-4 py-1.5 fw-semibold shadow-sm`}
+            className={`adm-btn ${confirmVariant}`}
+            disabled={isProcessing}
             onClick={() => onConfirm(item)}
             id="admin-modal-confirm-btn"
           >
-            {confirmBtnText}
+            {isProcessing && (
+              <span className="spinner-border spinner-border-sm" role="status" aria-hidden="true" />
+            )}
+            <span>{isProcessing ? 'Processing...' : confirmBtnText}</span>
           </button>
         </div>
       </div>

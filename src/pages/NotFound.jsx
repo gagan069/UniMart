@@ -1,9 +1,16 @@
-import React from "react";
+import React, { useEffect } from "react";
 import { Link } from "react-router-dom";
 
 function NotFound() {
+  useEffect(() => {
+    document.title = "Page Not Found | UNIMART";
+    return () => {
+      document.title = "UNIMART | College Campus Marketplace";
+    };
+  }, []);
+
   return (
-    <div
+    <main id="main-content" tabIndex={-1}
       style={{
         minHeight: "100vh",
         display: "flex",
@@ -12,9 +19,9 @@ function NotFound() {
         justifyContent: "center",
         textAlign: "center",
         padding: "2rem",
-        fontFamily: "'Inter', system-ui, -apple-system, sans-serif",
-        background: "#f8fafc",
-        color: "#1e293b",
+        fontFamily: "'Plus Jakarta Sans', system-ui, -apple-system, sans-serif",
+        background: "var(--unimart-bg-page, #f8fafc)",
+        color: "var(--unimart-text-primary, #1e293b)",
       }}
     >
       <h1
@@ -22,7 +29,7 @@ function NotFound() {
           fontSize: "4.5rem",
           fontWeight: 800,
           margin: 0,
-          color: "#70182c",
+          color: "var(--unimart-brand, #70182c)",
           letterSpacing: "-1px",
         }}
       >
@@ -33,7 +40,7 @@ function NotFound() {
           fontSize: "1.5rem",
           fontWeight: 700,
           margin: "0.5rem 0 0.75rem",
-          color: "#0f172a",
+          color: "var(--unimart-text-primary, #0f172a)",
         }}
       >
         Page Not Found
@@ -41,7 +48,7 @@ function NotFound() {
       <p
         style={{
           maxWidth: "420px",
-          color: "#64748b",
+          color: "var(--unimart-text-muted, #64748b)",
           marginBottom: "1.75rem",
           fontSize: "0.95rem",
           lineHeight: 1.5,
@@ -67,7 +74,7 @@ function NotFound() {
       >
         Back to UniMart
       </Link>
-    </div>
+    </main>
   );
 }
 

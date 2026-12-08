@@ -39,9 +39,12 @@ export const updateListing = createAsyncThunk(
 
 export const approveListing = createAsyncThunk(
   'listings/approveListing',
-  async ({ id, currentUser }, { rejectWithValue }) => {
+  async ({ id, currentUser, expectedUpdatedAt, expectedPendingEditCreatedAt }, { rejectWithValue }) => {
     try {
-      const response = await listingsApi.approveListing(id, currentUser);
+      const response = await listingsApi.approveListing(id, currentUser, {
+        expectedUpdatedAt,
+        expectedPendingEditCreatedAt
+      });
       return response.data;
     } catch (err) {
       return rejectWithValue(err.message || 'Failed to approve listing');
@@ -51,9 +54,12 @@ export const approveListing = createAsyncThunk(
 
 export const rejectListing = createAsyncThunk(
   'listings/rejectListing',
-  async ({ id, currentUser }, { rejectWithValue }) => {
+  async ({ id, currentUser, expectedUpdatedAt, expectedPendingEditCreatedAt }, { rejectWithValue }) => {
     try {
-      const response = await listingsApi.rejectListing(id, currentUser);
+      const response = await listingsApi.rejectListing(id, currentUser, {
+        expectedUpdatedAt,
+        expectedPendingEditCreatedAt
+      });
       return { id, data: response.data, message: response.message };
     } catch (err) {
       return rejectWithValue(err.message || 'Failed to reject listing');
@@ -111,7 +117,7 @@ export const listingsSlice = createSlice({
       .addCase(updateListing.fulfilled, (state, action) => {
         const item = action.payload?.data || action.payload;
         if (item && item.id) {
-          const index = state.items.findIndex((i) => i.id === item.id);
+          const index = state.items.findIndex((i) => String(i.id) === String(item.id));
           if (index !== -1) {
             state.items[index] = item;
           }
@@ -121,7 +127,7 @@ export const listingsSlice = createSlice({
       // approveListing
       .addCase(approveListing.fulfilled, (state, action) => {
         if (action.payload) {
-          const index = state.items.findIndex((item) => item.id === action.payload.id);
+          const index = state.items.findIndex((item) => String(item.id) === String(action.payload.id));
           if (index !== -1) {
             state.items[index] = action.payload;
           }
@@ -132,18 +138,18 @@ export const listingsSlice = createSlice({
       .addCase(rejectListing.fulfilled, (state, action) => {
         const { id, data } = action.payload;
         if (data) {
-          const index = state.items.findIndex((item) => item.id === data.id);
+          const index = state.items.findIndex((item) => String(item.id) === String(data.id));
           if (index !== -1) {
             state.items[index] = data;
           }
         } else {
-          state.items = state.items.filter((item) => item.id !== id);
+          state.items = state.items.filter((item) => String(item.id) !== String(id));
         }
       })
 
       // deleteListing
       .addCase(deleteListing.fulfilled, (state, action) => {
-        state.items = state.items.filter((item) => item.id !== action.payload);
+        state.items = state.items.filter((item) => String(item.id) !== String(action.payload));
       });
   },
 });

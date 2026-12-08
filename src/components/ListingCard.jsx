@@ -1,13 +1,18 @@
-import React from 'react';
+import React, { memo } from 'react';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { useSelector } from 'react-redux';
 import { canManageListing, isAdmin as checkIsAdmin } from '../lib/permissions.js';
 import { categories } from '../lib/categories.js';
-import { CATEGORY_THEME_MAP, resolveCategoryId, getDisplaySellerName, isUserListingOwner } from '../lib/constants.js';
+import { CATEGORY_THEME_MAP, resolveCategoryId, getDisplaySellerName, isUserListingOwner, formatListingPrice, hasValidListingPrice } from '../lib/constants.js';
+import { selectIsWishlisted, selectWishlistPendingIds } from '../store/selectors.js';
+import ListingImage from './ListingImage.jsx';
 
-export default function ListingCard({
+const ListingCard = memo(function ListingCard({
   item,
   user,
   catalogTab,
   photoIndex = 0,
+  eagerImage = false,
   onPrevPhoto,
   onNextPhoto,
   onSelectPhoto,
@@ -16,13 +21,18 @@ export default function ListingCard({
   onBuyClick,
   onEditListingClick,
   onDeleteListingClick,
-  onToggleSoldClick
+  onToggleSoldClick,
+  onOpenListing
 }) {
-  const hasDiscount = typeof item.origPrice === 'number' && !isNaN(item.origPrice) && item.origPrice > item.price;
-  const discountPct = hasDiscount ? Math.round(((item.origPrice - item.price) / item.origPrice) * 100) : 0;
+  const navigate = useNavigate();
+  const location = useLocation();
+  const validPrice = hasValidListingPrice(item.price);
+  const validOrig = hasValidListingPrice(item.origPrice);
+  const hasDiscount = validPrice && validOrig && Number(item.origPrice) > Number(item.price);
+  const discountPct = hasDiscount ? Math.round(((Number(item.origPrice) - Number(item.price)) / Number(item.origPrice)) * 100) : 0;
   const photosList = item.photos && item.photos.length > 0 ? item.photos : (item.image ? [item.image] : []);
   const activePhotoIdx = photoIndex || 0;
-  const currentImg = photosList[activePhotoIdx] || item.image;
+  const currentImg = activePhotoIdx === 0 ? (item.thumb || photosList[0] || item.image) : (photosList[activePhotoIdx] || item.image);
   const hasMultiplePhotos = photosList.length > 1;
   const itemCatId = item.category_id || resolveCategoryId(item);
   const themeClass = CATEGORY_THEME_MAP[itemCatId] || item.categoryTheme || 'theme-academic';
@@ -31,17 +41,45 @@ export default function ListingCard({
     categories.find((c) => c.id === itemCatId)?.subcategories?.find((s) => s.id === item.subcategory_id)?.name
   );
 
+  const detailUrl = `/listing/${item.id}`;
+  const currentBrowseRoute = `${location.pathname}${location.search}`;
+  const isWishlisted = useSelector(selectIsWishlisted(item.id));
+  const pendingToggleIds = useSelector(selectWishlistPendingIds);
+  const isWishlistBusy = pendingToggleIds.includes(String(item.id));
+  const isSold = item.status === 'sold';
+  const isNonPublic = item.status === 'pending' || item.status === 'rejected';
+  const isOwner = isUserListingOwner(item, user);
+  const canCart = !isSold && !isNonPublic && !isOwner;
+
+  const handleNavigateDetail = () => {
+    if (onOpenListing) {
+      onOpenListing(item);
+      return;
+    }
+    navigate(detailUrl, { state: { from: currentBrowseRoute } });
+  };
+
+  const handleCardSurfaceClick = (e) => {
+    if (e.target.closest('button, a, .unimart-card-photo-dot')) {
+      return;
+    }
+    handleNavigateDetail();
+  };
+
   return (
     <div className={`unimart-product-card ${themeClass}`}>
-      <div className="unimart-card-inner">
+      <div className="unimart-card-inner" onClick={handleCardSurfaceClick}>
         <div className="unimart-card-top-content">
           {/* Image and placeholder banner with category theme */}
           <div className={`unimart-card-placeholder-wrap ${themeClass}`}>
-            <img 
-              src={currentImg} 
-              className="unimart-card-image" 
-              alt={item.title} 
-              loading="lazy"
+            <ListingImage
+              src={currentImg}
+              className="unimart-card-image"
+              alt={item.title}
+              fallbackIcon={item.icon || 'sell'}
+              iconSize={40}
+              loading={eagerImage ? 'eager' : 'lazy'}
+              fetchPriority={eagerImage ? 'high' : undefined}
             />
             <div className="unimart-category-translucent-tint"></div>
             <div className="unimart-card-glow-border"></div>
@@ -121,12 +159,15 @@ export default function ListingCard({
             {/* Wishlist Icon */}
             <button 
               type="button" 
-              className="unimart-wishlist-btn" 
-              title="Add to wishlist"
+              className={`unimart-wishlist-btn ${isWishlisted ? 'is-wishlisted' : ''}`}
+              title={isWishlisted ? 'Remove from saved items' : 'Save listing'}
+              aria-label={isWishlisted ? `Remove ${item.title} from saved items` : `Save ${item.title}`}
+              aria-pressed={isWishlisted}
+              disabled={isWishlistBusy}
               onClick={(e) => onWishlistClick && onWishlistClick(e, item)}
             >
               <span className="material-symbols-outlined" style={{ fontSize: '18px' }}>
-                favorite_border
+                {isWishlisted ? 'favorite' : 'favorite_border'}
               </span>
             </button>
           </div>
@@ -151,7 +192,7 @@ export default function ListingCard({
               </div>
             ) : null}
 
-            <div className="d-flex justify-content-between align-items-center mb-1" style={{ minWidth: 0, gap: '0.5rem' }}>
+            <div className="d-flex justify-content-between align-items-center flex-wrap mb-1 unimart-card-meta-row" style={{ minWidth: 0, gap: '0.35rem' }}>
               <span
                 className="unimart-card-category"
                 title={subcategoryName ? `${item.category} • ${subcategoryName}` : item.category}
@@ -164,18 +205,30 @@ export default function ListingCard({
             </div>
 
             <h6 className="unimart-card-title" title={item.title}>
-              {item.title}
+              <Link
+                to={detailUrl}
+                state={{ from: currentBrowseRoute }}
+                className="unimart-card-title-link"
+                onClick={(e) => {
+                  if (onOpenListing) {
+                    e.preventDefault();
+                    onOpenListing(item);
+                  }
+                }}
+              >
+                {item.title}
+              </Link>
             </h6>
 
-            <div className="d-flex justify-content-between align-items-center mb-1">
-              <div className="unimart-seller-info">
-                <span className="material-symbols-outlined" style={{ fontSize: '15px' }}>person</span>
-                <span>{getDisplaySellerName(item, user)}</span>
+            <div className="d-flex justify-content-between align-items-center gap-2 mb-1" style={{ minWidth: 0 }}>
+              <div className="unimart-seller-info" style={{ minWidth: 0 }}>
+                <span className="material-symbols-outlined flex-shrink-0" style={{ fontSize: '15px' }}>person</span>
+                <span className="text-truncate">{getDisplaySellerName(item, user)}</span>
               </div>
               {!isUserListingOwner(item, user) && (
                 <button
                   type="button"
-                  className="unimart-card-quick-chat-btn"
+                  className="unimart-card-quick-chat-btn flex-shrink-0"
                   onClick={(e) => onChatClick && onChatClick(e, item)}
                   title={`Chat with ${getDisplaySellerName(item, user)}`}
                   aria-label={`Chat with seller ${getDisplaySellerName(item, user)}`}
@@ -190,7 +243,7 @@ export default function ListingCard({
             <div className="unimart-price-row mt-auto pt-2">
               <div className="d-flex align-items-baseline gap-2 flex-wrap">
                 <span className="unimart-current-price">
-                  {item.price === 0 ? 'Free' : `₹${item.price.toLocaleString('en-IN')}`}
+                  {formatListingPrice(item.price)}
                 </span>
                 {hasDiscount && (
                   <span className="unimart-orig-price">₹{item.origPrice.toLocaleString('en-IN')}</span>
@@ -207,18 +260,20 @@ export default function ListingCard({
 
               {/* Only inside "My Listings" tab, show Mark as Sold, Edit, and Delete */}
               {catalogTab === 'my' && canManageListing(user, item) && !checkIsAdmin(user) ? (
-                <div className="d-flex align-items-center gap-1.5 unimart-my-card-actions">
-                  <button
-                    type="button"
-                    className={`unimart-card-icon-btn ${item.status === 'sold' ? 'unimart-btn-available' : 'unimart-btn-sold'}`}
-                    title={item.status === 'sold' ? "Mark as Available" : "Mark as Sold"}
-                    onClick={(e) => onToggleSoldClick && onToggleSoldClick(e, item)}
-                    aria-label={item.status === 'sold' ? `Mark ${item.title} as Available` : `Mark ${item.title} as Sold`}
-                  >
-                    <span className="material-symbols-outlined" style={{ fontSize: '17px' }}>
-                      {item.status === 'sold' ? 'published_with_changes' : 'sell'}
-                    </span>
-                  </button>
+                <div className="d-flex align-items-center gap-1 unimart-my-card-actions">
+                  {(item.status === 'approved' || item.status === 'sold') && (
+                    <button
+                      type="button"
+                      className={`unimart-card-icon-btn ${item.status === 'sold' ? 'unimart-btn-available' : 'unimart-btn-sold'}`}
+                      title={item.status === 'sold' ? "Mark as Available" : "Mark as Sold"}
+                      onClick={(e) => onToggleSoldClick && onToggleSoldClick(e, item)}
+                      aria-label={item.status === 'sold' ? `Mark ${item.title} as Available` : `Mark ${item.title} as Sold`}
+                    >
+                      <span className="material-symbols-outlined" style={{ fontSize: '17px' }}>
+                        {item.status === 'sold' ? 'published_with_changes' : 'sell'}
+                      </span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     className="unimart-card-icon-btn unimart-btn-edit"
@@ -242,10 +297,22 @@ export default function ListingCard({
                 <button 
                   type="button" 
                   className="unimart-add-cart-btn"
-                  title="Add to cart"
+                  disabled={!canCart}
+                  title={
+                    isSold
+                      ? 'Item already sold'
+                      : isOwner
+                      ? 'Your own listing'
+                      : isNonPublic
+                      ? 'Pending listing unavailable for cart'
+                      : 'Add to cart'
+                  }
+                  aria-label={canCart ? `Add ${item.title} to cart` : `${item.title} unavailable for cart`}
                   onClick={(e) => onBuyClick && onBuyClick(e, item)}
                 >
-                  <span className="material-symbols-outlined" style={{ fontSize: '18px' }}>add_shopping_cart</span>
+                  <span className="material-symbols-outlined" style={{ fontSize: '18px' }}>
+                    {isSold ? 'block' : 'add_shopping_cart'}
+                  </span>
                 </button>
               )}
             </div>
@@ -253,9 +320,24 @@ export default function ListingCard({
         </div>
 
         {/* Expanded Details Section */}
-        <div className="unimart-expanded-details" style={{ '--card-img': `url(${currentImg})` }}>
+        <div
+          className="unimart-expanded-details"
+          style={currentImg ? { '--card-img': `url(${currentImg})` } : undefined}
+        >
           <h6 className="unimart-expanded-title" title={item.title}>
-            {item.title}
+            <Link
+              to={detailUrl}
+              state={{ from: currentBrowseRoute }}
+              className="unimart-card-title-link"
+              onClick={(e) => {
+                if (onOpenListing) {
+                  e.preventDefault();
+                  onOpenListing(item);
+                }
+              }}
+            >
+              {item.title}
+            </Link>
           </h6>
           <div className="unimart-expanded-meta">
             <span className="material-symbols-outlined" style={{ fontSize: '15px' }}>badge</span>
@@ -266,7 +348,7 @@ export default function ListingCard({
           </p>
           <div className="unimart-expanded-price-row">
             <span className="unimart-expanded-price">
-              {item.price === 0 ? 'Free' : `₹${item.price.toLocaleString('en-IN')}`}
+              {formatListingPrice(item.price)}
             </span>
             <span className="unimart-expanded-location">
               <span className="material-symbols-outlined" style={{ fontSize: '14px' }}>location_on</span>
@@ -276,17 +358,19 @@ export default function ListingCard({
           <div className="unimart-expanded-actions">
             {catalogTab === 'my' && canManageListing(user, item) && !checkIsAdmin(user) ? (
               <>
-                <button
-                  type="button"
-                  className="unimart-btn-secondary"
-                  onClick={(e) => onToggleSoldClick && onToggleSoldClick(e, item)}
-                  title={item.status === 'sold' ? "Mark as Available" : "Mark as Sold"}
-                >
-                  <span className="material-symbols-outlined" style={{ fontSize: '18px' }}>
-                    {item.status === 'sold' ? 'published_with_changes' : 'sell'}
-                  </span>
-                  {item.status === 'sold' ? 'Available' : 'Mark Sold'}
-                </button>
+                {(item.status === 'approved' || item.status === 'sold') && (
+                  <button
+                    type="button"
+                    className="unimart-btn-secondary"
+                    onClick={(e) => onToggleSoldClick && onToggleSoldClick(e, item)}
+                    title={item.status === 'sold' ? "Mark as Available" : "Mark as Sold"}
+                  >
+                    <span className="material-symbols-outlined" style={{ fontSize: '18px' }}>
+                      {item.status === 'sold' ? 'published_with_changes' : 'sell'}
+                    </span>
+                    {item.status === 'sold' ? 'Available' : 'Mark Sold'}
+                  </button>
+                )}
                 <button
                   type="button"
                   className="unimart-btn-secondary"
@@ -320,11 +404,14 @@ export default function ListingCard({
                 <button
                   type="button"
                   className="unimart-btn-primary"
+                  disabled={!canCart}
                   onClick={(e) => onBuyClick && onBuyClick(e, item)}
-                  title="Add to cart"
+                  title={isSold ? 'Already sold' : isOwner ? 'Your listing' : 'Add to cart'}
                 >
-                  <span className="material-symbols-outlined" style={{ fontSize: '18px' }}>add_shopping_cart</span>
-                  + Cart
+                  <span className="material-symbols-outlined" style={{ fontSize: '18px' }}>
+                    {isSold ? 'block' : 'add_shopping_cart'}
+                  </span>
+                  {isSold ? 'Sold' : '+ Cart'}
                 </button>
               </>
             )}
@@ -333,4 +420,6 @@ export default function ListingCard({
       </div>
     </div>
   );
-}
+});
+
+export default ListingCard;

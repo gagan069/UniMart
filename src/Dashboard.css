@@ -66,7 +66,8 @@
   border: 1.5px solid #e3e7ee;
   border-radius: 999px;
   padding: 0.3rem 0.6rem 0.3rem 1.25rem;
-  width: 100%;
+  flex: 1 1 0%;
+  min-width: 0;
   max-width: 520px;
   transition: border-color 0.2s ease, background-color 0.2s ease, box-shadow 0.2s ease;
 }
@@ -81,10 +82,12 @@
   border: none;
   background: transparent;
   outline: none;
-  font-size: 0.92rem;
+  font-size: 0.9rem;
   color: var(--unimart-text-dark);
-  flex: 1;
-  padding: 0.35rem 0;
+  flex: 1 1 0%;
+  min-width: 0;
+  width: 0;
+  padding: 0.35rem 0.65rem 0.35rem 0;
   cursor: text;
 }
 
@@ -118,7 +121,7 @@
 .unimart-search-clear-btn {
   background: none;
   border: none;
-  color: #94a3b8;
+  color: #64748b;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -165,14 +168,25 @@
   display: inline-flex;
   align-items: center;
   gap: 0.4rem;
+  white-space: nowrap;
+  flex-shrink: 0;
   cursor: pointer;
   box-shadow: 0 4px 14px var(--unimart-maroon-glow);
   transition: all 0.2s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-.unimart-sell-btn:hover {
+.unimart-sell-btn:hover:not(:disabled) {
   box-shadow: 0 6px 18px rgba(112, 24, 44, 0.25);
   transform: translateY(-1px);
+}
+
+.unimart-sell-btn:active:not(:disabled) {
+  transform: translateY(0) scale(0.98);
+}
+
+.unimart-sell-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
 }
 
 .unimart-icon-action-btn {
@@ -187,7 +201,7 @@
   justify-content: center;
   position: relative;
   cursor: pointer;
-  transition: all 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+  transition: background-color 0.18s ease, border-color 0.18s ease, color 0.18s ease, transform 0.14s ease;
 }
 
 .unimart-icon-action-btn:hover,
@@ -195,6 +209,10 @@
   background: var(--unimart-maroon-subtle, #fdf2f4);
   border-color: var(--unimart-maroon-border, rgba(112, 24, 44, 0.2));
   color: var(--unimart-maroon);
+}
+
+.unimart-icon-action-btn:active {
+  transform: scale(0.94);
 }
 
 /* ================= POPUP MENUS & PANELS ================= */
@@ -568,50 +586,52 @@
   min-height: 310px;
   position: relative;
   overflow: hidden;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.03);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.65), 0 8px 22px rgba(15, 23, 42, 0.04);
   cursor: pointer;
-  transition: transform 0.32s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.32s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.28s ease;
+  transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.24s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.22s ease;
 }
 
 .unimart-spotlight-card:hover {
-  transform: translateY(-4px);
-  box-shadow: 0 16px 32px rgba(0, 0, 0, 0.08);
+  transform: translateY(-3px);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.8), 0 14px 28px rgba(15, 23, 42, 0.08);
 }
 
 .unimart-spotlight-card.active-spotlight {
-  box-shadow: 0 0 0 2.5px var(--unimart-maroon), 0 16px 32px rgba(112, 24, 44, 0.15);
+  box-shadow: 0 0 0 2.5px var(--unimart-maroon), 0 14px 28px rgba(112, 24, 44, 0.14);
 }
 
 /* Specific pastel palettes */
 .card-lime-yellow {
-  background: linear-gradient(145deg, #eef6ca 0%, #e6f1b8 100%);
-  border: 1px solid #dbe89f;
+  background: linear-gradient(145deg, #f1f7cf 0%, #e5efbc 100%);
+  border: 1px solid #d5e496;
 }
 
 .card-sky-blue {
-  background: linear-gradient(145deg, #dcf0fb 0%, #cce8f8 100%);
-  border: 1px solid #b7ddf5;
+  background: linear-gradient(145deg, #e0f2fd 0%, #cde9f8 100%);
+  border: 1px solid #b3daf3;
 }
 
 .card-soft-pink {
-  background: linear-gradient(145deg, #fcdde6 0%, #f9cad7 100%);
-  border: 1px solid #f2b3c4;
+  background: linear-gradient(145deg, #fde0e9 0%, #facfd9 100%);
+  border: 1px solid #f0b0c2;
 }
 
 .unimart-card-serif-title {
   font-family: 'Playfair Display', Georgia, serif;
   font-style: italic;
   font-weight: 700;
-  font-size: 2.25rem;
+  font-size: clamp(1.55rem, 2.05vw, 2.05rem);
   color: #1e2229;
   line-height: 1.15;
-  margin-bottom: 0.35rem;
+  margin-bottom: 0.45rem;
 }
 
 .unimart-card-subtitle {
-  font-size: 0.95rem;
+  font-size: 0.92rem;
+  line-height: 1.45;
   color: #4b5363;
   font-weight: 500;
+  padding-right: 4.5rem;
 }
 
 .unimart-card-tag {
@@ -689,28 +709,28 @@
   margin-bottom: 3rem;
 }
 
-@media (max-width: 1180px) {
+@media (max-width: 1439px) {
   .unimart-products-grid {
     grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 1rem;
+    gap: 1.1rem;
   }
 }
 
-@media (max-width: 920px) {
+@media (max-width: 1023px) {
   .unimart-products-grid {
     grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 1rem;
   }
 }
 
-@media (max-width: 680px) {
+@media (max-width: 767px) {
   .unimart-products-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 0.85rem;
+    gap: 0.75rem;
   }
 }
 
-@media (max-width: 460px) {
+@media (max-width: 359px) {
   .unimart-products-grid {
     grid-template-columns: 1fr;
     gap: 0.85rem;
@@ -892,31 +912,38 @@
   transition: border-radius 0.3s;
 }
 
-/* Smooth scale pop-out and ambient halo glow */
-.unimart-product-card:is(:hover, .is-hovered) .unimart-card-inner,
-.hover-card:is(:hover, .is-hovered) .card-inner {
-  transform: scale(1.1) translateY(-6px);
-  border-color: rgba(var(--cat-glow-rgb), 0.45);
-  box-shadow: 
-    0 24px 48px rgba(0, 0, 0, 0.28), 
-    0 0 32px rgba(var(--cat-glow-rgb), 0.25);
-  border-bottom-left-radius: 20px;
-  border-bottom-right-radius: 20px;
-  background: transparent;
-}
+/* Smooth scale pop-out and crisp elevated card (only on devices with true hover) */
+@media (hover: hover) and (pointer: fine) {
+  .unimart-product-card:is(:hover, .is-hovered),
+  .hover-card:is(:hover, .is-hovered) {
+    z-index: 60;
+  }
 
-.unimart-product-card:is(:hover, .is-hovered) .unimart-card-top-content,
-.hover-card:is(:hover, .is-hovered) .card-top {
-  background: transparent;
-  border-bottom-left-radius: 20px;
-  border-bottom-right-radius: 20px;
-}
+  .unimart-product-card:is(:hover, .is-hovered) .unimart-card-inner,
+  .hover-card:is(:hover, .is-hovered) .card-inner {
+    transform: scale(1.035) translateY(-4px);
+    border-color: rgba(var(--cat-glow-rgb), 0.38);
+    box-shadow:
+      0 18px 36px rgba(15, 23, 42, 0.24),
+      0 4px 12px rgba(0, 0, 0, 0.1);
+    border-bottom-left-radius: 20px;
+    border-bottom-right-radius: 20px;
+    background: transparent;
+  }
 
-.unimart-product-card:is(:hover, .is-hovered) .unimart-card-body,
-.hover-card:is(:hover, .is-hovered) .card-body {
-  opacity: 0;
-  visibility: hidden;
-  pointer-events: none;
+  .unimart-product-card:is(:hover, .is-hovered) .unimart-card-top-content,
+  .hover-card:is(:hover, .is-hovered) .card-top {
+    background: transparent;
+    border-bottom-left-radius: 20px;
+    border-bottom-right-radius: 20px;
+  }
+
+  .unimart-product-card:is(:hover, .is-hovered) .unimart-card-body,
+  .hover-card:is(:hover, .is-hovered) .card-body {
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+  }
 }
 
 /* Dynamic category-tailored expanded details gradients */
@@ -924,80 +951,80 @@
 .unimart-product-card.theme-academic:is(:hover, .is-hovered) .unimart-expanded-details,
 .hover-card.theme-academic:is(:hover, .is-hovered) .expanded-details {
   background: var(--gradient-dark, linear-gradient(180deg, #18422b 0%, #0d281a 50%, #06140d 100%));
-  border-color: rgba(var(--cat-glow-rgb), 0.45);
-  box-shadow: 0 24px 48px rgba(0, 0, 0, 0.4), 0 0 32px rgba(var(--cat-glow-rgb), 0.25);
+  border-color: rgba(var(--cat-glow-rgb), 0.38);
+  box-shadow: 0 20px 42px rgba(15, 23, 42, 0.36);
 }
 
 .unimart-product-card:has(.theme-crafts):is(:hover, .is-hovered) .unimart-expanded-details,
 .unimart-product-card.theme-crafts:is(:hover, .is-hovered) .unimart-expanded-details,
 .hover-card.theme-crafts:is(:hover, .is-hovered) .expanded-details {
   background: var(--gradient-dark, linear-gradient(180deg, #4d1836 0%, #300d21 50%, #170510 100%));
-  border-color: rgba(var(--cat-glow-rgb), 0.45);
-  box-shadow: 0 24px 48px rgba(0, 0, 0, 0.4), 0 0 32px rgba(var(--cat-glow-rgb), 0.25);
+  border-color: rgba(var(--cat-glow-rgb), 0.38);
+  box-shadow: 0 20px 42px rgba(15, 23, 42, 0.36);
 }
 
 .unimart-product-card:has(.theme-tech):is(:hover, .is-hovered) .unimart-expanded-details,
 .unimart-product-card.theme-tech:is(:hover, .is-hovered) .unimart-expanded-details,
 .hover-card.theme-tech:is(:hover, .is-hovered) .expanded-details {
   background: var(--gradient-dark, linear-gradient(180deg, #133a5c 0%, #0b243b 50%, #05121e 100%));
-  border-color: rgba(var(--cat-glow-rgb), 0.45);
-  box-shadow: 0 24px 48px rgba(0, 0, 0, 0.4), 0 0 32px rgba(var(--cat-glow-rgb), 0.25);
+  border-color: rgba(var(--cat-glow-rgb), 0.38);
+  box-shadow: 0 20px 42px rgba(15, 23, 42, 0.36);
 }
 
 .unimart-product-card:has(.theme-scents):is(:hover, .is-hovered) .unimart-expanded-details,
 .unimart-product-card.theme-scents:is(:hover, .is-hovered) .unimart-expanded-details,
 .hover-card.theme-scents:is(:hover, .is-hovered) .expanded-details {
   background: var(--gradient-dark, linear-gradient(180deg, #3a1754 0%, #230d34 50%, #100419 100%));
-  border-color: rgba(var(--cat-glow-rgb), 0.45);
-  box-shadow: 0 24px 48px rgba(0, 0, 0, 0.4), 0 0 32px rgba(var(--cat-glow-rgb), 0.25);
+  border-color: rgba(var(--cat-glow-rgb), 0.38);
+  box-shadow: 0 20px 42px rgba(15, 23, 42, 0.36);
 }
 
 .unimart-product-card:has(.theme-electronics):is(:hover, .is-hovered) .unimart-expanded-details,
 .unimart-product-card.theme-electronics:is(:hover, .is-hovered) .unimart-expanded-details,
 .hover-card.theme-electronics:is(:hover, .is-hovered) .expanded-details {
   background: var(--gradient-dark, linear-gradient(180deg, #0d3844 0%, #08242c 50%, #031217 100%));
-  border-color: rgba(var(--cat-glow-rgb), 0.45);
-  box-shadow: 0 24px 48px rgba(0, 0, 0, 0.4), 0 0 32px rgba(var(--cat-glow-rgb), 0.25);
+  border-color: rgba(var(--cat-glow-rgb), 0.38);
+  box-shadow: 0 20px 42px rgba(15, 23, 42, 0.36);
 }
 
 .unimart-product-card:has(.theme-stationery):is(:hover, .is-hovered) .unimart-expanded-details,
 .unimart-product-card.theme-stationery:is(:hover, .is-hovered) .unimart-expanded-details,
 .hover-card.theme-stationery:is(:hover, .is-hovered) .expanded-details {
   background: var(--gradient-dark, linear-gradient(180deg, #44230d 0%, #2b1607 50%, #160a03 100%));
-  border-color: rgba(var(--cat-glow-rgb), 0.45);
-  box-shadow: 0 24px 48px rgba(0, 0, 0, 0.4), 0 0 32px rgba(var(--cat-glow-rgb), 0.25);
+  border-color: rgba(var(--cat-glow-rgb), 0.38);
+  box-shadow: 0 20px 42px rgba(15, 23, 42, 0.36);
 }
 
 .unimart-product-card:has(.theme-hostel):is(:hover, .is-hovered) .unimart-expanded-details,
 .unimart-product-card.theme-hostel:is(:hover, .is-hovered) .unimart-expanded-details,
 .hover-card.theme-hostel:is(:hover, .is-hovered) .expanded-details {
   background: var(--gradient-dark, linear-gradient(180deg, #0e3d29 0%, #08271a 50%, #03140c 100%));
-  border-color: rgba(var(--cat-glow-rgb), 0.45);
-  box-shadow: 0 24px 48px rgba(0, 0, 0, 0.4), 0 0 32px rgba(var(--cat-glow-rgb), 0.25);
+  border-color: rgba(var(--cat-glow-rgb), 0.38);
+  box-shadow: 0 20px 42px rgba(15, 23, 42, 0.36);
 }
 
 .unimart-product-card:has(.theme-fashion):is(:hover, .is-hovered) .unimart-expanded-details,
 .unimart-product-card.theme-fashion:is(:hover, .is-hovered) .unimart-expanded-details,
 .hover-card.theme-fashion:is(:hover, .is-hovered) .expanded-details {
   background: var(--gradient-dark, linear-gradient(180deg, #45101a 0%, #2b090f 50%, #170407 100%));
-  border-color: rgba(var(--cat-glow-rgb), 0.45);
-  box-shadow: 0 24px 48px rgba(0, 0, 0, 0.4), 0 0 32px rgba(var(--cat-glow-rgb), 0.25);
+  border-color: rgba(var(--cat-glow-rgb), 0.38);
+  box-shadow: 0 20px 42px rgba(15, 23, 42, 0.36);
 }
 
 .unimart-product-card:has(.theme-sports):is(:hover, .is-hovered) .unimart-expanded-details,
 .unimart-product-card.theme-sports:is(:hover, .is-hovered) .unimart-expanded-details,
 .hover-card.theme-sports:is(:hover, .is-hovered) .expanded-details {
   background: var(--gradient-dark, linear-gradient(180deg, #273d09 0%, #192705 50%, #0d1502 100%));
-  border-color: rgba(var(--cat-glow-rgb), 0.45);
-  box-shadow: 0 24px 48px rgba(0, 0, 0, 0.4), 0 0 32px rgba(var(--cat-glow-rgb), 0.25);
+  border-color: rgba(var(--cat-glow-rgb), 0.38);
+  box-shadow: 0 20px 42px rgba(15, 23, 42, 0.36);
 }
 
 .unimart-product-card:has(.theme-other):is(:hover, .is-hovered) .unimart-expanded-details,
 .unimart-product-card.theme-other:is(:hover, .is-hovered) .unimart-expanded-details,
 .hover-card.theme-other:is(:hover, .is-hovered) .expanded-details {
   background: var(--gradient-dark, linear-gradient(180deg, #1e1b4b 0%, #131033 50%, #0a081c 100%));
-  border-color: rgba(var(--cat-glow-rgb), 0.45);
-  box-shadow: 0 24px 48px rgba(0, 0, 0, 0.4), 0 0 32px rgba(var(--cat-glow-rgb), 0.25);
+  border-color: rgba(var(--cat-glow-rgb), 0.38);
+  box-shadow: 0 20px 42px rgba(15, 23, 42, 0.36);
 }
 
 /* --- Image & Graphic Placeholder Area --- */
@@ -1016,16 +1043,17 @@
   width: 100%;
   height: 100%;
   object-fit: cover;
-  opacity: 0.45;
-  filter: contrast(0.98) brightness(1.02);
-  transition: opacity 0.3s ease, filter 0.3s ease, transform 0.4s ease;
+  opacity: 0.78;
+  filter: contrast(1) brightness(1.01);
+  transition: opacity 0.25s ease, filter 0.25s ease, transform 0.35s var(--unimart-ease-out, cubic-bezier(0.22, 1, 0.36, 1));
 }
 
 /* Image lights up and sharpens on hover */
 .unimart-product-card:is(:hover, .is-hovered) .unimart-card-image,
 .hover-card:is(:hover, .is-hovered) .card-image {
-  opacity: 0.95;
-  filter: contrast(1.05) brightness(1.03);
+  opacity: 0.98;
+  filter: contrast(1.04) brightness(1.02);
+  transform: scale(1.03);
 }
 
 /* Translucent category color tint wash */
@@ -1283,10 +1311,11 @@
 }
 
 .unimart-card-title {
-  font-size: 0.985rem;
+  font-size: 0.975rem;
   font-weight: 700;
   color: #111827;
   line-height: 1.36;
+  min-height: 2.68em;
   margin-top: 0.4rem;
   margin-bottom: 0.4rem;
   display: -webkit-box;
@@ -1321,7 +1350,7 @@
 
 .unimart-orig-price {
   font-size: 0.85rem;
-  color: #afc2de;
+  color: #64748b;
   text-decoration: line-through;
   margin-left: 0.45rem;
 }
@@ -1337,8 +1366,8 @@
 }
 
 .unimart-add-cart-btn {
-  border: 1.5px solid #fee2e2;
-  background: #ffffff;
+  border: 1.5px solid #f0c2cc;
+  background: #fdf2f4;
   color: var(--unimart-maroon);
   width: 36px;
   height: 36px;
@@ -1348,14 +1377,18 @@
   justify-content: center;
   cursor: pointer;
   flex-shrink: 0;
-  transition: all 0.25s cubic-bezier(0.22, 1, 0.36, 1);
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.04);
+  transition: all 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+  box-shadow: 0 2px 6px rgba(112, 24, 44, 0.08);
 }
 
 .unimart-add-cart-btn:hover {
   background: var(--unimart-maroon);
   color: #ffffff;
   border-color: var(--unimart-maroon);
+}
+
+.unimart-add-cart-btn:active {
+  transform: scale(0.92);
 }
 
 /* My Listings Card Icon Action Buttons (✏️ Edit & 🗑️ Delete) */
@@ -1488,22 +1521,24 @@
   top: 0;
   left: 0;
   right: 0;
-  height: 100px;
+  height: 84px;
   background-image: var(--card-img);
   background-size: cover;
   background-position: bottom;
   filter: blur(18px);
-  opacity: 0.45;
+  opacity: 0.2;
   z-index: 0;
-  -webkit-mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 1) 0%, rgba(0, 0, 0, 0.35) 65%, transparent 100%);
-  mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 1) 0%, rgba(0, 0, 0, 0.35) 65%, transparent 100%);
+  -webkit-mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 1) 0%, rgba(0, 0, 0, 0.3) 65%, transparent 100%);
+  mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 1) 0%, rgba(0, 0, 0, 0.3) 65%, transparent 100%);
   pointer-events: none;
 }
 
-.unimart-product-card:is(:hover, .is-hovered) .unimart-expanded-details,
-.hover-card:is(:hover, .is-hovered) .expanded-details {
-  opacity: 1;
-  visibility: visible;
+@media (hover: hover) and (pointer: fine) {
+  .unimart-product-card:is(:hover, .is-hovered) .unimart-expanded-details,
+  .hover-card:is(:hover, .is-hovered) .expanded-details {
+    opacity: 1;
+    visibility: visible;
+  }
 }
 
 .unimart-expanded-title,
@@ -1533,14 +1568,14 @@
   display: flex;
   align-items: center;
   margin-bottom: 0.35rem;
-  color: #a0aec0;
+  color: #cbd5e1;
   flex-shrink: 0;
 }
 
 .unimart-expanded-desc {
   font-size: 0.79rem;
-  color: #b0b8bc;
-  line-height: 1.34;
+  color: #e2e8f0;
+  line-height: 1.38;
   margin: 0 0 0.45rem 0;
   display: -webkit-box;
   -webkit-line-clamp: 2;
@@ -1566,7 +1601,7 @@
 
 .unimart-expanded-location {
   font-size: 0.725rem;
-  color: #b0b8bc;
+  color: #cbd5e1;
   display: flex;
   align-items: center;
   gap: 0.2rem;
@@ -1665,11 +1700,18 @@
   background: #ffffff;
   border-radius: 28px;
   border: 1px solid var(--unimart-maroon-border);
-  box-shadow: 0 24px 60px rgba(112, 24, 44, 0.16);
+  box-shadow: 0 24px 60px rgba(15, 23, 42, 0.16);
   padding: 2.5rem 2.25rem;
   position: relative;
   max-height: 90vh;
   overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(112, 24, 44, 0.22) transparent;
+}
+
+.unimart-sell-modal-box .form-select:disabled {
+  background-color: #f4f1ee;
+  color: #64748b;
 }
 
 .unimart-close-btn {
@@ -1751,6 +1793,11 @@
   color: var(--unimart-maroon);
   font-weight: 700;
   margin-left: 0.2rem;
+}
+
+.unimart-condition-trigger {
+  background-color: #ffffff;
+  border-color: #dee2e6;
 }
 
 .unimart-condition-dropdown {
@@ -2276,7 +2323,7 @@
   --unimart-maroon-light: #fb7185;
   --unimart-maroon-subtle: rgba(225, 29, 72, 0.14);
   --unimart-maroon-border: rgba(225, 29, 72, 0.32);
-  --unimart-maroon-glow: rgba(225, 29, 72, 0.35);
+  --unimart-maroon-glow: rgba(225, 29, 72, 0.2);
   --unimart-text-dark: #f8fafc;
   --unimart-text-muted: #94a3b8;
   --unimart-bg: #0b0e14;
@@ -2481,7 +2528,7 @@
 
 [data-theme="dark"] .unimart-pill-tab .unimart-tab-count-tag {
   background: rgba(255, 255, 255, 0.08);
-  color: #94a3b8;
+  color: #cbd5e1;
 }
 
 [data-theme="dark"] .unimart-pill-tab:hover {
@@ -2498,8 +2545,8 @@
 [data-theme="dark"] .unimart-pill-tab.active {
   background: linear-gradient(135deg, var(--unimart-maroon) 0%, var(--unimart-maroon-dark) 100%);
   color: #ffffff;
-  border-color: #ff0000;
-  box-shadow: 0 4px 16px rgba(225, 29, 72, 0.35);
+  border-color: rgba(251, 113, 133, 0.42);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35), 0 2px 6px rgba(225, 29, 72, 0.18);
 }
 
 [data-theme="dark"] .unimart-pill-tab.active .unimart-tab-count-tag {
@@ -2522,7 +2569,11 @@
 
 [data-theme="dark"] .unimart-dashboard-wrap .text-muted,
 [data-theme="dark"] .unimart-dashboard-wrap p.text-muted {
-  color: #94a3b8 !important;
+  color: #cbd5e1 !important;
+}
+
+[data-theme="dark"] .unimart-orig-price {
+  color: #cbd5e1;
 }
 
 [data-theme="dark"] .unimart-dashboard-wrap .border.rounded-pill {
@@ -2531,44 +2582,44 @@
   color: #cbd5e1 !important;
 }
 
-/* Lime-Yellow Spotlight Card in Dark Mode (Luminous chartreuse on deep olive slate) */
+/* Lime-Yellow Spotlight Card in Dark Mode (Harmonized deep forest moss on obsidian) */
 [data-theme="dark"] .card-lime-yellow {
-  background: linear-gradient(145deg, #498032 0%, #0d170a 100%);
-  border: 1px solid rgba(190, 242, 100, 0.24);
-  box-shadow: 0 10px 32px rgba(0, 0, 0, 0.45), 0 0 28px rgba(190, 242, 100, 0.07);
+  background: linear-gradient(145deg, #275130 0%, #0d1c11 100%);
+  border: 1px solid rgba(134, 239, 172, 0.24);
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.42);
 }
 
 [data-theme="dark"] .card-lime-yellow .unimart-card-serif-title {
-  color: #f7fee7;
+  color: #f0fdf4;
 }
 
 [data-theme="dark"] .card-lime-yellow .unimart-card-subtitle {
-  color: #d9f99d;
+  color: #bbf7d0;
 }
 
 [data-theme="dark"] .card-lime-yellow .unimart-card-tag {
-  background: rgba(190, 242, 100, 0.14);
-  color: #ecfccb;
-  border: 1px solid rgba(190, 242, 100, 0.28);
+  background: rgba(134, 239, 172, 0.12);
+  color: #dcfce7;
+  border: 1px solid rgba(134, 239, 172, 0.24);
 }
 
 [data-theme="dark"] .card-lime-yellow .unimart-view-all-pill {
-  background: rgba(190, 242, 100, 0.14);
-  border-color: rgba(190, 242, 100, 0.32);
-  color: #f7fee7;
+  background: rgba(134, 239, 172, 0.12);
+  border-color: rgba(134, 239, 172, 0.28);
+  color: #f0fdf4;
 }
 
 [data-theme="dark"] .card-lime-yellow:hover .unimart-view-all-pill {
-  background: #bef264;
-  border-color: #bef264;
-  color: #14200b;
+  background: #86efac;
+  border-color: #86efac;
+  color: #0d1c11;
 }
 
-/* Sky-Blue Spotlight Card in Dark Mode (Electric ice blue on deep midnight ocean) */
+/* Sky-Blue Spotlight Card in Dark Mode (Deep sapphire ocean) */
 [data-theme="dark"] .card-sky-blue {
-  background: linear-gradient(145deg, #24476e 0%, #061220 100%);
-  border: 1px solid rgba(56, 189, 248, 0.26);
-  box-shadow: 0 10px 32px rgba(0, 0, 0, 0.45), 0 0 28px rgba(56, 189, 248, 0.07);
+  background: linear-gradient(145deg, #214368 0%, #071322 100%);
+  border: 1px solid rgba(56, 189, 248, 0.24);
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.42);
 }
 
 [data-theme="dark"] .card-sky-blue .unimart-card-serif-title {
@@ -2597,11 +2648,11 @@
   color: #082f49;
 }
 
-/* Soft-Pink Spotlight Card in Dark Mode (Neon velvet rose on deep blackberry) */
+/* Soft-Pink Spotlight Card in Dark Mode (Rich velvet plum-rose on deep blackberry) */
 [data-theme="dark"] .card-soft-pink {
-  background: linear-gradient(145deg, #7c3756 0%, #1a0610 100%);
-  border: 1px solid rgba(244, 114, 182, 0.26);
-  box-shadow: 0 10px 32px rgba(0, 0, 0, 0.45), 0 0 28px rgba(244, 114, 182, 0.07);
+  background: linear-gradient(145deg, #6d2e4b 0%, #1a0610 100%);
+  border: 1px solid rgba(244, 114, 182, 0.24);
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.42);
 }
 
 [data-theme="dark"] .card-soft-pink .unimart-card-serif-title {
@@ -2630,44 +2681,44 @@
   color: #2b0b1a;
 }
 
-/* --- Dark Theme Product Resting Cards (Warm Off-White / Cream Tone) --- */
+/* --- Dark Theme Product Resting Cards (Crisp Obsidian Slate Tone) --- */
 [data-theme="dark"] .unimart-card-resting,
 [data-theme="dark"] .unimart-card-inner {
-  background: #f4ede3;
-  border: 1px solid #5e5e5e;
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45), 0 2px 10px rgba(0, 0, 0, 0.2);
+  background: #1a1e26;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.42), 0 2px 8px rgba(0, 0, 0, 0.2);
 }
 
 [data-theme="dark"] .unimart-card-top-content,
 [data-theme="dark"] .unimart-card-body {
-  background: linear-gradient(135deg, #353638 0%, #28292a 55%, #202123 100%);
+  background: linear-gradient(155deg, #242933 0%, #1d212a 55%, #171a21 100%);
 }
 
 [data-theme="dark"] .unimart-card-placeholder-wrap,
 [data-theme="dark"] .unimart-card-image-wrap {
-  background: #eae2d5;
-  border-bottom-color: #dfd6c8;
+  background: #1e232d;
+  border-bottom-color: rgba(255, 255, 255, 0.08);
 }
 
 [data-theme="dark"] .unimart-expanded-details,
 [data-theme="dark"] .expanded-details {
   background: var(--gradient-dark, #111827);
-  border-color: rgba(var(--cat-glow-rgb), 0.45);
+  border-color: rgba(var(--cat-glow-rgb), 0.36);
 }
 
 [data-theme="dark"] .unimart-product-card:is(:hover, .is-hovered) .unimart-card-inner,
 [data-theme="dark"] .hover-card:is(:hover, .is-hovered) .card-inner {
   background: transparent;
-  border-color: rgba(var(--cat-glow-rgb), 0.45);
-  box-shadow: 0 24px 48px rgba(0, 0, 0, 0.5), 0 0 32px rgba(var(--cat-glow-rgb), 0.25);
+  border-color: rgba(var(--cat-glow-rgb), 0.38);
+  box-shadow: 0 22px 44px rgba(0, 0, 0, 0.56);
 }
 
 [data-theme="dark"] .unimart-card-image {
-  opacity: 0.65;
+  opacity: 0.94;
 }
 
 [data-theme="dark"] .unimart-product-card:is(:hover, .is-hovered) .unimart-card-image {
-  opacity: 0.95;
+  opacity: 1;
 }
 
 [data-theme="dark"] .unimart-condition-badge {
@@ -2703,25 +2754,36 @@
 }
 
 [data-theme="dark"] .unimart-badge-chip {
-  background: #3c3c3c;
-  color: #ffffffa1;
-  border: 1px solid #5e5e5e;
+  background: rgba(255, 255, 255, 0.08);
+  color: #cbd5e1;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+[data-theme="dark"] .unimart-card-category {
+  color: #fda4af;
 }
 
 [data-theme="dark"] .unimart-card-title {
-  color: #ffffff;
+  color: #f8fafc;
 }
 
 [data-theme="dark"] .unimart-seller-info {
-  color: #e1d5c2c2;
+  color: #94a3b8;
 }
 
 [data-theme="dark"] .unimart-current-price {
   color: #ffffff;
 }
 
+[data-theme="dark"] .unimart-orig-price,
 [data-theme="dark"] .unimart-original-price {
-  color: #78716c;
+  color: #94a3b8;
+}
+
+[data-theme="dark"] .unimart-discount-tag {
+  background: rgba(34, 197, 94, 0.16);
+  color: #4ade80;
+  border: 1px solid rgba(34, 197, 94, 0.28);
 }
 
 [data-theme="dark"] .unimart-add-cart-btn {
@@ -2807,10 +2869,25 @@
 }
 
 [data-theme="dark"] .unimart-sell-modal-box .form-control,
-[data-theme="dark"] .unimart-sell-modal-box .form-select {
+[data-theme="dark"] .unimart-sell-modal-box .form-select,
+[data-theme="dark"] .unimart-condition-trigger {
   background-color: #171f2e;
   border-color: rgba(255, 255, 255, 0.15);
   color: #f8fafc;
+}
+
+[data-theme="dark"] .unimart-sell-modal-box .input-group-text {
+  background-color: #1e293b !important;
+  border-color: rgba(255, 255, 255, 0.15);
+  color: #cbd5e1 !important;
+}
+
+[data-theme="dark"] .unimart-condition-trigger .text-dark {
+  color: #f8fafc !important;
+}
+
+[data-theme="dark"] .unimart-sell-modal-box .form-control::placeholder {
+  color: #64748b;
 }
 
 [data-theme="dark"] .unimart-sell-modal-box .form-control:focus,
@@ -2826,7 +2903,12 @@
   border-color: rgba(225, 29, 72, 0.28);
 }
 
-[data-theme="dark"] .unimart-condition-dropdown {
+[data-theme="dark"] .unimart-condition-trigger {
+  background-color: #ffffff;
+  border-color: #dee2e6;
+}
+
+.unimart-condition-dropdown {
   background: #171f2e;
   border-color: rgba(255, 255, 255, 0.15);
   box-shadow: 0 12px 36px rgba(0, 0, 0, 0.5);
@@ -2993,4 +3075,1035 @@
 
 .unimart-theme-toggle-btn .material-symbols-outlined {
   transition: transform 0.4s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* ==========================================================================
+   RESPONSIVE FOUNDATIONS, MOBILE BOTTOM NAV & ADAPTIVE LAYOUTS
+   ========================================================================== */
+
+.unimart-mobile-search-bar {
+  background: #ffffff;
+}
+
+[data-theme="dark"] .unimart-mobile-search-bar {
+  background: #14171d;
+  border-bottom-color: rgba(255, 255, 255, 0.08) !important;
+}
+
+/* Mobile App-Like Bottom Navigation (< 768px) */
+.unimart-mobile-bottom-nav {
+  position: fixed;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  z-index: 1040;
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-around;
+  background: rgba(255, 255, 255, 0.96);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border-top: 1px solid rgba(112, 24, 44, 0.1);
+  box-shadow: 0 -6px 24px rgba(0, 0, 0, 0.06);
+  padding: 0.4rem 0.25rem calc(0.4rem + var(--unimart-safe-bottom, 0px));
+  min-height: calc(var(--unimart-mobile-nav-height, 68px) + var(--unimart-safe-bottom, 0px));
+}
+
+[data-theme="dark"] .unimart-mobile-bottom-nav {
+  background: rgba(20, 23, 29, 0.96);
+  border-top-color: rgba(255, 255, 255, 0.1);
+  box-shadow: 0 -6px 24px rgba(0, 0, 0, 0.45);
+}
+
+.unimart-mobile-nav-item {
+  flex: 1;
+  min-width: 0;
+  min-height: 44px;
+  border: none;
+  background: transparent;
+  color: var(--unimart-text-muted);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  padding: 0.25rem 0.15rem;
+  cursor: pointer;
+  transition: color 0.18s ease, transform 0.15s ease;
+  position: relative;
+}
+
+.unimart-mobile-nav-item .material-symbols-outlined {
+  font-size: 22px;
+}
+
+.unimart-mobile-nav-item.active {
+  color: var(--unimart-maroon);
+  font-weight: 700;
+}
+
+.unimart-mobile-nav-item.active .material-symbols-outlined {
+  font-variation-settings: 'FILL' 1, 'wght' 600, 'GRAD' 0, 'opsz' 24;
+}
+
+[data-theme="dark"] .unimart-mobile-nav-item.active {
+  color: var(--unimart-maroon-light);
+}
+
+.unimart-mobile-nav-label {
+  font-size: 0.68rem;
+  line-height: 1.1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+.unimart-mobile-nav-icon-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.unimart-mobile-nav-badge {
+  position: absolute;
+  top: -4px;
+  right: -8px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: #ef4444;
+  color: #ffffff;
+  font-size: 0.62rem;
+  font-weight: 800;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1.5px solid #ffffff;
+}
+
+[data-theme="dark"] .unimart-mobile-nav-badge {
+  border-color: #14171d;
+}
+
+/* Prominent Center Sell Action */
+.unimart-mobile-nav-sell {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  color: var(--unimart-maroon);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 2px;
+  padding: 0 0.15rem 0.25rem;
+  cursor: pointer;
+}
+
+.unimart-mobile-nav-sell .unimart-mobile-nav-label {
+  font-weight: 700;
+}
+
+[data-theme="dark"] .unimart-mobile-nav-sell {
+  color: var(--unimart-maroon-light);
+}
+
+.unimart-mobile-sell-circle {
+  width: 46px;
+  height: 46px;
+  margin-top: -18px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, var(--unimart-maroon) 0%, var(--unimart-maroon-dark) 100%);
+  color: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 6px 16px rgba(112, 24, 44, 0.35);
+  border: 3px solid #ffffff;
+  transition: transform 0.18s ease, box-shadow 0.18s ease;
+}
+
+.unimart-mobile-nav-sell:active .unimart-mobile-sell-circle {
+  transform: scale(0.94);
+}
+
+[data-theme="dark"] .unimart-mobile-sell-circle {
+  border-color: #14171d;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.5), 0 2px 6px rgba(225, 29, 72, 0.22);
+}
+
+/* Mobile Profile Bottom Sheet */
+.unimart-mobile-sheet-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(15, 23, 42, 0.5);
+  backdrop-filter: blur(4px);
+  z-index: 1055;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+}
+
+.unimart-mobile-profile-sheet {
+  width: 100%;
+  max-height: 82dvh;
+  overflow-y: auto;
+  background: #ffffff;
+  border-top-left-radius: 22px;
+  border-top-right-radius: 22px;
+  padding: 0.75rem 1.25rem calc(1.25rem + var(--unimart-safe-bottom, 0px));
+  box-shadow: 0 -12px 36px rgba(0, 0, 0, 0.2);
+  animation: slideUpSheet 0.22s ease-out;
+}
+
+[data-theme="dark"] .unimart-mobile-profile-sheet {
+  background: #14171d;
+  border-top: 1px solid rgba(255, 255, 255, 0.12);
+  color: #f8fafc;
+}
+
+.unimart-mobile-sheet-handle {
+  width: 40px;
+  height: 4px;
+  border-radius: 999px;
+  background: #cbd5e1;
+  margin: 0 auto 0.85rem;
+}
+
+[data-theme="dark"] .unimart-mobile-sheet-handle {
+  background: #475569;
+}
+
+@keyframes slideUpSheet {
+  from { transform: translateY(100%); }
+  to { transform: translateY(0); }
+}
+
+/* Touch devices: keep resting card images bright & readable without hover */
+@media (hover: none), (max-width: 767px) {
+  .unimart-card-image,
+  .card-image {
+    opacity: 0.92;
+  }
+
+  .unimart-card-nav-arrow {
+    opacity: 1;
+    pointer-events: auto;
+    visibility: visible;
+    width: 32px;
+    height: 32px;
+  }
+
+  .unimart-product-card:is(:hover, .is-hovered) .unimart-card-inner {
+    transform: none;
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.06);
+  }
+}
+
+/* Laptop / Compact Desktop (1024px - 1279px) */
+@media (max-width: 1279px) {
+  .unimart-dash-nav {
+    padding: 0.75rem 1.5rem;
+  }
+
+  .unimart-subnav {
+    padding: 0.65rem 1.5rem;
+  }
+
+  .unimart-search-bar {
+    max-width: 420px;
+  }
+}
+
+/* Tablet (768px - 1023px) */
+@media (max-width: 1023px) {
+  .unimart-dash-nav {
+    padding: 0.7rem 1rem;
+  }
+
+  .unimart-subnav {
+    padding: 0.65rem 1rem;
+  }
+
+  .unimart-search-bar {
+    flex: 1 1 0%;
+    min-width: 0;
+    max-width: none;
+    padding: 0.25rem 0.4rem 0.25rem 0.75rem;
+  }
+
+  .unimart-search-cat-select {
+    max-width: 108px;
+    font-size: 0.75rem;
+    padding: 0.28rem 0.45rem;
+  }
+
+  .unimart-sell-btn {
+    padding: 0.48rem 0.85rem;
+    font-size: 0.82rem;
+  }
+
+  .unimart-dash-nav .unimart-icon-action-btn {
+    width: 36px;
+    height: 36px;
+  }
+
+  .unimart-spotlight-card {
+    min-height: 250px;
+    padding: 1.5rem 1.6rem;
+  }
+
+  .unimart-card-serif-title {
+    font-size: 1.85rem;
+  }
+}
+
+/* Mobile (< 768px) */
+@media (max-width: 767px) {
+  .unimart-dashboard-wrap {
+    padding-bottom: calc(var(--unimart-mobile-nav-height, 68px) + var(--unimart-safe-bottom, 0px) + 0.5rem);
+  }
+
+  /* Hide floating chat button on mobile since Chats is in bottom nav */
+  .unimart-chat-floating-btn,
+  .unimart-chat-minimized-bar {
+    display: none !important;
+  }
+
+  .unimart-dash-nav {
+    padding: 0.65rem 1rem;
+  }
+
+  .unimart-logo-group {
+    font-size: 1.15rem;
+    gap: 0.5rem;
+  }
+
+  .unimart-logo-badge {
+    width: 32px;
+    height: 32px;
+  }
+
+  .unimart-icon-action-btn {
+    width: 40px;
+    height: 40px;
+  }
+
+  /* Viewport-fitted popovers on mobile */
+  .unimart-notifications-popover,
+  .unimart-cart-popover {
+    position: fixed;
+    top: calc(var(--unimart-safe-top, 0px) + 62px);
+    left: 0.75rem;
+    right: 0.75rem;
+    width: auto;
+    max-width: none;
+    max-height: calc(100dvh - 150px);
+    overflow-y: auto;
+  }
+
+  .unimart-subnav {
+    padding: 0.6rem 0.75rem;
+  }
+
+  .unimart-pill-tab {
+    padding: 0.42rem 0.85rem;
+    font-size: 0.82rem;
+    min-height: 38px;
+  }
+
+  /* Compact Horizontal Swipeable Spotlight Cards on Mobile */
+  .unimart-hero-grid {
+    display: flex;
+    overflow-x: auto;
+    scroll-snap-type: x mandatory;
+    gap: 0.85rem;
+    margin-bottom: 1.5rem;
+    padding-bottom: 0.25rem;
+  }
+
+  .unimart-spotlight-card {
+    flex: 0 0 84%;
+    min-width: 250px;
+    max-width: 340px;
+    min-height: 178px;
+    padding: 1.15rem 1.25rem;
+    scroll-snap-align: start;
+  }
+
+  .unimart-card-serif-title {
+    font-size: 1.5rem;
+  }
+
+  .unimart-card-subtitle {
+    font-size: 0.84rem;
+    max-width: 82%;
+    padding-right: 0;
+  }
+
+  .unimart-card-art-icon {
+    font-size: 3.6rem;
+    bottom: 0.85rem;
+    right: 0.9rem;
+  }
+
+  .unimart-view-all-pill {
+    padding: 0.4rem 0.95rem;
+    font-size: 0.8rem;
+    margin-top: 0.75rem;
+  }
+
+  .unimart-section-title {
+    font-size: 1.2rem;
+    flex-wrap: wrap;
+  }
+
+  /* Compact Card Styling for 2-column Mobile Grid */
+  .unimart-card-placeholder-wrap,
+  .unimart-card-image-wrap {
+    height: 140px;
+  }
+
+  .unimart-card-body {
+    padding: 0.65rem 0.7rem 0.75rem;
+    min-height: 170px;
+  }
+
+  .unimart-card-category {
+    font-size: 0.68rem;
+    max-width: 100%;
+  }
+
+  .unimart-badge-chip {
+    font-size: 0.66rem;
+    padding: 0.14rem 0.48rem;
+  }
+
+  .unimart-seller-info {
+    font-size: 0.74rem;
+    margin-bottom: 0;
+  }
+
+  .unimart-card-title {
+    font-size: 0.86rem;
+    line-height: 1.3;
+  }
+
+  .unimart-current-price {
+    font-size: 0.98rem;
+  }
+
+  .unimart-orig-price,
+  .unimart-discount-tag {
+    margin-left: 0;
+    font-size: 0.7rem;
+  }
+
+  .unimart-add-cart-btn {
+    width: 36px;
+    height: 36px;
+    min-width: 36px;
+  }
+
+  .unimart-wishlist-btn {
+    width: 34px;
+    height: 34px;
+    top: 0.55rem;
+    right: 0.55rem;
+  }
+
+  .unimart-condition-badge {
+    top: 0.55rem;
+    left: 0.55rem;
+    font-size: 0.66rem;
+    padding: 0.22rem 0.55rem;
+  }
+
+  .unimart-dash-footer {
+    padding: 1.5rem 1rem;
+  }
+
+  .unimart-empty-state {
+    padding: 2.5rem 1.25rem;
+  }
+}
+
+/* Small Mobile (320px - 359px) */
+@media (max-width: 359px) {
+  .unimart-card-placeholder-wrap,
+  .unimart-card-image-wrap {
+    height: 165px;
+  }
+
+  .unimart-spotlight-card {
+    flex: 0 0 92%;
+    min-width: 230px;
+  }
+}
+
+/* Sell / Edit Modal Responsive Improvements (< 768px) */
+@media (max-width: 767px) {
+  .unimart-sell-modal-overlay {
+    padding: 0;
+    align-items: flex-end;
+  }
+
+  .unimart-sell-modal-box {
+    max-width: 100%;
+    height: 100dvh;
+    max-height: 100dvh;
+    border-radius: 0;
+    padding: calc(1.25rem + var(--unimart-safe-top, 0px)) 1rem calc(1.5rem + var(--unimart-safe-bottom, 0px));
+  }
+
+  .unimart-photo-previews-grid {
+    grid-template-columns: repeat(2, 1fr);
+    gap: 0.65rem;
+  }
+
+  .unimart-photo-dropzone {
+    padding: 1.35rem 1rem;
+  }
+
+  .unimart-review-summary-card {
+    flex-direction: column;
+    align-items: flex-start !important;
+    gap: 0.5rem;
+  }
+}
+
+/* ================= PHASE 3: SEARCH SUGGESTIONS, FILTERS, SORT & CARD LINKS ================= */
+.unimart-search-shell {
+  flex: 1 1 0%;
+  min-width: 0;
+  max-width: 520px;
+}
+
+.unimart-search-shell .unimart-search-bar {
+  width: 100%;
+  max-width: none;
+}
+
+.unimart-search-suggestions-panel {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  right: 0;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 16px;
+  z-index: 1045;
+  overflow: hidden;
+  max-height: 360px;
+  overflow-y: auto;
+}
+
+.unimart-sug-section + .unimart-sug-section {
+  border-top: 1px solid #f1f5f9;
+}
+
+.unimart-sug-section-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.45rem 0.9rem 0.2rem;
+  font-size: 0.68rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  color: #64748b;
+}
+
+.unimart-sug-item {
+  width: 100%;
+  border: none;
+  background: transparent;
+  padding: 0.55rem 0.9rem;
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  color: var(--unimart-text-dark, #181b20);
+  cursor: pointer;
+  transition: background-color 0.14s ease;
+}
+
+.unimart-sug-item:hover,
+.unimart-sug-item.is-active {
+  background: var(--unimart-maroon-subtle, #fbf3f5);
+}
+
+.unimart-sug-icon {
+  color: var(--unimart-maroon, #70182c);
+  flex-shrink: 0;
+}
+
+.unimart-sug-kind-badge {
+  font-size: 0.68rem;
+  font-weight: 700;
+  padding: 0.15rem 0.5rem;
+  border-radius: 999px;
+  background: #f1f5f9;
+  color: #475569;
+  flex-shrink: 0;
+}
+
+.unimart-sug-thumb {
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  object-fit: cover;
+  flex-shrink: 0;
+  background: #f1f5f9;
+}
+
+.unimart-sug-thumb-fallback {
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: #f1f5f9;
+  color: var(--unimart-maroon, #70182c);
+  flex-shrink: 0;
+}
+
+/* Catalog Filter Trigger, Popover & Sort Control */
+.unimart-catalog-controls {
+  flex-shrink: 0;
+}
+
+.unimart-filter-trigger-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  height: 38px;
+  padding: 0 0.95rem;
+  border-radius: 999px;
+  border: 1.5px solid #e3e7ee;
+  background: #ffffff;
+  color: var(--unimart-text-dark, #181b20);
+  font-size: 0.84rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.18s ease, background-color 0.18s ease, color 0.18s ease;
+}
+
+.unimart-filter-trigger-btn:hover,
+.unimart-filter-trigger-btn.active {
+  border-color: var(--unimart-maroon-border, #edd2d7);
+  background: var(--unimart-maroon-subtle, #fbf3f5);
+  color: var(--unimart-maroon, #70182c);
+}
+
+.unimart-filter-count-pill {
+  min-width: 19px;
+  height: 19px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--unimart-maroon, #70182c);
+  color: #ffffff;
+  font-size: 0.7rem;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.unimart-filters-popover {
+  width: 330px;
+  max-width: min(340px, calc(100vw - 2rem));
+  right: 0;
+}
+
+.unimart-filter-cond-pill {
+  border: 1px solid #dce1e9;
+  background: #f8fafc;
+  color: #475569;
+  font-size: 0.74rem;
+  font-weight: 600;
+  padding: 0.28rem 0.65rem;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: all 0.16s ease;
+}
+
+.unimart-filter-cond-pill:hover {
+  border-color: var(--unimart-maroon-border, #edd2d7);
+  color: var(--unimart-maroon, #70182c);
+}
+
+.unimart-filter-cond-pill.active {
+  background: var(--unimart-maroon, #70182c);
+  border-color: var(--unimart-maroon, #70182c);
+  color: #ffffff;
+}
+
+.unimart-sort-control {
+  display: inline-flex;
+  align-items: center;
+  position: relative;
+  height: 38px;
+  background: #ffffff;
+  border: 1.5px solid #e3e7ee;
+  border-radius: 999px;
+  padding: 0 0.75rem 0 0.7rem;
+  gap: 0.25rem;
+  transition: border-color 0.18s ease;
+}
+
+.unimart-sort-control:focus-within {
+  border-color: var(--unimart-maroon, #70182c);
+}
+
+.unimart-sort-icon {
+  font-size: 18px;
+  color: #64748b;
+  flex-shrink: 0;
+}
+
+.unimart-sort-select {
+  border: none;
+  background: transparent;
+  color: var(--unimart-text-dark, #181b20);
+  font-size: 0.84rem;
+  font-weight: 600;
+  outline: none;
+  cursor: pointer;
+  padding-right: 0.2rem;
+}
+
+/* Applied Filter Chips */
+.unimart-applied-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  color: #1e293b;
+  font-size: 0.78rem;
+  padding: 0.28rem 0.65rem;
+  border-radius: 999px;
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.04);
+}
+
+.unimart-chip-remove {
+  border: none;
+  background: #f1f5f9;
+  color: #475569;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  margin-left: 0.15rem;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.unimart-chip-remove:hover {
+  background: var(--unimart-maroon, #70182c);
+  color: #ffffff;
+}
+
+/* Accessible Card Title Links */
+.unimart-card-title-link {
+  color: inherit;
+  text-decoration: none;
+}
+
+.unimart-card-title-link:hover {
+  color: var(--unimart-maroon, #70182c);
+}
+
+.unimart-expanded-title .unimart-card-title-link:hover {
+  color: #ffffff;
+  text-decoration: underline;
+}
+
+[data-theme="dark"] .unimart-card-title-link:hover {
+  color: #fda4af;
+}
+
+/* Dark Mode Discovery Controls */
+[data-theme="dark"] .unimart-search-suggestions-panel {
+  background: #181d28;
+  border-color: rgba(255, 255, 255, 0.12);
+}
+
+[data-theme="dark"] .unimart-sug-section + .unimart-sug-section {
+  border-top-color: rgba(255, 255, 255, 0.08);
+}
+
+[data-theme="dark"] .unimart-sug-section-header {
+  color: #94a3b8;
+}
+
+[data-theme="dark"] .unimart-sug-item {
+  color: #f8fafc;
+}
+
+[data-theme="dark"] .unimart-sug-item:hover,
+[data-theme="dark"] .unimart-sug-item.is-active {
+  background: rgba(225, 29, 72, 0.14);
+}
+
+[data-theme="dark"] .unimart-sug-icon,
+[data-theme="dark"] .unimart-sug-thumb-fallback {
+  color: #fda4af;
+}
+
+[data-theme="dark"] .unimart-sug-thumb-fallback,
+[data-theme="dark"] .unimart-sug-kind-badge {
+  background: rgba(255, 255, 255, 0.08);
+  color: #cbd5e1;
+}
+
+[data-theme="dark"] .unimart-filter-trigger-btn,
+[data-theme="dark"] .unimart-sort-control,
+[data-theme="dark"] .unimart-applied-chip {
+  background: #171c26;
+  border-color: rgba(255, 255, 255, 0.12);
+  color: #f8fafc;
+}
+
+[data-theme="dark"] .unimart-filter-trigger-btn:hover,
+[data-theme="dark"] .unimart-filter-trigger-btn.active {
+  background: rgba(225, 29, 72, 0.16);
+  border-color: rgba(251, 113, 133, 0.36);
+  color: #fda4af;
+}
+
+[data-theme="dark"] .unimart-sort-select {
+  color: #f8fafc;
+}
+
+[data-theme="dark"] .unimart-sort-select option {
+  background: #181d28;
+  color: #f8fafc;
+}
+
+[data-theme="dark"] .unimart-filter-cond-pill {
+  background: rgba(255, 255, 255, 0.06);
+  border-color: rgba(255, 255, 255, 0.14);
+  color: #cbd5e1;
+}
+
+[data-theme="dark"] .unimart-filter-cond-pill.active {
+  background: #be123c;
+  border-color: #be123c;
+  color: #ffffff;
+}
+
+[data-theme="dark"] .unimart-filters-form .form-control,
+[data-theme="dark"] .unimart-filters-form .form-select {
+  background: #0f141e;
+  border-color: rgba(255, 255, 255, 0.14);
+  color: #f8fafc;
+}
+
+[data-theme="dark"] .unimart-chip-remove {
+  background: rgba(255, 255, 255, 0.1);
+  color: #cbd5e1;
+}
+
+@media (max-width: 767.98px) {
+  .unimart-catalog-controls {
+    width: 100%;
+    justify-content: space-between;
+  }
+  .unimart-sort-control {
+    flex: 1;
+    min-width: 0;
+  }
+  .unimart-sort-select {
+    width: 100%;
+    min-width: 0;
+  }
+}
+
+/* ================= PHASE 4: WISHLIST, CART, NOTIFICATIONS & MEETUP REVIEW ================= */
+.unimart-img-fallback-box {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: #f3f5f8;
+  color: var(--unimart-maroon, #70182c);
+  flex-shrink: 0;
+}
+
+[data-theme="dark"] .unimart-img-fallback-box {
+  background: rgba(255, 255, 255, 0.08);
+  color: #fda4af;
+}
+
+.unimart-wishlist-btn.is-wishlisted {
+  color: #e11d48;
+  background: #fff1f2;
+  box-shadow: 0 2px 10px rgba(225, 29, 72, 0.22);
+}
+
+.unimart-wishlist-btn.is-wishlisted:hover {
+  color: #be123c;
+  background: #ffe4e6;
+}
+
+[data-theme="dark"] .unimart-wishlist-btn.is-wishlisted {
+  color: #fb7185;
+  background: rgba(18, 22, 32, 0.9);
+  border: 1px solid rgba(251, 113, 133, 0.55);
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.38);
+}
+
+.unimart-cart-item-thumb {
+  width: 48px;
+  height: 48px;
+  border-radius: 10px;
+  object-fit: cover;
+  border: 1px solid #e2e8f0;
+  background: #ffffff;
+  flex-shrink: 0;
+}
+
+.unimart-cart-title-link {
+  color: var(--unimart-text-dark, #181b20);
+}
+
+.unimart-cart-title-link:hover {
+  color: var(--unimart-maroon, #70182c);
+  text-decoration: underline !important;
+}
+
+.unimart-cart-row.is-unavailable {
+  opacity: 0.72;
+}
+
+[data-theme="dark"] .unimart-cart-item-thumb {
+  background: #1e2432;
+  border-color: rgba(255, 255, 255, 0.12);
+}
+
+[data-theme="dark"] .unimart-cart-title-link {
+  color: #f8fafc;
+}
+
+[data-theme="dark"] .unimart-cart-title-link:hover {
+  color: #fda4af;
+}
+
+.unimart-notif-chat-strip {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  padding: 0.65rem 1.25rem;
+  border: none;
+  background: #fbf3f5;
+  color: #4e0f1e;
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+}
+
+.unimart-notif-chat-strip:hover {
+  background: #f5e6ea;
+}
+
+[data-theme="dark"] .unimart-notif-chat-strip {
+  background: rgba(225, 29, 72, 0.14);
+  color: #fecdd3;
+  border-bottom-color: rgba(255, 255, 255, 0.08) !important;
+}
+
+[data-theme="dark"] .unimart-notif-chat-strip:hover {
+  background: rgba(225, 29, 72, 0.22);
+}
+
+/* Meetup Review Modal */
+.unimart-meetup-modal-box {
+  max-width: 600px;
+}
+
+.unimart-meetup-cta-btn {
+  white-space: normal;
+  text-align: center;
+  line-height: 1.3;
+  padding: 0.62rem 1rem;
+}
+
+.unimart-meetup-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.55rem;
+  padding: 0.7rem 0.9rem;
+  border-radius: 12px;
+  background: #fbf3f5;
+  border: 1px solid #edd2d7;
+  color: #4e0f1e;
+  font-size: 0.8rem;
+  line-height: 1.45;
+}
+
+.unimart-meetup-seller-card {
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 16px;
+  padding: 0.95rem 1.05rem;
+}
+
+.unimart-meetup-item-thumb {
+  width: 44px;
+  height: 44px;
+  border-radius: 10px;
+  object-fit: cover;
+  flex-shrink: 0;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+}
+
+.unimart-meetup-item-link {
+  color: var(--unimart-text-dark, #181b20);
+}
+
+.unimart-meetup-item-link:hover {
+  color: var(--unimart-maroon, #70182c);
+  text-decoration: underline !important;
+}
+
+[data-theme="dark"] .unimart-meetup-notice {
+  background: rgba(225, 29, 72, 0.12);
+  border-color: rgba(251, 113, 133, 0.28);
+  color: #fecdd3;
+}
+
+[data-theme="dark"] .unimart-meetup-seller-card {
+  background: #171d29;
+  border-color: rgba(255, 255, 255, 0.1);
+}
+
+[data-theme="dark"] .unimart-meetup-seller-card .border-bottom {
+  border-color: rgba(255, 255, 255, 0.1) !important;
+}
+
+[data-theme="dark"] .unimart-meetup-item-thumb {
+  background: #1e2432;
+  border-color: rgba(255, 255, 255, 0.12);
+}
+
+[data-theme="dark"] .unimart-meetup-item-link {
+  color: #f8fafc;
+}
+
+[data-theme="dark"] .unimart-meetup-item-link:hover {
+  color: #fda4af;
+}
+
+@media (max-width: 575.98px) {
+  .unimart-meetup-modal-box {
+    padding: 1.35rem 1.05rem;
+  }
 }

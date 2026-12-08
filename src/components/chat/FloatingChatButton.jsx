@@ -1,5 +1,5 @@
 import React from 'react';
-import { useChat } from '../../context/ChatContext.jsx';
+import { useChat } from '../../context/chatContextState.js';
 import './Chat.css';
 
 export default function FloatingChatButton() {
@@ -56,11 +56,11 @@ export default function FloatingChatButton() {
       type="button"
       className="unimart-chat-floating-btn"
       onClick={toggleChat}
-      aria-label={isOpen ? 'Close chat' : 'Open campus marketplace chat'}
-      title="Chat with campus sellers (Airbnb style)"
+      aria-label={isOpen ? 'Close campus marketplace chat' : 'Messages — Open campus marketplace chat'}
+      title="Chat with campus sellers"
     >
       <div className="chat-btn-icon-wrap">
-        <span className="material-symbols-outlined" style={{ fontSize: '22px' }}>
+        <span className="material-symbols-outlined" style={{ fontSize: '22px' }} aria-hidden="true">
           {isOpen ? 'close' : 'chat'}
         </span>
         {!isOpen && unreadTotal > 0 && (
