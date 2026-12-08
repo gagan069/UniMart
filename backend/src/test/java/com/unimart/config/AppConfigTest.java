@@ -63,4 +63,22 @@ class AppConfigTest {
     IllegalStateException ex = assertThrows(IllegalStateException.class, config::requireDatabaseCredentials);
     assertTrue(ex.getMessage().contains("DB_PASSWORD"));
   }
+
+  @Test
+  void loadsMarketplaceUploadDirFromEnvOrDotEnv(@TempDir Path tempDir) throws Exception {
+    Path customDir = tempDir.resolve("custom-uploads");
+    Path envFile = tempDir.resolve(".env");
+    Files.writeString(envFile, "UPLOAD_DIR=" + customDir + "\n");
+
+    MarketplaceSettings fromFile = MarketplaceSettings.load(Map.of(), envFile);
+    assertEquals(customDir.toAbsolutePath().normalize(), fromFile.uploadDir());
+
+    Path overrideDir = tempDir.resolve("override-uploads");
+    MarketplaceSettings overridden = MarketplaceSettings.load(
+        Map.of("UPLOAD_DIR", overrideDir.toString()),
+        envFile
+    );
+    assertEquals(overrideDir.toAbsolutePath().normalize(), overridden.uploadDir());
+    assertEquals(4, overridden.maxPhotosPerListing());
+  }
 }

@@ -18,7 +18,7 @@ import java.util.Set;
  * Uses straightforward connection-per-operation semantics; never shares a global Connection across threads.
  */
 public class DatabaseManager {
-  public static final String EXPECTED_SCHEMA_VERSION = "V002";
+  public static final String EXPECTED_SCHEMA_VERSION = "V003";
   private static final List<String> REQUIRED_USERS_COLUMNS = List.of(
       "id",
       "name",
@@ -51,6 +51,36 @@ public class DatabaseManager {
       "expires_at",
       "consumed_at",
       "invalidated_at",
+      "created_at"
+  );
+  private static final List<String> REQUIRED_LISTINGS_COLUMNS = List.of(
+      "id",
+      "seller_id",
+      "title",
+      "description",
+      "category_id",
+      "subcategory_id",
+      "item_condition",
+      "price",
+      "original_price",
+      "meetup_spot",
+      "has_notes",
+      "status",
+      "version",
+      "created_at",
+      "updated_at",
+      "deleted_at"
+  );
+  private static final List<String> REQUIRED_LISTING_PHOTOS_COLUMNS = List.of(
+      "id",
+      "listing_id",
+      "storage_key",
+      "thumbnail_storage_key",
+      "mime_type",
+      "file_size",
+      "width",
+      "height",
+      "display_order",
       "created_at"
   );
 
@@ -105,8 +135,12 @@ public class DatabaseManager {
         return DatabaseReadiness.unavailable("Required foundation migration V001 is missing");
       }
 
+      if (!hasExpectedMigration(conn, "V002")) {
+        return DatabaseReadiness.unavailable("Required authentication migration V002 is missing");
+      }
+
       if (!hasExpectedMigration(conn, EXPECTED_SCHEMA_VERSION)) {
-        return DatabaseReadiness.unavailable("Required authentication migration " + EXPECTED_SCHEMA_VERSION + " is missing");
+        return DatabaseReadiness.unavailable("Required marketplace migration " + EXPECTED_SCHEMA_VERSION + " is missing");
       }
 
       if (!hasRequiredTableColumns(conn, "users", REQUIRED_USERS_COLUMNS)) {
@@ -119,6 +153,14 @@ public class DatabaseManager {
 
       if (!hasRequiredTableColumns(conn, "auth_challenges", REQUIRED_AUTH_CHALLENGES_COLUMNS)) {
         return DatabaseReadiness.unavailable("Required auth_challenges table columns are missing");
+      }
+
+      if (!hasRequiredTableColumns(conn, "listings", REQUIRED_LISTINGS_COLUMNS)) {
+        return DatabaseReadiness.unavailable("Required listings table columns are missing");
+      }
+
+      if (!hasRequiredTableColumns(conn, "listing_photos", REQUIRED_LISTING_PHOTOS_COLUMNS)) {
+        return DatabaseReadiness.unavailable("Required listing_photos table columns are missing");
       }
 
       return DatabaseReadiness.connected(EXPECTED_SCHEMA_VERSION);

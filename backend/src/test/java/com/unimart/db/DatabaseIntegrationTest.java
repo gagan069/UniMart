@@ -64,9 +64,9 @@ class DatabaseIntegrationTest {
     DatabaseManager manager = new DatabaseManager(testConfig);
 
     DatabaseReadiness readiness = manager.checkReadiness();
-    assertTrue(readiness.ready(), "Expected V002 authentication schema in " + testDb + ": " + readiness.message());
+    assertTrue(readiness.ready(), "Expected V003 marketplace schema in " + testDb + ": " + readiness.message());
     assertEquals("connected", readiness.database());
-    assertEquals("V002", readiness.schemaVersion());
+    assertEquals("V003", readiness.schemaVersion());
 
     try (Connection conn = manager.openConnection();
          PreparedStatement stmt = conn.prepareStatement(
@@ -75,6 +75,26 @@ class DatabaseIntegrationTest {
       stmt.setString(1, testDb);
       try (ResultSet uniqueRs = stmt.executeQuery()) {
         assertTrue(uniqueRs.next(), "users table should enforce unique email constraint");
+      }
+    }
+
+    try (Connection conn = manager.openConnection();
+         PreparedStatement stmt = conn.prepareStatement(
+             "SELECT CONSTRAINT_NAME FROM INFORMATION_SCHEMA.TABLE_CONSTRAINTS " +
+             "WHERE TABLE_SCHEMA = ? AND TABLE_NAME = 'listings' AND CONSTRAINT_TYPE = 'FOREIGN KEY'")) {
+      stmt.setString(1, testDb);
+      try (ResultSet fkRs = stmt.executeQuery()) {
+        assertTrue(fkRs.next(), "listings table should enforce seller foreign key constraint");
+      }
+    }
+
+    try (Connection conn = manager.openConnection();
+         PreparedStatement stmt = conn.prepareStatement(
+             "SELECT CONSTRAINT_NAME FROM INFORMATION_SCHEMA.TABLE_CONSTRAINTS " +
+             "WHERE TABLE_SCHEMA = ? AND TABLE_NAME = 'listing_photos' AND CONSTRAINT_TYPE = 'UNIQUE'")) {
+      stmt.setString(1, testDb);
+      try (ResultSet photoUniqueRs = stmt.executeQuery()) {
+        assertTrue(photoUniqueRs.next(), "listing_photos table should enforce unique constraints");
       }
     }
   }

@@ -7,6 +7,7 @@ import com.unimart.auth.PasswordHasher;
 import com.unimart.auth.RateLimiter;
 import com.unimart.config.AppConfig;
 import com.unimart.config.AuthSettings;
+import com.unimart.config.MarketplaceSettings;
 import com.unimart.dao.UserDao;
 import com.unimart.db.DatabaseManager;
 import com.unimart.db.DatabaseReadiness;
@@ -66,9 +67,13 @@ public final class IsolatedAuthBrowserServer {
     }
 
     try (Connection conn = dbManager.openConnection();
+         PreparedStatement s0 = conn.prepareStatement("DELETE FROM listing_photos");
+         PreparedStatement s0b = conn.prepareStatement("DELETE FROM listings");
          PreparedStatement s1 = conn.prepareStatement("DELETE FROM auth_challenges");
          PreparedStatement s2 = conn.prepareStatement("DELETE FROM sessions");
          PreparedStatement s3 = conn.prepareStatement("DELETE FROM users")) {
+      s0.executeUpdate();
+      s0b.executeUpdate();
       s1.executeUpdate();
       s2.executeUpdate();
       s3.executeUpdate();
@@ -88,9 +93,13 @@ public final class IsolatedAuthBrowserServer {
     RateLimiter rateLimiter = new RateLimiter(Clock.systemUTC());
     ExecutorService executor = Main.createBoundedExecutor();
 
+    java.nio.file.Path isolatedUploads = java.nio.file.Files.createTempDirectory("unimart-browser-test-uploads-");
+    MarketplaceSettings marketplaceSettings = MarketplaceSettings.withUploadDir(isolatedUploads);
+
     HttpServer server = Main.startFullServer(
         testConfig,
         settings,
+        marketplaceSettings,
         dbManager,
         emailSender,
         GoogleTokenVerifier.fromSettings(settings),

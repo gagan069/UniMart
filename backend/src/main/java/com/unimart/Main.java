@@ -9,7 +9,9 @@ import com.unimart.auth.PasswordHasher;
 import com.unimart.auth.RateLimiter;
 import com.unimart.config.AppConfig;
 import com.unimart.config.AuthSettings;
+import com.unimart.config.MarketplaceSettings;
 import com.unimart.dao.ChallengeDao;
+import com.unimart.dao.ListingDao;
 import com.unimart.dao.SessionDao;
 import com.unimart.dao.UserDao;
 import com.unimart.db.DatabaseManager;
@@ -17,6 +19,9 @@ import com.unimart.db.DatabaseReadiness;
 import com.unimart.http.ApiRouter;
 import com.unimart.http.AuthHandlers;
 import com.unimart.http.HealthHandlers;
+import com.unimart.http.ListingHandlers;
+import com.unimart.marketplace.ListingService;
+import com.unimart.marketplace.PhotoStorageService;
 
 import java.io.IOException;
 import java.net.InetSocketAddress;
@@ -81,6 +86,32 @@ public final class Main {
         config.appHost(),
         config.appPort(),
         authSettings,
+        MarketplaceSettings.load(),
+        dbManager,
+        emailSender,
+        googleVerifier,
+        rateLimiter,
+        clock,
+        executor
+    );
+  }
+
+  public static HttpServer startFullServer(
+      AppConfig config,
+      AuthSettings authSettings,
+      MarketplaceSettings marketplaceSettings,
+      DatabaseManager dbManager,
+      EmailSender emailSender,
+      GoogleTokenVerifier googleVerifier,
+      RateLimiter rateLimiter,
+      Clock clock,
+      ExecutorService executor
+  ) throws IOException {
+    return startFullServer(
+        config.appHost(),
+        config.appPort(),
+        authSettings,
+        marketplaceSettings,
         dbManager,
         emailSender,
         googleVerifier,
@@ -94,6 +125,32 @@ public final class Main {
       String host,
       int port,
       AuthSettings authSettings,
+      DatabaseManager dbManager,
+      EmailSender emailSender,
+      GoogleTokenVerifier googleVerifier,
+      RateLimiter rateLimiter,
+      Clock clock,
+      ExecutorService executor
+  ) throws IOException {
+    return startFullServer(
+        host,
+        port,
+        authSettings,
+        MarketplaceSettings.load(),
+        dbManager,
+        emailSender,
+        googleVerifier,
+        rateLimiter,
+        clock,
+        executor
+    );
+  }
+
+  public static HttpServer startFullServer(
+      String host,
+      int port,
+      AuthSettings authSettings,
+      MarketplaceSettings marketplaceSettings,
       DatabaseManager dbManager,
       EmailSender emailSender,
       GoogleTokenVerifier googleVerifier,
@@ -116,10 +173,15 @@ public final class Main {
         clock
     );
     AuthGuard authGuard = new AuthGuard(authService);
+    ListingDao listingDao = new ListingDao(dbManager);
+    PhotoStorageService photoStorage = new PhotoStorageService(marketplaceSettings);
+    ListingService listingService = new ListingService(listingDao, photoStorage);
 
     ApiRouter router = new ApiRouter();
     new HealthHandlers(dbManager::checkReadiness).registerRoutes(router);
     new AuthHandlers(authService, authGuard).registerRoutes(router);
+    new ListingHandlers(listingService, authGuard, authSettings, marketplaceSettings, rateLimiter)
+        .registerRoutes(router);
     return bindAndStartServer(host, port, router, executor);
   }
 
@@ -140,6 +202,7 @@ public final class Main {
   public static void main(String[] args) throws IOException {
     AppConfig config = AppConfig.load();
     AuthSettings authSettings = AuthSettings.load(config);
+    MarketplaceSettings marketplaceSettings = MarketplaceSettings.load();
     DatabaseManager dbManager = new DatabaseManager(config);
     EmailSender emailSender = EmailSender.fromSettings(authSettings);
     GoogleTokenVerifier googleVerifier = GoogleTokenVerifier.fromSettings(authSettings);
@@ -149,6 +212,7 @@ public final class Main {
     HttpServer server = startFullServer(
         config,
         authSettings,
+        marketplaceSettings,
         dbManager,
         emailSender,
         googleVerifier,

@@ -38,35 +38,39 @@ SHOW TABLES FROM unimart;
 
 ---
 
-## 3. Apply Migrations (`V001` + `V002`)
+## 3. Apply Migrations (`V001` + `V002` + `V003`)
 
 Because `unimart_app` is restricted to DML privileges (`SELECT, INSERT, UPDATE, DELETE`), schema migrations (`CREATE TABLE`) are applied using a privileged schema administrator account (e.g., `root` interactively).
 
-### Fresh Databases (`V001` -> `V002`)
+### Fresh Databases (`V001` -> `V002` -> `V003`)
 ```powershell
 Get-Content database/migrations/V001__foundation.sql | mysql -h 127.0.0.1 -P 3306 -u root -p unimart
 Get-Content database/migrations/V002__authentication.sql | mysql -h 127.0.0.1 -P 3306 -u root -p unimart
+Get-Content database/migrations/V003__marketplace_foundation.sql | mysql -h 127.0.0.1 -P 3306 -u root -p unimart
 
 Get-Content database/migrations/V001__foundation.sql | mysql -h 127.0.0.1 -P 3306 -u root -p unimart_test
 Get-Content database/migrations/V002__authentication.sql | mysql -h 127.0.0.1 -P 3306 -u root -p unimart_test
+Get-Content database/migrations/V003__marketplace_foundation.sql | mysql -h 127.0.0.1 -P 3306 -u root -p unimart_test
 ```
 
-### Existing `V001` Databases Upgrading to `V002`
-If `V001__foundation.sql` is already applied, preserve existing data and apply **only** [V002__authentication.sql](file:///c:/Users/thesa/Desktop/UNIMART/UniMart/database/migrations/V002__authentication.sql):
+### Existing `V002` Databases Upgrading to `V003`
+If `V001` and `V002` are already applied, preserve existing data and apply **only** [V003__marketplace_foundation.sql](file:///c:/Users/thesa/Desktop/UNIMART/UniMart/database/migrations/V003__marketplace_foundation.sql):
 
 ```powershell
-Get-Content database/migrations/V002__authentication.sql | mysql -h 127.0.0.1 -P 3306 -u root -p unimart
-Get-Content database/migrations/V002__authentication.sql | mysql -h 127.0.0.1 -P 3306 -u root -p unimart_test
+Get-Content database/migrations/V003__marketplace_foundation.sql | mysql -h 127.0.0.1 -P 3306 -u root -p unimart
+Get-Content database/migrations/V003__marketplace_foundation.sql | mysql -h 127.0.0.1 -P 3306 -u root -p unimart_test
 ```
 
 ---
 
-## 4. Schema Design Overview (`V001` & `V002`)
+## 4. Schema Design Overview (`V001`–`V003`)
 
 - **`users` (`V001`)**: `BIGINT AUTO_INCREMENT PRIMARY KEY`, normalized unique `email` (`@chitkara.edu.in`), unique `student_id`, salted PBKDF2-HMAC-SHA256 `password_hash`, authoritative `role ENUM('student','admin')`, `account_status ENUM('active','suspended')`, and `email_verified_at`.
 - **`sessions` (`V002`)**: Opaque server-side sessions (`token_hash CHAR(64) UNIQUE`, never raw session cookies), foreign key `user_id -> users(id) ON DELETE CASCADE`, `remember_me` flag, `expires_at`, `revoked_at`, and lookup index `(user_id, revoked_at, expires_at)`.
-- **`auth_challenges` (`V002`)**: Salted SHA-256 OTP challenges for `email_verification` and `password_reset` (`code_hash VARCHAR(128)`), brute-force `attempts` / `max_attempts`, `expires_at`, `consumed_at`, and `invalidated_at` locks.
-- **`schema_migrations`**: Explicit version tracking checked by `GET /api/ready` (`version = 'V002'`).
+- **`auth_challenges` (`V002`)**: Keyed HMAC-SHA256 OTP challenges for `email_verification` and `password_reset` (`code_hash VARCHAR(128)`), brute-force `attempts` / `max_attempts`, `expires_at`, `consumed_at`, and `invalidated_at` locks.
+- **`listings` (`V003`)**: Persistent campus marketplace listings (`seller_id -> users(id) ON DELETE RESTRICT`), normalized category/condition/meetup fields, exact `DECIMAL(10,2)` prices (`1.00..100000.00` sell, `<= 200000.00` MRP > price), `status ENUM('pending','approved','rejected','sold')`, integer `version` concurrency control (`>= 1`), and soft-delete timestamp `deleted_at`.
+- **`listing_photos` (`V003`)**: Normalized image metadata (`listing_id -> listings(id) ON DELETE CASCADE`, unique `storage_key`, optional `thumbnail_storage_key`, `mime_type`, `file_size`, `width`/`height`, deterministic unique `(listing_id, display_order)` for `0..3`).
+- **`schema_migrations`**: Explicit version tracking checked by `GET /api/ready` (`version = 'V003'`).
 
 ---
 
@@ -78,5 +82,7 @@ SHOW TABLES;
 SHOW CREATE TABLE users;
 SHOW CREATE TABLE sessions;
 SHOW CREATE TABLE auth_challenges;
+SHOW CREATE TABLE listings;
+SHOW CREATE TABLE listing_photos;
 SELECT version, description, applied_at FROM schema_migrations ORDER BY applied_at;
 ```

@@ -54,8 +54,12 @@ public final class JsonUtil {
    * and bounded body limits.
    */
   public static <T> T readJsonObject(HttpExchange exchange, Class<T> type) throws IOException {
+    return readJsonObject(exchange, type, AUTH_MAX_BODY_BYTES);
+  }
+
+  public static <T> T readJsonObject(HttpExchange exchange, Class<T> type, int maxBytes) throws IOException {
     requireJsonContentType(exchange);
-    String raw = readBoundedBody(exchange, AUTH_MAX_BODY_BYTES);
+    String raw = readBoundedBody(exchange, maxBytes);
     if (raw.isBlank()) {
       throw ApiException.badRequest("INVALID_JSON", "Request body must be a non-empty JSON object.");
     }
@@ -86,6 +90,17 @@ public final class JsonUtil {
    */
   public static String readBoundedBody(HttpExchange exchange, int maxBytes) throws IOException {
     int limit = maxBytes > 0 ? maxBytes : DEFAULT_MAX_BODY_BYTES;
+    String contentLengthHeader = exchange.getRequestHeaders().getFirst("Content-Length");
+    if (contentLengthHeader != null && !contentLengthHeader.isBlank()) {
+      try {
+        long declaredLength = Long.parseLong(contentLengthHeader.trim());
+        if (declaredLength > limit) {
+          throw ApiException.payloadTooLarge("Request body exceeds maximum allowed size of " + limit + " bytes.");
+        }
+      } catch (NumberFormatException ignored) {
+        // Fall through to stream byte limit enforcement
+      }
+    }
     try (InputStream is = exchange.getRequestBody();
          ByteArrayOutputStream out = new ByteArrayOutputStream()) {
       byte[] buffer = new byte[4096];

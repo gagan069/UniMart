@@ -16,6 +16,8 @@ dist-ssr
 backend/target/
 backend/.env
 backend/.env.local
+backend/uploads/
+uploads/
 *.class
 
 # Editor directories and files
