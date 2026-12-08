@@ -38,27 +38,29 @@ SHOW TABLES FROM unimart;
 
 ---
 
-## 3. Apply Migrations (`V001` + `V002` + `V003`)
+## 3. Apply Migrations (`V001` + `V002` + `V003` + `V004`)
 
-Because `unimart_app` is restricted to DML privileges (`SELECT, INSERT, UPDATE, DELETE`), schema migrations (`CREATE TABLE`) are applied using a privileged schema administrator account (e.g., `root` interactively).
+Because `unimart_app` is restricted to DML privileges (`SELECT, INSERT, UPDATE, DELETE`), schema migrations (`CREATE TABLE`, `ALTER TABLE`) are applied using a privileged schema administrator account (e.g., `root` interactively).
 
-### Fresh Databases (`V001` -> `V002` -> `V003`)
+### Fresh Databases (`V001` -> `V002` -> `V003` -> `V004`)
 ```powershell
 Get-Content database/migrations/V001__foundation.sql | mysql -h 127.0.0.1 -P 3306 -u root -p unimart
 Get-Content database/migrations/V002__authentication.sql | mysql -h 127.0.0.1 -P 3306 -u root -p unimart
 Get-Content database/migrations/V003__marketplace_foundation.sql | mysql -h 127.0.0.1 -P 3306 -u root -p unimart
+Get-Content database/migrations/V004__moderation.sql | mysql -h 127.0.0.1 -P 3306 -u root -p unimart
 
 Get-Content database/migrations/V001__foundation.sql | mysql -h 127.0.0.1 -P 3306 -u root -p unimart_test
 Get-Content database/migrations/V002__authentication.sql | mysql -h 127.0.0.1 -P 3306 -u root -p unimart_test
 Get-Content database/migrations/V003__marketplace_foundation.sql | mysql -h 127.0.0.1 -P 3306 -u root -p unimart_test
+Get-Content database/migrations/V004__moderation.sql | mysql -h 127.0.0.1 -P 3306 -u root -p unimart_test
 ```
 
-### Existing `V002` Databases Upgrading to `V003`
-If `V001` and `V002` are already applied, preserve existing data and apply **only** [V003__marketplace_foundation.sql](file:///c:/Users/thesa/Desktop/UNIMART/UniMart/database/migrations/V003__marketplace_foundation.sql):
+### Existing `V003` Databases Upgrading to `V004`
+If `V001`–`V003` are already applied, preserve existing data and apply **only** [V004__moderation.sql](file:///c:/Users/thesa/Desktop/UNIMART/UniMart/database/migrations/V004__moderation.sql):
 
 ```powershell
-Get-Content database/migrations/V003__marketplace_foundation.sql | mysql -h 127.0.0.1 -P 3306 -u root -p unimart
-Get-Content database/migrations/V003__marketplace_foundation.sql | mysql -h 127.0.0.1 -P 3306 -u root -p unimart_test
+Get-Content database/migrations/V004__moderation.sql | mysql -h 127.0.0.1 -P 3306 -u root -p unimart
+Get-Content database/migrations/V004__moderation.sql | mysql -h 127.0.0.1 -P 3306 -u root -p unimart_test
 ```
 
 ---
@@ -68,9 +70,11 @@ Get-Content database/migrations/V003__marketplace_foundation.sql | mysql -h 127.
 - **`users` (`V001`)**: `BIGINT AUTO_INCREMENT PRIMARY KEY`, normalized unique `email` (`@chitkara.edu.in`), unique `student_id`, salted PBKDF2-HMAC-SHA256 `password_hash`, authoritative `role ENUM('student','admin')`, `account_status ENUM('active','suspended')`, and `email_verified_at`.
 - **`sessions` (`V002`)**: Opaque server-side sessions (`token_hash CHAR(64) UNIQUE`, never raw session cookies), foreign key `user_id -> users(id) ON DELETE CASCADE`, `remember_me` flag, `expires_at`, `revoked_at`, and lookup index `(user_id, revoked_at, expires_at)`.
 - **`auth_challenges` (`V002`)**: Keyed HMAC-SHA256 OTP challenges for `email_verification` and `password_reset` (`code_hash VARCHAR(128)`), brute-force `attempts` / `max_attempts`, `expires_at`, `consumed_at`, and `invalidated_at` locks.
-- **`listings` (`V003`)**: Persistent campus marketplace listings (`seller_id -> users(id) ON DELETE RESTRICT`), normalized category/condition/meetup fields, exact `DECIMAL(10,2)` prices (`1.00..100000.00` sell, `<= 200000.00` MRP > price), `status ENUM('pending','approved','rejected','sold')`, integer `version` concurrency control (`>= 1`), and soft-delete timestamp `deleted_at`.
+- **`listings` (`V003` + `V004`)**: Persistent campus marketplace listings (`seller_id -> users(id) ON DELETE RESTRICT`), normalized category/condition/meetup fields, exact `DECIMAL(10,2)` prices (`1.00..100000.00` sell, `<= 200000.00` MRP > price), `status ENUM('pending','approved','rejected','sold')`, integer `version` concurrency control (`>= 1`), `last_approved_at`, `last_moderated_by`, `rejection_reason`, `removal_reason`, and soft-delete timestamp `deleted_at`.
 - **`listing_photos` (`V003`)**: Normalized image metadata (`listing_id -> listings(id) ON DELETE CASCADE`, unique `storage_key`, optional `thumbnail_storage_key`, `mime_type`, `file_size`, `width`/`height`, deterministic unique `(listing_id, display_order)` for `0..3`).
-- **`schema_migrations`**: Explicit version tracking checked by `GET /api/ready` (`version = 'V003'`).
+- **`listing_pending_edits` & `listing_pending_edit_photos` (`V004`)**: Normalized non-price proposed edits (`title`, `description`, `category_id`, `subcategory_id`, `item_condition`, `meetup_spot`, `has_notes`) with integer `proposal_version`, virtual-column active uniqueness constraint (`uq_pending_edits_active_listing`), and private `pending/` staged photo references (`existingPhotoId` reuse + new private uploads).
+- **`notifications` (`V004`)**: Persistent seller moderation notifications (`listing_approved`, `listing_rejected`, `pending_edit_approved`, `pending_edit_rejected`, `listing_removed`) written atomically inside moderation transactions.
+- **`schema_migrations`**: Explicit version tracking checked by `GET /api/ready` (`version = 'V004'`).
 
 ---
 
@@ -79,10 +83,10 @@ Get-Content database/migrations/V003__marketplace_foundation.sql | mysql -h 127.
 ```sql
 USE unimart;
 SHOW TABLES;
-SHOW CREATE TABLE users;
-SHOW CREATE TABLE sessions;
-SHOW CREATE TABLE auth_challenges;
 SHOW CREATE TABLE listings;
 SHOW CREATE TABLE listing_photos;
+SHOW CREATE TABLE listing_pending_edits;
+SHOW CREATE TABLE listing_pending_edit_photos;
+SHOW CREATE TABLE notifications;
 SELECT version, description, applied_at FROM schema_migrations ORDER BY applied_at;
 ```

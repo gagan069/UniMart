@@ -67,11 +67,17 @@ public final class IsolatedAuthBrowserServer {
     }
 
     try (Connection conn = dbManager.openConnection();
+         PreparedStatement sn = conn.prepareStatement("DELETE FROM notifications");
+         PreparedStatement spep = conn.prepareStatement("DELETE FROM listing_pending_edit_photos");
+         PreparedStatement spe = conn.prepareStatement("DELETE FROM listing_pending_edits");
          PreparedStatement s0 = conn.prepareStatement("DELETE FROM listing_photos");
          PreparedStatement s0b = conn.prepareStatement("DELETE FROM listings");
          PreparedStatement s1 = conn.prepareStatement("DELETE FROM auth_challenges");
          PreparedStatement s2 = conn.prepareStatement("DELETE FROM sessions");
          PreparedStatement s3 = conn.prepareStatement("DELETE FROM users")) {
+      sn.executeUpdate();
+      spep.executeUpdate();
+      spe.executeUpdate();
       s0.executeUpdate();
       s0b.executeUpdate();
       s1.executeUpdate();

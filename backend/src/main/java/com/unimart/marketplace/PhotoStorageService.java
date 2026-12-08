@@ -4,6 +4,8 @@ import com.unimart.config.MarketplaceSettings;
 import com.unimart.http.ApiException;
 
 import javax.imageio.ImageIO;
+import javax.imageio.ImageReader;
+import javax.imageio.stream.ImageInputStream;
 import java.awt.Color;
 import java.awt.Graphics2D;
 import java.awt.RenderingHints;
@@ -17,6 +19,8 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.Collection;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
@@ -24,13 +28,15 @@ import java.util.UUID;
 
 /**
  * Validated local filesystem product-photo and thumbnail storage.
- * Decodes bounded base64 payloads, inspects actual binary signatures/image dimensions,
- * writes CSPRNG-keyed files into isolated staging before atomic promotion, and performs
- * compensating deletion on failed operations or path-traversal attempts.
+ * Decodes bounded base64 payloads, inspects actual binary signatures/dimensions BEFORE pixel allocation,
+ * writes CSPRNG-keyed files into isolated staging before atomic promotion, supports private pending
+ * edit photo staging, and performs compensating deletion on failed operations or path traversal.
  */
 public class PhotoStorageService {
   public static final int MAX_IMAGE_DIMENSION = 8000;
+  public static final long MAX_DECODED_PIXELS = 25_000_000L;
   public static final int THUMBNAIL_MAX_DIMENSION = 600;
+  public static final int MAX_WEBP_DIRECT_BYTES = 350_000;
 
   @FunctionalInterface
   public interface StageFailureHook {
@@ -91,6 +97,7 @@ public class PhotoStorageService {
   private final Path stagingDir;
   private final Path listingsDir;
   private final Path thumbsDir;
+  private final Path pendingDir;
 
   public PhotoStorageService(MarketplaceSettings settings) {
     this.settings = Objects.requireNonNull(settings, "MarketplaceSettings cannot be null");
@@ -98,6 +105,7 @@ public class PhotoStorageService {
     this.stagingDir = uploadRoot.resolve("staging").normalize();
     this.listingsDir = uploadRoot.resolve("listings").normalize();
     this.thumbsDir = uploadRoot.resolve("thumbs").normalize();
+    this.pendingDir = uploadRoot.resolve("pending").normalize();
   }
 
   public Path uploadRoot() {
@@ -105,10 +113,23 @@ public class PhotoStorageService {
   }
 
   public StagedPhotoBatch stagePhotos(List<PhotoUploadInput> inputs) throws IOException {
-    return stagePhotos(inputs, null);
+    return stagePhotos(inputs, false, null);
   }
 
   public StagedPhotoBatch stagePhotos(List<PhotoUploadInput> inputs, StageFailureHook failureHook) throws IOException {
+    return stagePhotos(inputs, false, failureHook);
+  }
+
+  public StagedPhotoBatch stagePendingEditPhotos(List<PhotoUploadInput> inputs, StageFailureHook failureHook)
+      throws IOException {
+    return stagePhotos(inputs, true, failureHook);
+  }
+
+  public StagedPhotoBatch stagePhotos(
+      List<PhotoUploadInput> inputs,
+      boolean privatePendingArea,
+      StageFailureHook failureHook
+  ) throws IOException {
     if (inputs == null || inputs.isEmpty()) {
       throw ApiException.badRequest("MISSING_PHOTOS", "At least 1 product photo is required.");
     }
@@ -132,6 +153,10 @@ public class PhotoStorageService {
 
     List<Path> createdFiles = new ArrayList<>();
     List<StagedPhoto> stagedPhotos = new ArrayList<>(validatedImages.size());
+    String primaryPrefix = privatePendingArea ? "pending/" : "listings/";
+    String thumbPrefix = privatePendingArea ? "pending/" : "thumbs/";
+    Path primaryDir = privatePendingArea ? pendingDir : listingsDir;
+    Path thumbTargetDir = privatePendingArea ? pendingDir : thumbsDir;
 
     try {
       for (int i = 0; i < validatedImages.size(); i++) {
@@ -139,7 +164,7 @@ public class PhotoStorageService {
         String token = UUID.randomUUID().toString();
         String primaryFilename = token + "." + img.extension();
         Path stagedPrimary = stagingDir.resolve(primaryFilename).normalize();
-        Path targetPrimary = listingsDir.resolve(primaryFilename).normalize();
+        Path targetPrimary = primaryDir.resolve(primaryFilename).normalize();
 
         Files.write(stagedPrimary, img.bytes());
         createdFiles.add(stagedPrimary);
@@ -150,8 +175,8 @@ public class PhotoStorageService {
         if (img.thumbnailJpegBytes() != null && img.thumbnailJpegBytes().length > 0) {
           String thumbFilename = token + "-thumb.jpg";
           stagedThumb = stagingDir.resolve(thumbFilename).normalize();
-          targetThumb = thumbsDir.resolve(thumbFilename).normalize();
-          thumbKey = "thumbs/" + thumbFilename;
+          targetThumb = thumbTargetDir.resolve(thumbFilename).normalize();
+          thumbKey = thumbPrefix + thumbFilename;
           Files.write(stagedThumb, img.thumbnailJpegBytes());
           createdFiles.add(stagedThumb);
         }
@@ -169,7 +194,7 @@ public class PhotoStorageService {
         }
 
         stagedPhotos.add(new StagedPhoto(
-            "listings/" + primaryFilename,
+            primaryPrefix + primaryFilename,
             thumbKey,
             img.mimeType(),
             img.bytes().length,
@@ -188,6 +213,59 @@ public class PhotoStorageService {
     }
   }
 
+  public record PromotedKeys(String storageKey, String thumbnailStorageKey, List<Path> createdFiles) {}
+
+  public PromotedKeys promotePendingToLive(String pendingStorageKey, String pendingThumbKey, String mimeType)
+      throws IOException {
+    ensureDirectories();
+    List<Path> created = new ArrayList<>();
+    try {
+      String token = UUID.randomUUID().toString();
+      String ext = switch (mimeType == null ? "" : mimeType.toLowerCase(Locale.ROOT)) {
+        case "image/png" -> "png";
+        case "image/webp" -> "webp";
+        default -> "jpg";
+      };
+      String livePrimaryName = token + "." + ext;
+      Path srcPrimary = resolveSafeStoredPath(pendingStorageKey);
+      Path dstPrimary = listingsDir.resolve(livePrimaryName).normalize();
+      Files.copy(srcPrimary, dstPrimary, StandardCopyOption.REPLACE_EXISTING);
+      created.add(dstPrimary);
+
+      String liveThumbKey = null;
+      if (pendingThumbKey != null && !pendingThumbKey.isBlank()) {
+        String liveThumbName = token + "-thumb.jpg";
+        Path srcThumb = resolveSafeStoredPath(pendingThumbKey);
+        if (Files.isRegularFile(srcThumb)) {
+          Path dstThumb = thumbsDir.resolve(liveThumbName).normalize();
+          Files.copy(srcThumb, dstThumb, StandardCopyOption.REPLACE_EXISTING);
+          created.add(dstThumb);
+          liveThumbKey = "thumbs/" + liveThumbName;
+        }
+      }
+
+      return new PromotedKeys("listings/" + livePrimaryName, liveThumbKey, created);
+    } catch (IOException | RuntimeException ex) {
+      cleanupPaths(created);
+      throw ex;
+    }
+  }
+
+  public void deleteUnreferencedKeysQuietly(Collection<String> storageKeys) {
+    if (storageKeys == null || storageKeys.isEmpty()) {
+      return;
+    }
+    for (String key : storageKeys) {
+      if (key == null || key.isBlank()) continue;
+      try {
+        Path p = resolveSafeStoredPath(key);
+        Files.deleteIfExists(p);
+      } catch (ApiException | IOException ignored) {
+        // Best-effort post-commit orphan cleanup
+      }
+    }
+  }
+
   public Path resolveSafeStoredPath(String storageKey) {
     if (storageKey == null || storageKey.isBlank()) {
       throw ApiException.badRequest("INVALID_STORAGE_KEY", "Missing image storage key.");
@@ -196,11 +274,13 @@ public class PhotoStorageService {
         || storageKey.startsWith("/") || storageKey.contains(":")) {
       throw ApiException.badRequest("INVALID_STORAGE_KEY", "Invalid image storage key.");
     }
-    if (!storageKey.startsWith("listings/") && !storageKey.startsWith("thumbs/")) {
+    if (!storageKey.startsWith("listings/") && !storageKey.startsWith("thumbs/")
+        && !storageKey.startsWith("pending/")) {
       throw ApiException.badRequest("INVALID_STORAGE_KEY", "Unsupported image storage prefix.");
     }
     Path resolved = uploadRoot.resolve(storageKey).toAbsolutePath().normalize();
-    if (!resolved.startsWith(listingsDir) && !resolved.startsWith(thumbsDir)) {
+    if (!resolved.startsWith(listingsDir) && !resolved.startsWith(thumbsDir)
+        && !resolved.startsWith(pendingDir)) {
       throw ApiException.badRequest("INVALID_STORAGE_KEY", "Storage key escapes allowed upload root.");
     }
     return resolved;
@@ -259,29 +339,62 @@ public class PhotoStorageService {
     }
 
     if ("image/webp".equals(detectedMime)) {
-      int[] dims = parseWebpDimensions(decoded);
+      if (decoded.length > MAX_WEBP_DIRECT_BYTES) {
+        throw ApiException.payloadTooLarge(
+            "Compact WebP uploads are capped at " + MAX_WEBP_DIRECT_BYTES
+                + " bytes because server-side thumbnail transcoding supports JPEG and PNG."
+        );
+      }
+      int[] dims = parseAndValidateWebpContainer(decoded);
       if (dims == null || dims[0] < 1 || dims[1] < 1
-          || dims[0] > MAX_IMAGE_DIMENSION || dims[1] > MAX_IMAGE_DIMENSION) {
-        throw ApiException.badRequest("INVALID_IMAGE", "Corrupt or oversized WebP image.");
+          || dims[0] > MAX_IMAGE_DIMENSION || dims[1] > MAX_IMAGE_DIMENSION
+          || ((long) dims[0] * dims[1]) > MAX_DECODED_PIXELS) {
+        throw ApiException.badRequest("INVALID_IMAGE", "Corrupt, truncated, or oversized WebP image.");
       }
       byte[] optionalThumb = tryGenerateThumbnailViaImageIo(decoded);
       return new ValidatedImage(decoded, "image/webp", "webp", dims[0], dims[1], optionalThumb);
     }
 
-    BufferedImage image;
-    try {
-      image = ImageIO.read(new ByteArrayInputStream(decoded));
-    } catch (IOException ex) {
-      throw ApiException.badRequest("INVALID_IMAGE", "Failed to decode uploaded image.");
-    }
-    if (image == null || image.getWidth() < 1 || image.getHeight() < 1
-        || image.getWidth() > MAX_IMAGE_DIMENSION || image.getHeight() > MAX_IMAGE_DIMENSION) {
-      throw ApiException.badRequest("INVALID_IMAGE", "Image could not be decoded or exceeds safe dimensions.");
-    }
-
+    BufferedImage image = decodeRasterImageSafely(decoded);
     String extension = "image/png".equals(detectedMime) ? "png" : "jpg";
     byte[] thumbBytes = renderJpegThumbnail(image);
     return new ValidatedImage(decoded, detectedMime, extension, image.getWidth(), image.getHeight(), thumbBytes);
+  }
+
+  private static BufferedImage decodeRasterImageSafely(byte[] decoded) {
+    try (ImageInputStream iis = ImageIO.createImageInputStream(new ByteArrayInputStream(decoded))) {
+      if (iis == null) {
+        throw ApiException.badRequest("INVALID_IMAGE", "Unable to open image stream.");
+      }
+      Iterator<ImageReader> readers = ImageIO.getImageReaders(iis);
+      if (!readers.hasNext()) {
+        throw ApiException.badRequest("INVALID_IMAGE", "No supported raster decoder for uploaded image.");
+      }
+      ImageReader reader = readers.next();
+      try {
+        reader.setInput(iis, true, true);
+        int width = reader.getWidth(0);
+        int height = reader.getHeight(0);
+        if (width < 1 || height < 1 || width > MAX_IMAGE_DIMENSION || height > MAX_IMAGE_DIMENSION
+            || ((long) width * height) > MAX_DECODED_PIXELS) {
+          throw ApiException.badRequest(
+              "INVALID_IMAGE",
+              "Image dimensions exceed safe limits (" + MAX_IMAGE_DIMENSION + "px / " + MAX_DECODED_PIXELS + " pixels max)."
+          );
+        }
+        BufferedImage image = reader.read(0);
+        if (image == null) {
+          throw ApiException.badRequest("INVALID_IMAGE", "Image pixel stream is empty or corrupt.");
+        }
+        return image;
+      } finally {
+        reader.dispose();
+      }
+    } catch (ApiException ex) {
+      throw ex;
+    } catch (IOException | RuntimeException ex) {
+      throw ApiException.badRequest("INVALID_IMAGE", "Failed to decode uploaded image safely.");
+    }
   }
 
   static String detectMimeFromSignature(byte[] bytes) {
@@ -312,35 +425,68 @@ public class PhotoStorageService {
     return null;
   }
 
-  private static int[] parseWebpDimensions(byte[] data) {
+  private static int[] parseAndValidateWebpContainer(byte[] data) {
     if (data.length < 25) return null;
-    String chunkId = new String(data, 12, 4, StandardCharsets.US_ASCII);
-    if ("VP8X".equals(chunkId) && data.length >= 30) {
-      int widthMinus1 = (data[24] & 0xFF) | ((data[25] & 0xFF) << 8) | ((data[26] & 0xFF) << 16);
-      int heightMinus1 = (data[27] & 0xFF) | ((data[28] & 0xFF) << 8) | ((data[29] & 0xFF) << 16);
-      return new int[]{widthMinus1 + 1, heightMinus1 + 1};
+    long declaredRiffSize = ((data[4] & 0xFFL))
+        | ((data[5] & 0xFFL) << 8)
+        | ((data[6] & 0xFFL) << 16)
+        | ((data[7] & 0xFFL) << 24);
+    if (declaredRiffSize + 8 != data.length) {
+      return null;
     }
-    if ("VP8 ".equals(chunkId) && data.length >= 30) {
-      if ((data[23] & 0xFF) != 0x9D || (data[24] & 0xFF) != 0x01 || (data[25] & 0xFF) != 0x2A) {
+
+    int offset = 12;
+    int[] dims = null;
+    boolean hasBitstreamChunk = false;
+    while (offset + 8 <= data.length) {
+      String chunkId = new String(data, offset, 4, StandardCharsets.US_ASCII);
+      long chunkSize = ((data[offset + 4] & 0xFFL))
+          | ((data[offset + 5] & 0xFFL) << 8)
+          | ((data[offset + 6] & 0xFFL) << 16)
+          | ((data[offset + 7] & 0xFFL) << 24);
+      long paddedSize = chunkSize + (chunkSize % 2);
+      long payloadStart = offset + 8L;
+      long nextOffset = payloadStart + paddedSize;
+      if (chunkSize < 0 || nextOffset > data.length) {
         return null;
       }
-      int width = ((data[26] & 0xFF) | ((data[27] & 0x3F) << 8));
-      int height = ((data[28] & 0xFF) | ((data[29] & 0x3F) << 8));
-      return new int[]{width, height};
-    }
-    if ("VP8L".equals(chunkId) && data.length >= 25) {
-      if ((data[20] & 0xFF) != 0x2F) {
-        return null;
+
+      int p = (int) payloadStart;
+      if ("VP8X".equals(chunkId)) {
+        if (chunkSize < 10) return null;
+        int w = ((data[p + 4] & 0xFF) | ((data[p + 5] & 0xFF) << 8) | ((data[p + 6] & 0xFF) << 16)) + 1;
+        int h = ((data[p + 7] & 0xFF) | ((data[p + 8] & 0xFF) << 8) | ((data[p + 9] & 0xFF) << 16)) + 1;
+        if (dims == null) dims = new int[]{w, h};
+      } else if ("VP8 ".equals(chunkId)) {
+        if (chunkSize < 10 || (data[p + 3] & 0xFF) != 0x9D || (data[p + 4] & 0xFF) != 0x01
+            || (data[p + 5] & 0xFF) != 0x2A) {
+          return null;
+        }
+        int w = ((data[p + 6] & 0xFF) | ((data[p + 7] & 0x3F) << 8));
+        int h = ((data[p + 8] & 0xFF) | ((data[p + 9] & 0x3F) << 8));
+        dims = new int[]{w, h};
+        hasBitstreamChunk = true;
+      } else if ("VP8L".equals(chunkId)) {
+        if (chunkSize < 5 || (data[p] & 0xFF) != 0x2F) {
+          return null;
+        }
+        int b0 = data[p + 1] & 0xFF;
+        int b1 = data[p + 2] & 0xFF;
+        int b2 = data[p + 3] & 0xFF;
+        int b3 = data[p + 4] & 0xFF;
+        int w = (b0 | ((b1 & 0x3F) << 8)) + 1;
+        int h = (((b1 & 0xC0) >> 6) | (b2 << 2) | ((b3 & 0x0F) << 10)) + 1;
+        dims = new int[]{w, h};
+        hasBitstreamChunk = true;
       }
-      int b0 = data[21] & 0xFF;
-      int b1 = data[22] & 0xFF;
-      int b2 = data[23] & 0xFF;
-      int b3 = data[24] & 0xFF;
-      int width = (b0 | ((b1 & 0x3F) << 8)) + 1;
-      int height = (((b1 & 0xC0) >> 6) | (b2 << 2) | ((b3 & 0x0F) << 10)) + 1;
-      return new int[]{width, height};
+
+      offset = (int) nextOffset;
     }
-    return null;
+
+    if (offset != data.length || !hasBitstreamChunk) {
+      return null;
+    }
+    return dims;
   }
 
   private static byte[] tryGenerateThumbnailViaImageIo(byte[] decoded) {
@@ -394,6 +540,7 @@ public class PhotoStorageService {
     Files.createDirectories(stagingDir);
     Files.createDirectories(listingsDir);
     Files.createDirectories(thumbsDir);
+    Files.createDirectories(pendingDir);
   }
 
   private static void cleanupPaths(List<Path> paths) {

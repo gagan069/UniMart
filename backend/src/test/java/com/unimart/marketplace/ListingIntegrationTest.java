@@ -280,10 +280,16 @@ class ListingIntegrationTest {
       }
     }
 
-    // Approved listing cannot be edited directly via M4.1 PATCH
+    // Approved listing blocks direct content edits (409) while allowing valid price-only PATCH (200)
     ListingRecord approvedFixture = insertFixtureListing(studentA.id(), "approved", "M2 MacBook Stand",
         "Aluminium adjustable desk riser used lightly in hostel room.", "electronics-gadgets", "Good", 1200, 2400);
-    assertEquals(409, patchJson(clientA, "/api/listings/" + approvedFixture.id(), "{\"version\":1,\"price\":999}").statusCode());
+    assertEquals(409, patchJson(clientA, "/api/listings/" + approvedFixture.id(),
+        "{\"version\":1,\"title\":\"Blocked Direct Title\"}").statusCode());
+    HttpResponse<String> livePricePatch = patchJson(clientA, "/api/listings/" + approvedFixture.id(),
+        "{\"version\":1,\"price\":999}");
+    assertEquals(200, livePricePatch.statusCode(), livePricePatch.body());
+    assertEquals(2, JsonParser.parseString(livePricePatch.body()).getAsJsonObject()
+        .getAsJsonObject("listing").get("version").getAsInt());
   }
 
   @Test
@@ -478,11 +484,17 @@ class ListingIntegrationTest {
       throw new IllegalStateException("Refusing cleanup against non-test DB: " + testConfig.dbName());
     }
     try (Connection conn = dbManager.openConnection();
+         PreparedStatement sn = conn.prepareStatement("DELETE FROM notifications");
+         PreparedStatement spep = conn.prepareStatement("DELETE FROM listing_pending_edit_photos");
+         PreparedStatement spe = conn.prepareStatement("DELETE FROM listing_pending_edits");
          PreparedStatement s0 = conn.prepareStatement("DELETE FROM listing_photos");
          PreparedStatement s0b = conn.prepareStatement("DELETE FROM listings");
          PreparedStatement s1 = conn.prepareStatement("DELETE FROM auth_challenges");
          PreparedStatement s2 = conn.prepareStatement("DELETE FROM sessions");
          PreparedStatement s3 = conn.prepareStatement("DELETE FROM users")) {
+      sn.executeUpdate();
+      spep.executeUpdate();
+      spe.executeUpdate();
       s0.executeUpdate();
       s0b.executeUpdate();
       s1.executeUpdate();

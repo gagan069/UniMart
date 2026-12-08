@@ -12,15 +12,21 @@ import com.unimart.config.AuthSettings;
 import com.unimart.config.MarketplaceSettings;
 import com.unimart.dao.ChallengeDao;
 import com.unimart.dao.ListingDao;
+import com.unimart.dao.ModerationDao;
+import com.unimart.dao.NotificationDao;
 import com.unimart.dao.SessionDao;
 import com.unimart.dao.UserDao;
 import com.unimart.db.DatabaseManager;
 import com.unimart.db.DatabaseReadiness;
+import com.unimart.http.AdminModerationHandlers;
 import com.unimart.http.ApiRouter;
 import com.unimart.http.AuthHandlers;
 import com.unimart.http.HealthHandlers;
 import com.unimart.http.ListingHandlers;
+import com.unimart.http.NotificationHandlers;
 import com.unimart.marketplace.ListingService;
+import com.unimart.marketplace.ModerationService;
+import com.unimart.marketplace.NotificationService;
 import com.unimart.marketplace.PhotoStorageService;
 
 import java.io.IOException;
@@ -174,14 +180,20 @@ public final class Main {
     );
     AuthGuard authGuard = new AuthGuard(authService);
     ListingDao listingDao = new ListingDao(dbManager);
+    ModerationDao moderationDao = new ModerationDao(dbManager);
+    NotificationDao notificationDao = new NotificationDao(dbManager);
     PhotoStorageService photoStorage = new PhotoStorageService(marketplaceSettings);
     ListingService listingService = new ListingService(listingDao, photoStorage);
+    ModerationService moderationService = new ModerationService(listingDao, moderationDao, photoStorage);
+    NotificationService notificationService = new NotificationService(notificationDao);
 
     ApiRouter router = new ApiRouter();
     new HealthHandlers(dbManager::checkReadiness).registerRoutes(router);
     new AuthHandlers(authService, authGuard).registerRoutes(router);
-    new ListingHandlers(listingService, authGuard, authSettings, marketplaceSettings, rateLimiter)
+    new ListingHandlers(listingService, moderationService, authGuard, authSettings, marketplaceSettings, rateLimiter)
         .registerRoutes(router);
+    new AdminModerationHandlers(moderationService, authGuard, authSettings, rateLimiter).registerRoutes(router);
+    new NotificationHandlers(notificationService, authGuard, authSettings).registerRoutes(router);
     return bindAndStartServer(host, port, router, executor);
   }
 

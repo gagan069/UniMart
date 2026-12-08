@@ -17,7 +17,8 @@ public record MarketplaceSettings(
 ) {
   public static final int DEFAULT_MAX_PHOTOS_PER_LISTING = 4;
   public static final int DEFAULT_MAX_PHOTO_BYTES = 1_500_000;
-  public static final int DEFAULT_MAX_LISTING_BODY_BYTES = 8 * 1024 * 1024;
+  // 4 photos * 1.5 MB * 4/3 Base64 overhead (~8.0 MB) + data-URI prefixes + JSON metadata headroom
+  public static final int DEFAULT_MAX_LISTING_BODY_BYTES = 10 * 1024 * 1024;
 
   public MarketplaceSettings {
     uploadDir = Objects.requireNonNull(uploadDir, "UPLOAD_DIR cannot be null")
@@ -29,8 +30,12 @@ public record MarketplaceSettings(
     if (maxPhotoBytes < 1024 || maxPhotoBytes > 10 * 1024 * 1024) {
       throw new IllegalArgumentException("maxPhotoBytes must be between 1 KB and 10 MB.");
     }
-    if (maxListingBodyBytes < 16 * 1024 || maxListingBodyBytes > 32 * 1024 * 1024) {
-      throw new IllegalArgumentException("maxListingBodyBytes must be between 16 KB and 32 MB.");
+    int minimumCoherentBodyBytes = (maxPhotosPerListing * (((maxPhotoBytes + 2) / 3) * 4 + 128)) + 65_536;
+    if (maxListingBodyBytes < minimumCoherentBodyBytes || maxListingBodyBytes > 32 * 1024 * 1024) {
+      throw new IllegalArgumentException(
+          "maxListingBodyBytes must accommodate " + maxPhotosPerListing
+              + " Base64-encoded photos (minimum " + minimumCoherentBodyBytes + " bytes)."
+      );
     }
   }
 

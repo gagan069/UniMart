@@ -14,7 +14,11 @@ import com.unimart.marketplace.ListingService;
 import com.unimart.marketplace.ListingService.CreateListingCommand;
 import com.unimart.marketplace.ListingService.PatchListingCommand;
 import com.unimart.marketplace.ListingService.PhotoBinaryResponse;
+import com.unimart.marketplace.ListingService.ResubmitListingCommand;
 import com.unimart.marketplace.ListingValidator;
+import com.unimart.marketplace.ModerationService;
+import com.unimart.marketplace.ModerationService.ProposedPhotoSlotInput;
+import com.unimart.marketplace.ModerationService.SubmitPendingEditCommand;
 import com.unimart.marketplace.PhotoStorageService.PhotoUploadInput;
 import com.unimart.model.AuthSession;
 import com.unimart.model.AuthUser;
@@ -38,6 +42,7 @@ public class ListingHandlers {
   private static final long WRITE_WINDOW_SECONDS = 60L;
 
   private final ListingService listingService;
+  private final ModerationService moderationService;
   private final AuthGuard authGuard;
   private final AuthSettings authSettings;
   private final MarketplaceSettings marketplaceSettings;
@@ -45,12 +50,14 @@ public class ListingHandlers {
 
   public ListingHandlers(
       ListingService listingService,
+      ModerationService moderationService,
       AuthGuard authGuard,
       AuthSettings authSettings,
       MarketplaceSettings marketplaceSettings,
       RateLimiter rateLimiter
   ) {
     this.listingService = Objects.requireNonNull(listingService);
+    this.moderationService = Objects.requireNonNull(moderationService);
     this.authGuard = Objects.requireNonNull(authGuard);
     this.authSettings = Objects.requireNonNull(authSettings);
     this.marketplaceSettings = Objects.requireNonNull(marketplaceSettings);
@@ -64,7 +71,13 @@ public class ListingHandlers {
     router.register("GET", "/api/listings/{id}", this::handleGetOne);
     router.register("PATCH", "/api/listings/{id}", this::handlePatchListing);
     router.register("DELETE", "/api/listings/{id}", this::handleDeleteListing);
+    router.register("POST", "/api/listings/{id}/sold", this::handleMarkSold);
+    router.register("POST", "/api/listings/{id}/relist", this::handleRelist);
+    router.register("POST", "/api/listings/{id}/resubmit", this::handleResubmit);
+    router.register("POST", "/api/listings/{id}/pending-edit", this::handleSubmitPendingEdit);
     router.register("GET", "/api/listings/{id}/photos/{photoId}", this::handleGetPhoto);
+    router.register("GET", "/api/listings/{id}/pending-edit/photos/{editPhotoId}", this::handleGetPendingEditPhoto);
+    router.register("GET", "/api/admin/listings/{id}/pending-edit/photos/{editPhotoId}", this::handleGetPendingEditPhoto);
   }
 
   private static final class CreateRequestBody {
@@ -118,6 +131,69 @@ public class ListingHandlers {
 
   private static final class DeleteRequestBody {
     Integer version;
+  }
+
+  private static final class VersionOnlyBody {
+    Integer expectedListingVersion;
+    Integer version;
+  }
+
+  private static final class ResubmitRequestBody {
+    Integer expectedListingVersion;
+    Integer version;
+    String title;
+    String description;
+    String category_id;
+    String categoryId;
+    String subcategory_id;
+    String subcategoryId;
+    Boolean clearSubcategory;
+    String condition;
+    String item_condition;
+    Object price;
+    Object origPrice;
+    Object original_price;
+    Object originalPrice;
+    Boolean clearOriginalPrice;
+    String meetupSpot;
+    String meetup_spot;
+    String notes;
+    Boolean hasNotes;
+    Boolean has_notes;
+    List<PhotoItemPayload> photos;
+  }
+
+  private static final class PendingEditRequestBody {
+    Integer expectedListingVersion;
+    Integer version;
+    Integer expectedProposalVersion;
+    Integer proposalVersion;
+    Object price;
+    Object origPrice;
+    Object original_price;
+    Object originalPrice;
+    Boolean clearOriginalPrice;
+    String title;
+    String description;
+    String category_id;
+    String categoryId;
+    String subcategory_id;
+    String subcategoryId;
+    Boolean clearSubcategory;
+    String condition;
+    String item_condition;
+    String meetupSpot;
+    String meetup_spot;
+    String notes;
+    Boolean hasNotes;
+    Boolean has_notes;
+    List<ProposedPhotoSlotBody> photos;
+  }
+
+  private static final class ProposedPhotoSlotBody {
+    Long existingPhotoId;
+    String data;
+    String dataUrl;
   }
 
   private void handleListPublic(HttpExchange exchange) throws IOException {
@@ -308,7 +384,7 @@ public class ListingHandlers {
     headers.set("Content-Type", photo.mimeType());
     headers.set("X-Content-Type-Options", "nosniff");
     if (photo.publicCacheable()) {
-      headers.set("Cache-Control", "public, max-age=300");
+      headers.set("Cache-Control", "public, max-age=60");
     } else {
       headers.set("Cache-Control", "private, no-store");
       headers.set("Pragma", "no-cache");
@@ -319,6 +395,166 @@ public class ListingHandlers {
     try (OutputStream os = exchange.getResponseBody()) {
       os.write(photo.bytes());
     }
+  }
+
+  private void handleGetPendingEditPhoto(HttpExchange exchange) throws IOException {
+    Map<String, String> params = ApiRouter.pathParams(exchange);
+    long listingId = ListingValidator.parsePositiveId(
+        params.get("id"),
+        "INVALID_LISTING_ID",
+        "Listing ID must be a positive integer."
+    );
+    long editPhotoId = ListingValidator.parsePositiveId(
+        params.get("editPhotoId"),
+        "INVALID_PHOTO_ID",
+        "Photo ID must be a positive integer."
+    );
+    Map<String, String> query = parseQueryParams(exchange.getRequestURI().getRawQuery());
+    boolean thumbRequested = "thumb".equalsIgnoreCase(query.get("variant"));
+    AuthUser optionalActor = authGuard.resolveOptionalSession(exchange).map(AuthSession::user).orElse(null);
+
+    PhotoBinaryResponse photo = moderationService.loadAuthorizedPendingEditPhoto(
+        listingId, editPhotoId, thumbRequested, optionalActor
+    );
+    Headers headers = exchange.getResponseHeaders();
+    headers.set("Content-Type", photo.mimeType());
+    headers.set("X-Content-Type-Options", "nosniff");
+    headers.set("Cache-Control", "private, no-store");
+    headers.set("Pragma", "no-cache");
+    headers.set("Vary", "Cookie");
+    exchange.sendResponseHeaders(200, photo.bytes().length);
+    try (OutputStream os = exchange.getResponseBody()) {
+      os.write(photo.bytes());
+    }
+  }
+
+  private void handleMarkSold(HttpExchange exchange) throws IOException {
+    JsonUtil.applyNoStoreHeaders(exchange);
+    CsrfGuard.verifyJsonMutation(exchange, authSettings);
+    AuthSession session = authGuard.requireVerified(exchange);
+    enforceWriteRateLimit(exchange, session.user().id());
+    long listingId = ListingValidator.parsePositiveId(
+        ApiRouter.pathParams(exchange).get("id"),
+        "INVALID_LISTING_ID",
+        "Listing ID must be a positive integer."
+    );
+    VersionOnlyBody req = JsonUtil.readJsonObject(exchange, VersionOnlyBody.class, JsonUtil.AUTH_MAX_BODY_BYTES);
+    Integer version = req.expectedListingVersion != null ? req.expectedListingVersion : req.version;
+
+    ListingRecord updated = listingService.markAsSold(listingId, session.user(), version);
+    JsonUtil.sendJson(exchange, 200, Map.of("listing", updated.toResponseMap(true), "message", "Listing marked as sold."));
+  }
+
+  private void handleRelist(HttpExchange exchange) throws IOException {
+    JsonUtil.applyNoStoreHeaders(exchange);
+    CsrfGuard.verifyJsonMutation(exchange, authSettings);
+    AuthSession session = authGuard.requireVerified(exchange);
+    enforceWriteRateLimit(exchange, session.user().id());
+    long listingId = ListingValidator.parsePositiveId(
+        ApiRouter.pathParams(exchange).get("id"),
+        "INVALID_LISTING_ID",
+        "Listing ID must be a positive integer."
+    );
+    VersionOnlyBody req = JsonUtil.readJsonObject(exchange, VersionOnlyBody.class, JsonUtil.AUTH_MAX_BODY_BYTES);
+    Integer version = req.expectedListingVersion != null ? req.expectedListingVersion : req.version;
+
+    ListingRecord updated = listingService.relistSoldListing(listingId, session.user(), version);
+    JsonUtil.sendJson(exchange, 200, Map.of("listing", updated.toResponseMap(true), "message", "Listing relisted cleanly."));
+  }
+
+  private void handleResubmit(HttpExchange exchange) throws IOException {
+    JsonUtil.applyNoStoreHeaders(exchange);
+    CsrfGuard.verifyJsonMutation(exchange, authSettings);
+    AuthSession session = authGuard.requireVerified(exchange);
+    enforceWriteRateLimit(exchange, session.user().id());
+    long listingId = ListingValidator.parsePositiveId(
+        ApiRouter.pathParams(exchange).get("id"),
+        "INVALID_LISTING_ID",
+        "Listing ID must be a positive integer."
+    );
+    ResubmitRequestBody req = JsonUtil.readJsonObject(
+        exchange, ResubmitRequestBody.class, marketplaceSettings.maxListingBodyBytes()
+    );
+    Integer version = req.expectedListingVersion != null ? req.expectedListingVersion : req.version;
+    List<PhotoUploadInput> photoInputs = null;
+    if (req.photos != null) {
+      photoInputs = new ArrayList<>();
+      for (PhotoItemPayload p : req.photos) {
+        photoInputs.add(p == null ? null : new PhotoUploadInput(firstNonBlank(p.data, p.dataUrl)));
+      }
+    }
+
+    ResubmitListingCommand cmd = new ResubmitListingCommand(
+        version,
+        req.title,
+        req.description,
+        firstNonBlank(req.category_id, req.categoryId),
+        firstNonNullString(req.subcategory_id, req.subcategoryId),
+        Boolean.TRUE.equals(req.clearSubcategory),
+        firstNonBlank(req.condition, req.item_condition),
+        req.price,
+        firstNonNull(req.origPrice, req.original_price, req.originalPrice),
+        Boolean.TRUE.equals(req.clearOriginalPrice),
+        firstNonBlank(req.meetupSpot, req.meetup_spot, req.notes),
+        req.hasNotes != null ? req.hasNotes : req.has_notes,
+        photoInputs
+    );
+    ListingRecord updated = listingService.resubmitRejectedListing(listingId, session.user(), cmd);
+    JsonUtil.sendJson(exchange, 200, Map.of(
+        "listing", updated.toResponseMap(true),
+        "message", "Listing resubmitted for campus admin review."
+    ));
+  }
+
+  private void handleSubmitPendingEdit(HttpExchange exchange) throws IOException {
+    JsonUtil.applyNoStoreHeaders(exchange);
+    CsrfGuard.verifyJsonMutation(exchange, authSettings);
+    AuthSession session = authGuard.requireVerified(exchange);
+    enforceWriteRateLimit(exchange, session.user().id());
+    long listingId = ListingValidator.parsePositiveId(
+        ApiRouter.pathParams(exchange).get("id"),
+        "INVALID_LISTING_ID",
+        "Listing ID must be a positive integer."
+    );
+    PendingEditRequestBody req = JsonUtil.readJsonObject(
+        exchange, PendingEditRequestBody.class, marketplaceSettings.maxListingBodyBytes()
+    );
+    Integer expectedListingVer = req.expectedListingVersion != null ? req.expectedListingVersion : req.version;
+    Integer expectedPropVer = req.expectedProposalVersion != null ? req.expectedProposalVersion : req.proposalVersion;
+
+    List<ProposedPhotoSlotInput> photoSlots = null;
+    if (req.photos != null) {
+      photoSlots = new ArrayList<>(req.photos.size());
+      for (ProposedPhotoSlotBody slot : req.photos) {
+        if (slot == null) {
+          photoSlots.add(null);
+        } else {
+          photoSlots.add(new ProposedPhotoSlotInput(slot.existingPhotoId, firstNonBlank(slot.data, slot.dataUrl)));
+        }
+      }
+    }
+
+    SubmitPendingEditCommand cmd = new SubmitPendingEditCommand(
+        expectedListingVer,
+        expectedPropVer,
+        req.price,
+        firstNonNull(req.origPrice, req.original_price, req.originalPrice),
+        req.clearOriginalPrice,
+        req.title,
+        req.description,
+        firstNonBlank(req.category_id, req.categoryId),
+        firstNonNullString(req.subcategory_id, req.subcategoryId),
+        Boolean.TRUE.equals(req.clearSubcategory),
+        firstNonBlank(req.condition, req.item_condition),
+        firstNonBlank(req.meetupSpot, req.meetup_spot, req.notes),
+        req.hasNotes != null ? req.hasNotes : req.has_notes,
+        photoSlots
+    );
+    ListingRecord updated = moderationService.submitPendingEdit(listingId, session.user(), cmd);
+    JsonUtil.sendJson(exchange, 200, Map.of(
+        "listing", updated.toResponseMap(true),
+        "message", "Pending edit proposal saved for admin review."
+    ));
   }
 
   private void enforceWriteRateLimit(HttpExchange exchange, long userId) {

@@ -18,7 +18,7 @@ import java.util.Set;
  * Uses straightforward connection-per-operation semantics; never shares a global Connection across threads.
  */
 public class DatabaseManager {
-  public static final String EXPECTED_SCHEMA_VERSION = "V003";
+  public static final String EXPECTED_SCHEMA_VERSION = "V004";
   private static final List<String> REQUIRED_USERS_COLUMNS = List.of(
       "id",
       "name",
@@ -69,7 +69,12 @@ public class DatabaseManager {
       "version",
       "created_at",
       "updated_at",
-      "deleted_at"
+      "deleted_at",
+      "last_approved_at",
+      "last_moderated_by",
+      "last_moderated_at",
+      "rejection_reason",
+      "removal_reason"
   );
   private static final List<String> REQUIRED_LISTING_PHOTOS_COLUMNS = List.of(
       "id",
@@ -82,6 +87,51 @@ public class DatabaseManager {
       "height",
       "display_order",
       "created_at"
+  );
+  private static final List<String> REQUIRED_PENDING_EDITS_COLUMNS = List.of(
+      "id",
+      "listing_id",
+      "proposal_version",
+      "base_listing_version",
+      "title",
+      "description",
+      "category_id",
+      "subcategory_id",
+      "item_condition",
+      "meetup_spot",
+      "has_notes",
+      "photos_changed",
+      "review_status",
+      "review_reason",
+      "reviewed_by",
+      "reviewed_at",
+      "created_at",
+      "updated_at",
+      "active_listing_id"
+  );
+  private static final List<String> REQUIRED_PENDING_EDIT_PHOTOS_COLUMNS = List.of(
+      "id",
+      "pending_edit_id",
+      "source_photo_id",
+      "storage_key",
+      "thumbnail_storage_key",
+      "mime_type",
+      "file_size",
+      "width",
+      "height",
+      "display_order",
+      "created_at"
+  );
+  private static final List<String> REQUIRED_NOTIFICATIONS_COLUMNS = List.of(
+      "id",
+      "recipient_user_id",
+      "listing_id",
+      "type",
+      "title",
+      "message",
+      "metadata_json",
+      "created_at",
+      "read_at"
   );
 
   private final AppConfig config;
@@ -139,8 +189,12 @@ public class DatabaseManager {
         return DatabaseReadiness.unavailable("Required authentication migration V002 is missing");
       }
 
+      if (!hasExpectedMigration(conn, "V003")) {
+        return DatabaseReadiness.unavailable("Required marketplace migration V003 is missing");
+      }
+
       if (!hasExpectedMigration(conn, EXPECTED_SCHEMA_VERSION)) {
-        return DatabaseReadiness.unavailable("Required marketplace migration " + EXPECTED_SCHEMA_VERSION + " is missing");
+        return DatabaseReadiness.unavailable("Required moderation migration " + EXPECTED_SCHEMA_VERSION + " is missing");
       }
 
       if (!hasRequiredTableColumns(conn, "users", REQUIRED_USERS_COLUMNS)) {
@@ -161,6 +215,18 @@ public class DatabaseManager {
 
       if (!hasRequiredTableColumns(conn, "listing_photos", REQUIRED_LISTING_PHOTOS_COLUMNS)) {
         return DatabaseReadiness.unavailable("Required listing_photos table columns are missing");
+      }
+
+      if (!hasRequiredTableColumns(conn, "listing_pending_edits", REQUIRED_PENDING_EDITS_COLUMNS)) {
+        return DatabaseReadiness.unavailable("Required listing_pending_edits table columns are missing");
+      }
+
+      if (!hasRequiredTableColumns(conn, "listing_pending_edit_photos", REQUIRED_PENDING_EDIT_PHOTOS_COLUMNS)) {
+        return DatabaseReadiness.unavailable("Required listing_pending_edit_photos table columns are missing");
+      }
+
+      if (!hasRequiredTableColumns(conn, "notifications", REQUIRED_NOTIFICATIONS_COLUMNS)) {
+        return DatabaseReadiness.unavailable("Required notifications table columns are missing");
       }
 
       return DatabaseReadiness.connected(EXPECTED_SCHEMA_VERSION);

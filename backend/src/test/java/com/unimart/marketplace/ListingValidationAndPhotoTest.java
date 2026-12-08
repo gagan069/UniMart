@@ -54,18 +54,19 @@ class ListingValidationAndPhotoTest {
         "electronics-gadgets",
         "audio-earphones-speakers",
         "like new",
-        "2499.50",
+        "2500.00",
         "5999",
         "Square One",
         false
     );
-    assertEquals(new BigDecimal("2499.50"), valid.price());
+    assertEquals(new BigDecimal("2500"), valid.price());
     assertEquals(new BigDecimal("5999"), valid.originalPrice());
     assertEquals("Like New", valid.condition());
 
     assertThrows(ApiException.class, () -> ListingValidator.validateSellPrice("-1"));
     assertThrows(ApiException.class, () -> ListingValidator.validateSellPrice("0"));
     assertThrows(ApiException.class, () -> ListingValidator.validateSellPrice("0.50"));
+    assertThrows(ApiException.class, () -> ListingValidator.validateSellPrice("500.50"));
     assertThrows(ApiException.class, () -> ListingValidator.validateSellPrice("100000.01"));
     assertThrows(ApiException.class, () -> ListingValidator.validateSellPrice("99.999"));
     assertThrows(ApiException.class, () -> ListingValidator.validateSellPrice("NaN"));
@@ -73,6 +74,11 @@ class ListingValidationAndPhotoTest {
     assertThrows(ApiException.class, () -> ListingValidator.validateOriginalPrice("200001", new BigDecimal("500")));
     assertThrows(ApiException.class, () -> ListingValidator.validateOriginalPrice("500", new BigDecimal("500")));
     assertThrows(ApiException.class, () -> ListingValidator.validateOriginalPrice("300", new BigDecimal("500")));
+    assertThrows(ApiException.class, () -> ListingValidator.validateOriginalPrice("999.50", new BigDecimal("500")));
+
+    assertEquals("Missing genuine photos", ListingValidator.validateModerationReason("  Missing genuine photos  ", "Reason"));
+    assertThrows(ApiException.class, () -> ListingValidator.validateModerationReason("bad", "Reason"));
+    assertThrows(ApiException.class, () -> ListingValidator.validateModerationReason("!!!!!!", "Reason"));
   }
 
   @Test
@@ -127,7 +133,7 @@ class ListingValidationAndPhotoTest {
     assertEquals(2, webpInfo.width());
     assertEquals(2, webpInfo.height());
 
-    // Reject SVG, HTML, fake PNG header, mismatched MIME, path traversal
+    // Reject SVG, HTML, fake PNG header, corrupt/truncated WebP, oversized pixel dimensions, mismatched MIME, path traversal
     String svg = "data:image/svg+xml;base64," + Base64.getEncoder().encodeToString("<svg xmlns='x'/>".getBytes(StandardCharsets.UTF_8));
     assertThrows(ApiException.class, () -> storage.decodeAndValidateImage(svg));
 
@@ -136,6 +142,17 @@ class ListingValidationAndPhotoTest {
 
     String corruptPng = "data:image/png;base64," + Base64.getEncoder().encodeToString(new byte[]{(byte) 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3, 4});
     assertThrows(ApiException.class, () -> storage.decodeAndValidateImage(corruptPng));
+
+    byte[] truncatedWebp = java.util.Arrays.copyOf(validWebp, 26);
+    assertThrows(ApiException.class, () -> storage.decodeAndValidateImage(
+        "data:image/webp;base64," + Base64.getEncoder().encodeToString(truncatedWebp)
+    ));
+
+    // Compressed PNG with huge 9000x9000 dimensions rejected by ImageReader before allocating 300+ MB pixel buffer
+    String oversizedPng = "data:image/png;base64," + Base64.getEncoder().encodeToString(createSamplePng(8500, 10));
+    assertThrows(ApiException.class, () -> storage.decodeAndValidateImage(oversizedPng));
+
+    assertEquals(10 * 1024 * 1024, MarketplaceSettings.DEFAULT_MAX_LISTING_BODY_BYTES);
 
     assertThrows(ApiException.class, () -> storage.resolveSafeStoredPath("../backend/.env"));
     assertThrows(ApiException.class, () -> storage.resolveSafeStoredPath("listings/../../secret.txt"));

@@ -3,9 +3,12 @@ package com.unimart.dao;
 import com.unimart.db.DatabaseManager;
 import com.unimart.marketplace.ListingValidator.ValidatedListingInput;
 import com.unimart.marketplace.PhotoStorageService.StagedPhoto;
+import com.unimart.model.AdminSummaryRecord;
 import com.unimart.model.ListingPhotoRecord;
 import com.unimart.model.ListingQuery;
 import com.unimart.model.ListingRecord;
+import com.unimart.model.PendingEditPhotoRecord;
+import com.unimart.model.PendingEditRecord;
 
 import java.math.BigDecimal;
 import java.sql.Connection;
@@ -60,13 +63,25 @@ public class ListingDao {
 
   public record UpdateOutcome(MutationStatus status, ListingRecord listing) {}
 
-  public record DeleteOutcome(MutationStatus status, Long deletedId, Integer newVersion) {}
+  public record DeleteOutcome(
+      MutationStatus status,
+      Long deletedId,
+      Integer newVersion,
+      List<String> unreferencedPendingKeys
+  ) {}
 
-  private static final String BASE_LISTING_SELECT = """
+  public record ResubmitOutcome(
+      MutationStatus status,
+      ListingRecord listing,
+      List<String> replacedLivePhotoKeys
+  ) {}
+
+  static final String BASE_LISTING_SELECT = """
       SELECT l.id, l.seller_id, u.name AS seller_name, u.department AS seller_department,
              l.title, l.description, l.category_id, l.subcategory_id, l.item_condition,
              l.price, l.original_price, l.meetup_spot, l.has_notes, l.status, l.version,
-             l.created_at, l.updated_at, l.deleted_at
+             l.created_at, l.updated_at, l.deleted_at,
+             l.last_approved_at, l.rejection_reason, l.removal_reason
       FROM listings l
       INNER JOIN users u ON l.seller_id = u.id
       """;
@@ -190,18 +205,8 @@ public class ListingDao {
   }
 
   public Optional<ListingRecord> findById(long listingId) throws SQLException {
-    String sql = BASE_LISTING_SELECT + " WHERE l.id = ? AND l.deleted_at IS NULL LIMIT 1";
-    try (Connection conn = dbManager.openConnection();
-         PreparedStatement stmt = conn.prepareStatement(sql)) {
-      stmt.setLong(1, listingId);
-      try (ResultSet rs = stmt.executeQuery()) {
-        if (!rs.next()) {
-          return Optional.empty();
-        }
-        ListingRecord base = mapListingRow(rs);
-        Map<Long, List<ListingPhotoRecord>> photosByListing = loadPhotosByListingIds(conn, List.of(base.id()));
-        return Optional.of(base.withPhotos(photosByListing.getOrDefault(base.id(), List.of())));
-      }
+    try (Connection conn = dbManager.openConnection()) {
+      return findByIdWithConnection(conn, listingId, true);
     }
   }
 
@@ -217,44 +222,106 @@ public class ListingDao {
           rows.add(mapListingRow(rs));
         }
       }
-      return hydratePhotos(conn, rows);
+      return hydratePhotosAndPendingEdits(conn, rows, true);
+    }
+  }
+
+  public PublicListingsPage findAdminListings(ListingQuery query, String adminStatusFilter) throws SQLException {
+    StringBuilder where = new StringBuilder(" WHERE l.deleted_at IS NULL");
+    List<Object> params = new ArrayList<>();
+
+    String normFilter = adminStatusFilter == null ? "all" : adminStatusFilter.trim().toLowerCase();
+    switch (normFilter) {
+      case "pending" -> where.append(" AND l.status = 'pending'");
+      case "pending_edits", "edit_pending" -> where.append(
+          " AND EXISTS (SELECT 1 FROM listing_pending_edits pe WHERE pe.listing_id = l.id AND pe.review_status = 'pending')"
+      );
+      case "pending_queue", "needs_review" -> where.append(
+          " AND (l.status = 'pending' OR EXISTS (SELECT 1 FROM listing_pending_edits pe WHERE pe.listing_id = l.id AND pe.review_status = 'pending'))"
+      );
+      case "approved" -> where.append(" AND l.status = 'approved'");
+      case "rejected" -> where.append(" AND l.status = 'rejected'");
+      case "sold" -> where.append(" AND l.status = 'sold'");
+      case "all" -> {
+        // include all non-deleted listings across statuses
+      }
+      default -> {
+        // invalid filter validated upstream
+      }
+    }
+
+    appendCommonSearchAndFilters(where, params, query);
+
+    String countSql = "SELECT COUNT(*) FROM listings l INNER JOIN users u ON l.seller_id = u.id" + where;
+    String orderBy = resolveOrderBy(query.sort());
+    String selectSql = BASE_LISTING_SELECT + where + " ORDER BY " + orderBy + " LIMIT ? OFFSET ?";
+
+    try (Connection conn = dbManager.openConnection()) {
+      long total;
+      try (PreparedStatement countStmt = conn.prepareStatement(countSql)) {
+        bindParams(countStmt, params);
+        try (ResultSet rs = countStmt.executeQuery()) {
+          total = rs.next() ? rs.getLong(1) : 0L;
+        }
+      }
+
+      List<ListingRecord> rows = new ArrayList<>();
+      try (PreparedStatement listStmt = conn.prepareStatement(selectSql)) {
+        int nextIdx = bindParams(listStmt, params);
+        listStmt.setInt(nextIdx, query.pageSize());
+        listStmt.setInt(nextIdx + 1, query.offset());
+        try (ResultSet rs = listStmt.executeQuery()) {
+          while (rs.next()) {
+            rows.add(mapListingRow(rs));
+          }
+        }
+      }
+
+      List<ListingRecord> hydrated = hydratePhotosAndPendingEdits(conn, rows, true);
+      int totalPages = total == 0 ? 0 : (int) ((total + query.pageSize() - 1) / query.pageSize());
+      return new PublicListingsPage(hydrated, total, query.page(), query.pageSize(), totalPages);
+    }
+  }
+
+  public AdminSummaryRecord getAdminSummary() throws SQLException {
+    String sql = """
+        SELECT
+          COUNT(*) AS total_listings,
+          COALESCE(SUM(CASE WHEN l.status = 'pending' THEN 1 ELSE 0 END), 0) AS pending_listings,
+          COALESCE(SUM(CASE WHEN l.status = 'approved' THEN 1 ELSE 0 END), 0) AS approved_listings,
+          COALESCE(SUM(CASE WHEN l.status = 'rejected' THEN 1 ELSE 0 END), 0) AS rejected_listings,
+          COALESCE(SUM(CASE WHEN l.status = 'sold' THEN 1 ELSE 0 END), 0) AS sold_listings,
+          COALESCE(SUM(CASE WHEN pe.id IS NOT NULL THEN 1 ELSE 0 END), 0) AS pending_edits_count,
+          COALESCE(SUM(CASE WHEN l.status = 'pending' OR pe.id IS NOT NULL THEN 1 ELSE 0 END), 0) AS needs_review_count,
+          COALESCE(SUM(CASE WHEN l.status = 'approved' THEN l.price ELSE 0 END), 0.00) AS approved_value
+        FROM listings l
+        LEFT JOIN listing_pending_edits pe
+          ON pe.listing_id = l.id AND pe.review_status = 'pending'
+        WHERE l.deleted_at IS NULL
+        """;
+    try (Connection conn = dbManager.openConnection();
+         PreparedStatement stmt = conn.prepareStatement(sql);
+         ResultSet rs = stmt.executeQuery()) {
+      if (!rs.next()) {
+        return new AdminSummaryRecord(0, 0, 0, 0, 0, 0, 0, BigDecimal.ZERO);
+      }
+      return new AdminSummaryRecord(
+          rs.getLong("total_listings"),
+          rs.getLong("pending_listings"),
+          rs.getLong("approved_listings"),
+          rs.getLong("rejected_listings"),
+          rs.getLong("sold_listings"),
+          rs.getLong("pending_edits_count"),
+          rs.getLong("needs_review_count"),
+          rs.getBigDecimal("approved_value")
+      );
     }
   }
 
   public PublicListingsPage findPublicListings(ListingQuery query) throws SQLException {
     StringBuilder where = new StringBuilder(" WHERE l.status = 'approved' AND l.deleted_at IS NULL");
     List<Object> params = new ArrayList<>();
-
-    if (query.categoryId() != null) {
-      where.append(" AND l.category_id = ?");
-      params.add(query.categoryId());
-    }
-    if (query.minPrice() != null) {
-      where.append(" AND l.price >= ?");
-      params.add(query.minPrice());
-    }
-    if (query.maxPrice() != null) {
-      where.append(" AND l.price <= ?");
-      params.add(query.maxPrice());
-    }
-    if (query.meetupSpot() != null && !query.meetupSpot().isBlank()) {
-      where.append(" AND LOWER(l.meetup_spot) = LOWER(?)");
-      params.add(query.meetupSpot());
-    }
-    if (query.conditions() != null && !query.conditions().isEmpty()) {
-      String placeholders = String.join(", ", Collections.nCopies(query.conditions().size(), "?"));
-      where.append(" AND l.item_condition IN (").append(placeholders).append(")");
-      params.addAll(query.conditions());
-    }
-    if (query.searchTerms() != null && !query.searchTerms().isEmpty()) {
-      for (String term : query.searchTerms()) {
-        where.append(
-            " AND LOWER(CONCAT_WS(' ', l.title, l.description, l.category_id, COALESCE(l.subcategory_id, ''), "
-                + "l.meetup_spot, l.item_condition, u.name, COALESCE(u.department, ''))) LIKE ? ESCAPE '\\\\'"
-        );
-        params.add("%" + escapeLikeTerm(term) + "%");
-      }
-    }
+    appendCommonSearchAndFilters(where, params, query);
 
     String countSql = "SELECT COUNT(*) FROM listings l INNER JOIN users u ON l.seller_id = u.id" + where;
     String orderBy = resolveOrderBy(query.sort());
@@ -348,6 +415,191 @@ public class ListingDao {
     }
   }
 
+  public UpdateOutcome updateApprovedPriceOnlyConditional(
+      long listingId,
+      long sellerId,
+      int expectedVersion,
+      BigDecimal nextPrice,
+      BigDecimal nextOriginalPrice
+  ) throws SQLException {
+    String updateSql = """
+        UPDATE listings
+        SET price = ?, original_price = ?, version = version + 1
+        WHERE id = ? AND seller_id = ? AND version = ?
+          AND status IN ('approved', 'sold') AND deleted_at IS NULL
+        """;
+    try (Connection conn = dbManager.openConnection()) {
+      int updated;
+      try (PreparedStatement stmt = conn.prepareStatement(updateSql)) {
+        stmt.setBigDecimal(1, nextPrice);
+        if (nextOriginalPrice == null) {
+          stmt.setNull(2, Types.DECIMAL);
+        } else {
+          stmt.setBigDecimal(2, nextOriginalPrice);
+        }
+        stmt.setLong(3, listingId);
+        stmt.setLong(4, sellerId);
+        stmt.setInt(5, expectedVersion);
+        updated = stmt.executeUpdate();
+      }
+      if (updated == 1) {
+        return new UpdateOutcome(MutationStatus.SUCCESS, findByIdWithConnection(conn, listingId, true).orElse(null));
+      }
+      Optional<RowMeta> metaOpt = inspectRowMeta(conn, listingId);
+      if (metaOpt.isEmpty() || metaOpt.get().deletedAt() != null) {
+        return new UpdateOutcome(MutationStatus.NOT_FOUND, null);
+      }
+      if (metaOpt.get().sellerId() != sellerId) {
+        return new UpdateOutcome(MutationStatus.FORBIDDEN, null);
+      }
+      if (!"approved".equals(metaOpt.get().status()) && !"sold".equals(metaOpt.get().status())) {
+        return new UpdateOutcome(MutationStatus.MODERATION_REQUIRED, null);
+      }
+      return new UpdateOutcome(MutationStatus.STALE_VERSION, null);
+    }
+  }
+
+  public UpdateOutcome transitionOwnerAvailabilityConditional(
+      long listingId,
+      long sellerId,
+      int expectedVersion,
+      String fromStatus,
+      String toStatus,
+      boolean requirePriorApproval
+  ) throws SQLException {
+    String sql = """
+        UPDATE listings
+        SET status = ?, version = version + 1
+        WHERE id = ? AND seller_id = ? AND version = ?
+          AND status = ? AND deleted_at IS NULL AND removal_reason IS NULL
+        """ + (requirePriorApproval ? " AND last_approved_at IS NOT NULL" : "");
+
+    try (Connection conn = dbManager.openConnection()) {
+      int updated;
+      try (PreparedStatement stmt = conn.prepareStatement(sql)) {
+        stmt.setString(1, toStatus);
+        stmt.setLong(2, listingId);
+        stmt.setLong(3, sellerId);
+        stmt.setInt(4, expectedVersion);
+        stmt.setString(5, fromStatus);
+        updated = stmt.executeUpdate();
+      }
+      if (updated == 1) {
+        return new UpdateOutcome(MutationStatus.SUCCESS, findByIdWithConnection(conn, listingId, true).orElse(null));
+      }
+      Optional<RowMeta> metaOpt = inspectRowMeta(conn, listingId);
+      if (metaOpt.isEmpty() || metaOpt.get().deletedAt() != null) {
+        return new UpdateOutcome(MutationStatus.NOT_FOUND, null);
+      }
+      if (metaOpt.get().sellerId() != sellerId) {
+        return new UpdateOutcome(MutationStatus.FORBIDDEN, null);
+      }
+      if (!fromStatus.equals(metaOpt.get().status())) {
+        return new UpdateOutcome(MutationStatus.MODERATION_REQUIRED, null);
+      }
+      return new UpdateOutcome(MutationStatus.STALE_VERSION, null);
+    }
+  }
+
+  public ResubmitOutcome resubmitRejectedListing(
+      long listingId,
+      long sellerId,
+      int expectedVersion,
+      ValidatedListingInput input,
+      List<StagedPhoto> replacementPhotos
+  ) throws SQLException {
+    String updateSql = """
+        UPDATE listings
+        SET title = ?, description = ?, category_id = ?, subcategory_id = ?,
+            item_condition = ?, price = ?, original_price = ?, meetup_spot = ?,
+            has_notes = ?, status = 'pending', rejection_reason = NULL, version = version + 1
+        WHERE id = ? AND seller_id = ? AND version = ?
+          AND status = 'rejected' AND deleted_at IS NULL AND removal_reason IS NULL
+        """;
+    try (Connection conn = dbManager.openConnection()) {
+      boolean prevAutoCommit = conn.getAutoCommit();
+      conn.setAutoCommit(false);
+      try {
+        ListingRecord existing = findByIdForUpdate(conn, listingId).orElse(null);
+        if (existing == null || existing.deletedAt() != null) {
+          conn.rollback();
+          return new ResubmitOutcome(MutationStatus.NOT_FOUND, null, List.of());
+        }
+        if (existing.sellerId() != sellerId) {
+          conn.rollback();
+          return new ResubmitOutcome(MutationStatus.FORBIDDEN, null, List.of());
+        }
+        if (!"rejected".equals(existing.status())) {
+          conn.rollback();
+          return new ResubmitOutcome(MutationStatus.MODERATION_REQUIRED, null, List.of());
+        }
+        if (existing.version() != expectedVersion) {
+          conn.rollback();
+          return new ResubmitOutcome(MutationStatus.STALE_VERSION, null, List.of());
+        }
+
+        List<String> oldKeys = new ArrayList<>();
+        if (replacementPhotos != null && !replacementPhotos.isEmpty()) {
+          for (ListingPhotoRecord oldPhoto : existing.photos()) {
+            oldKeys.add(oldPhoto.storageKey());
+            if (oldPhoto.thumbnailStorageKey() != null) {
+              oldKeys.add(oldPhoto.thumbnailStorageKey());
+            }
+          }
+          try (PreparedStatement delPhotos = conn.prepareStatement("DELETE FROM listing_photos WHERE listing_id = ?")) {
+            delPhotos.setLong(1, listingId);
+            delPhotos.executeUpdate();
+          }
+          insertPhotosBatch(conn, listingId, replacementPhotos);
+        }
+
+        try (PreparedStatement stmt = conn.prepareStatement(updateSql)) {
+          stmt.setString(1, input.title());
+          stmt.setString(2, input.description());
+          stmt.setString(3, input.categoryId());
+          if (input.subcategoryId() == null) {
+            stmt.setNull(4, Types.VARCHAR);
+          } else {
+            stmt.setString(4, input.subcategoryId());
+          }
+          stmt.setString(5, input.condition());
+          stmt.setBigDecimal(6, input.price());
+          if (input.originalPrice() == null) {
+            stmt.setNull(7, Types.DECIMAL);
+          } else {
+            stmt.setBigDecimal(7, input.originalPrice());
+          }
+          stmt.setString(8, input.meetupSpot());
+          stmt.setBoolean(9, input.hasNotes());
+          stmt.setLong(10, listingId);
+          stmt.setLong(11, sellerId);
+          stmt.setInt(12, expectedVersion);
+          if (stmt.executeUpdate() != 1) {
+            conn.rollback();
+            return new ResubmitOutcome(MutationStatus.STALE_VERSION, null, List.of());
+          }
+        }
+
+        ListingRecord refreshed = findByIdWithConnection(conn, listingId, true).orElse(null);
+        conn.commit();
+        return new ResubmitOutcome(MutationStatus.SUCCESS, refreshed, oldKeys);
+      } catch (SQLException | RuntimeException ex) {
+        try {
+          conn.rollback();
+        } catch (SQLException rollbackEx) {
+          ex.addSuppressed(rollbackEx);
+        }
+        throw ex;
+      } finally {
+        try {
+          conn.setAutoCommit(prevAutoCommit);
+        } catch (SQLException ignored) {
+          // ignore
+        }
+      }
+    }
+  }
+
   public DeleteOutcome softDeleteListing(
       long listingId,
       long actorUserId,
@@ -355,33 +607,58 @@ public class ListingDao {
       Integer expectedVersion
   ) throws SQLException {
     try (Connection conn = dbManager.openConnection()) {
-      Optional<RowMeta> metaOpt = inspectRowMeta(conn, listingId);
-      if (metaOpt.isEmpty() || metaOpt.get().deletedAt() != null) {
-        return new DeleteOutcome(MutationStatus.NOT_FOUND, null, null);
-      }
-      RowMeta meta = metaOpt.get();
-      if (!isAdmin && meta.sellerId() != actorUserId) {
-        return new DeleteOutcome(MutationStatus.FORBIDDEN, null, null);
-      }
-      if (expectedVersion != null && meta.version() != expectedVersion) {
-        return new DeleteOutcome(MutationStatus.STALE_VERSION, null, null);
-      }
+      boolean prevAutoCommit = conn.getAutoCommit();
+      conn.setAutoCommit(false);
+      try {
+        Optional<RowMeta> metaOpt = inspectRowMetaForUpdate(conn, listingId);
+        if (metaOpt.isEmpty() || metaOpt.get().deletedAt() != null) {
+          conn.rollback();
+          return new DeleteOutcome(MutationStatus.NOT_FOUND, null, null, List.of());
+        }
+        RowMeta meta = metaOpt.get();
+        if (!isAdmin && meta.sellerId() != actorUserId) {
+          conn.rollback();
+          return new DeleteOutcome(MutationStatus.FORBIDDEN, null, null, List.of());
+        }
+        if (expectedVersion != null && meta.version() != expectedVersion) {
+          conn.rollback();
+          return new DeleteOutcome(MutationStatus.STALE_VERSION, null, null, List.of());
+        }
 
-      int targetVersion = expectedVersion != null ? expectedVersion : meta.version();
-      String deleteSql = """
-          UPDATE listings
-          SET deleted_at = CURRENT_TIMESTAMP, version = version + 1
-          WHERE id = ? AND version = ? AND deleted_at IS NULL
-          """;
-      try (PreparedStatement stmt = conn.prepareStatement(deleteSql)) {
-        stmt.setLong(1, listingId);
-        stmt.setInt(2, targetVersion);
-        int updated = stmt.executeUpdate();
-        if (updated == 1) {
-          return new DeleteOutcome(MutationStatus.SUCCESS, listingId, targetVersion + 1);
+        int targetVersion = expectedVersion != null ? expectedVersion : meta.version();
+        String deleteSql = """
+            UPDATE listings
+            SET deleted_at = CURRENT_TIMESTAMP, version = version + 1
+            WHERE id = ? AND version = ? AND deleted_at IS NULL
+            """;
+        int updated;
+        try (PreparedStatement stmt = conn.prepareStatement(deleteSql)) {
+          stmt.setLong(1, listingId);
+          stmt.setInt(2, targetVersion);
+          updated = stmt.executeUpdate();
+        }
+        if (updated != 1) {
+          conn.rollback();
+          return new DeleteOutcome(MutationStatus.STALE_VERSION, null, null, List.of());
+        }
+
+        List<String> pendingKeysToClean = invalidateActivePendingEdits(conn, listingId, "Listing was soft-deleted.");
+        conn.commit();
+        return new DeleteOutcome(MutationStatus.SUCCESS, listingId, targetVersion + 1, pendingKeysToClean);
+      } catch (SQLException | RuntimeException ex) {
+        try {
+          conn.rollback();
+        } catch (SQLException rollbackEx) {
+          ex.addSuppressed(rollbackEx);
+        }
+        throw ex;
+      } finally {
+        try {
+          conn.setAutoCommit(prevAutoCommit);
+        } catch (SQLException ignored) {
+          // ignore
         }
       }
-      return new DeleteOutcome(MutationStatus.STALE_VERSION, null, null);
     }
   }
 
@@ -413,7 +690,29 @@ public class ListingDao {
   }
 
   private Optional<ListingRecord> findByIdWithConnection(Connection conn, long listingId) throws SQLException {
+    return findByIdWithConnection(conn, listingId, true);
+  }
+
+  static Optional<ListingRecord> findByIdWithConnection(
+      Connection conn,
+      long listingId,
+      boolean includePendingEdits
+  ) throws SQLException {
     String sql = BASE_LISTING_SELECT + " WHERE l.id = ? AND l.deleted_at IS NULL LIMIT 1";
+    try (PreparedStatement stmt = conn.prepareStatement(sql)) {
+      stmt.setLong(1, listingId);
+      try (ResultSet rs = stmt.executeQuery()) {
+        if (!rs.next()) {
+          return Optional.empty();
+        }
+        List<ListingRecord> hydrated = hydratePhotosAndPendingEdits(conn, List.of(mapListingRow(rs)), includePendingEdits);
+        return hydrated.isEmpty() ? Optional.empty() : Optional.of(hydrated.get(0));
+      }
+    }
+  }
+
+  static Optional<ListingRecord> findByIdForUpdate(Connection conn, long listingId) throws SQLException {
+    String sql = BASE_LISTING_SELECT + " WHERE l.id = ? LIMIT 1 FOR UPDATE";
     try (PreparedStatement stmt = conn.prepareStatement(sql)) {
       stmt.setLong(1, listingId);
       try (ResultSet rs = stmt.executeQuery()) {
@@ -427,20 +726,100 @@ public class ListingDao {
     }
   }
 
+  static void insertPhotosBatch(Connection conn, long listingId, List<StagedPhoto> stagedPhotos) throws SQLException {
+    String insertPhotoSql = """
+        INSERT INTO listing_photos (
+          listing_id, storage_key, thumbnail_storage_key, mime_type,
+          file_size, width, height, display_order
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        """;
+    try (PreparedStatement photoStmt = conn.prepareStatement(insertPhotoSql)) {
+      for (StagedPhoto photo : stagedPhotos) {
+        photoStmt.setLong(1, listingId);
+        photoStmt.setString(2, photo.storageKey());
+        if (photo.thumbnailStorageKey() == null) {
+          photoStmt.setNull(3, Types.VARCHAR);
+        } else {
+          photoStmt.setString(3, photo.thumbnailStorageKey());
+        }
+        photoStmt.setString(4, photo.mimeType());
+        photoStmt.setInt(5, photo.fileSize());
+        if (photo.width() == null) {
+          photoStmt.setNull(6, Types.INTEGER);
+        } else {
+          photoStmt.setInt(6, photo.width());
+        }
+        if (photo.height() == null) {
+          photoStmt.setNull(7, Types.INTEGER);
+        } else {
+          photoStmt.setInt(7, photo.height());
+        }
+        photoStmt.setInt(8, photo.displayOrder());
+        photoStmt.addBatch();
+      }
+      photoStmt.executeBatch();
+    }
+  }
+
+  static List<String> invalidateActivePendingEdits(Connection conn, long listingId, String reason) throws SQLException {
+    List<String> keysToClean = new ArrayList<>();
+    String findPendingPhotos = """
+        SELECT pep.storage_key, pep.thumbnail_storage_key
+        FROM listing_pending_edit_photos pep
+        INNER JOIN listing_pending_edits pe ON pep.pending_edit_id = pe.id
+        WHERE pe.listing_id = ? AND pe.review_status = 'pending'
+        """;
+    try (PreparedStatement stmt = conn.prepareStatement(findPendingPhotos)) {
+      stmt.setLong(1, listingId);
+      try (ResultSet rs = stmt.executeQuery()) {
+        while (rs.next()) {
+          String sk = rs.getString("storage_key");
+          String tk = rs.getString("thumbnail_storage_key");
+          if (sk != null && sk.startsWith("pending/")) keysToClean.add(sk);
+          if (tk != null && tk.startsWith("pending/")) keysToClean.add(tk);
+        }
+      }
+    }
+    String invalidateSql = """
+        UPDATE listing_pending_edits
+        SET review_status = 'invalidated', review_reason = ?, reviewed_at = CURRENT_TIMESTAMP
+        WHERE listing_id = ? AND review_status = 'pending'
+        """;
+    try (PreparedStatement stmt = conn.prepareStatement(invalidateSql)) {
+      stmt.setString(1, reason);
+      stmt.setLong(2, listingId);
+      stmt.executeUpdate();
+    }
+    return keysToClean;
+  }
+
   private List<ListingRecord> hydratePhotos(Connection conn, List<ListingRecord> rows) throws SQLException {
+    return hydratePhotosAndPendingEdits(conn, rows, false);
+  }
+
+  static List<ListingRecord> hydratePhotosAndPendingEdits(
+      Connection conn,
+      List<ListingRecord> rows,
+      boolean includePendingEdits
+  ) throws SQLException {
     if (rows.isEmpty()) {
       return List.of();
     }
     List<Long> ids = rows.stream().map(ListingRecord::id).toList();
     Map<Long, List<ListingPhotoRecord>> byListing = loadPhotosByListingIds(conn, ids);
+    Map<Long, PendingEditRecord> pendingByListing = includePendingEdits
+        ? loadActivePendingEditsByListingIds(conn, ids)
+        : Map.of();
     List<ListingRecord> hydrated = new ArrayList<>(rows.size());
     for (ListingRecord row : rows) {
-      hydrated.add(row.withPhotos(byListing.getOrDefault(row.id(), List.of())));
+      ListingRecord withPhotos = row.withPhotos(byListing.getOrDefault(row.id(), List.of()));
+      hydrated.add(withPhotos.withPendingEdit(pendingByListing.get(row.id())));
     }
     return hydrated;
   }
 
-  private Map<Long, List<ListingPhotoRecord>> loadPhotosByListingIds(Connection conn, List<Long> listingIds)
+  static Map<Long, List<ListingPhotoRecord>> loadPhotosByListingIds(Connection conn, List<Long> listingIds)
       throws SQLException {
     if (listingIds == null || listingIds.isEmpty()) {
       return Map.of();
@@ -465,10 +844,122 @@ public class ListingDao {
     return grouped;
   }
 
+  static Map<Long, PendingEditRecord> loadActivePendingEditsByListingIds(Connection conn, List<Long> listingIds)
+      throws SQLException {
+    if (listingIds == null || listingIds.isEmpty()) {
+      return Map.of();
+    }
+    String placeholders = String.join(", ", Collections.nCopies(listingIds.size(), "?"));
+    String sql = """
+        SELECT id, listing_id, proposal_version, base_listing_version,
+               title, description, category_id, subcategory_id, item_condition,
+               meetup_spot, has_notes, photos_changed, review_status, review_reason,
+               reviewed_by, reviewed_at, created_at, updated_at
+        FROM listing_pending_edits
+        WHERE listing_id IN (%s) AND review_status = 'pending'
+        """.formatted(placeholders);
+    Map<Long, PendingEditRecord> editsByListing = new LinkedHashMap<>();
+    List<Long> editIds = new ArrayList<>();
+    try (PreparedStatement stmt = conn.prepareStatement(sql)) {
+      for (int i = 0; i < listingIds.size(); i++) {
+        stmt.setLong(i + 1, listingIds.get(i));
+      }
+      try (ResultSet rs = stmt.executeQuery()) {
+        while (rs.next()) {
+          PendingEditRecord edit = mapPendingEditRow(rs);
+          editsByListing.put(edit.listingId(), edit);
+          editIds.add(edit.id());
+        }
+      }
+    }
+    if (editIds.isEmpty()) {
+      return editsByListing;
+    }
+    String editPlaceholders = String.join(", ", Collections.nCopies(editIds.size(), "?"));
+    String photoSql = """
+        SELECT pep.id, pep.pending_edit_id, pe.listing_id, pep.source_photo_id,
+               pep.storage_key, pep.thumbnail_storage_key, pep.mime_type, pep.file_size,
+               pep.width, pep.height, pep.display_order, pep.created_at
+        FROM listing_pending_edit_photos pep
+        INNER JOIN listing_pending_edits pe ON pep.pending_edit_id = pe.id
+        WHERE pep.pending_edit_id IN (%s)
+        ORDER BY pep.pending_edit_id ASC, pep.display_order ASC, pep.id ASC
+        """.formatted(editPlaceholders);
+    Map<Long, List<PendingEditPhotoRecord>> photosByEdit = new LinkedHashMap<>();
+    try (PreparedStatement stmt = conn.prepareStatement(photoSql)) {
+      for (int i = 0; i < editIds.size(); i++) {
+        stmt.setLong(i + 1, editIds.get(i));
+      }
+      try (ResultSet rs = stmt.executeQuery()) {
+        while (rs.next()) {
+          PendingEditPhotoRecord p = mapPendingEditPhotoRow(rs);
+          photosByEdit.computeIfAbsent(p.pendingEditId(), ignored -> new ArrayList<>()).add(p);
+        }
+      }
+    }
+    Map<Long, PendingEditRecord> hydrated = new LinkedHashMap<>();
+    for (Map.Entry<Long, PendingEditRecord> entry : editsByListing.entrySet()) {
+      PendingEditRecord pe = entry.getValue();
+      hydrated.put(entry.getKey(), pe.withPhotos(photosByEdit.getOrDefault(pe.id(), List.of())));
+    }
+    return hydrated;
+  }
+
+  private static void appendCommonSearchAndFilters(StringBuilder where, List<Object> params, ListingQuery query) {
+    if (query.categoryId() != null) {
+      where.append(" AND l.category_id = ?");
+      params.add(query.categoryId());
+    }
+    if (query.minPrice() != null) {
+      where.append(" AND l.price >= ?");
+      params.add(query.minPrice());
+    }
+    if (query.maxPrice() != null) {
+      where.append(" AND l.price <= ?");
+      params.add(query.maxPrice());
+    }
+    if (query.meetupSpot() != null && !query.meetupSpot().isBlank()) {
+      where.append(" AND LOWER(l.meetup_spot) = LOWER(?)");
+      params.add(query.meetupSpot());
+    }
+    if (query.conditions() != null && !query.conditions().isEmpty()) {
+      String placeholders = String.join(", ", Collections.nCopies(query.conditions().size(), "?"));
+      where.append(" AND l.item_condition IN (").append(placeholders).append(")");
+      params.addAll(query.conditions());
+    }
+    if (query.searchTerms() != null && !query.searchTerms().isEmpty()) {
+      for (String term : query.searchTerms()) {
+        where.append(
+            " AND LOWER(CONCAT_WS(' ', l.title, l.description, l.category_id, COALESCE(l.subcategory_id, ''), "
+                + "l.meetup_spot, l.item_condition, u.name, COALESCE(u.department, ''))) LIKE ? ESCAPE '\\\\'"
+        );
+        params.add("%" + escapeLikeTerm(term) + "%");
+      }
+    }
+  }
+
   private record RowMeta(long sellerId, String status, int version, Instant deletedAt) {}
 
   private Optional<RowMeta> inspectRowMeta(Connection conn, long listingId) throws SQLException {
     String sql = "SELECT seller_id, status, version, deleted_at FROM listings WHERE id = ? LIMIT 1";
+    try (PreparedStatement stmt = conn.prepareStatement(sql)) {
+      stmt.setLong(1, listingId);
+      try (ResultSet rs = stmt.executeQuery()) {
+        if (!rs.next()) {
+          return Optional.empty();
+        }
+        return Optional.of(new RowMeta(
+            rs.getLong("seller_id"),
+            rs.getString("status"),
+            rs.getInt("version"),
+            toInstant(rs.getTimestamp("deleted_at"))
+        ));
+      }
+    }
+  }
+
+  private Optional<RowMeta> inspectRowMetaForUpdate(Connection conn, long listingId) throws SQLException {
+    String sql = "SELECT seller_id, status, version, deleted_at FROM listings WHERE id = ? LIMIT 1 FOR UPDATE";
     try (PreparedStatement stmt = conn.prepareStatement(sql)) {
       stmt.setLong(1, listingId);
       try (ResultSet rs = stmt.executeQuery()) {
@@ -516,7 +1007,7 @@ public class ListingDao {
     return idx;
   }
 
-  private static ListingRecord mapListingRow(ResultSet rs) throws SQLException {
+  static ListingRecord mapListingRow(ResultSet rs) throws SQLException {
     return new ListingRecord(
         rs.getLong("id"),
         rs.getLong("seller_id"),
@@ -536,7 +1027,61 @@ public class ListingDao {
         toInstant(rs.getTimestamp("created_at")),
         toInstant(rs.getTimestamp("updated_at")),
         toInstant(rs.getTimestamp("deleted_at")),
+        toInstant(rs.getTimestamp("last_approved_at")),
+        rs.getString("rejection_reason"),
+        rs.getString("removal_reason"),
+        List.of(),
+        null
+    );
+  }
+
+  static PendingEditRecord mapPendingEditRow(ResultSet rs) throws SQLException {
+    Boolean hasNotes = rs.getObject("has_notes") == null ? null : rs.getBoolean("has_notes");
+    long revByVal = rs.getLong("reviewed_by");
+    Long reviewedBy = rs.wasNull() ? null : revByVal;
+    return new PendingEditRecord(
+        rs.getLong("id"),
+        rs.getLong("listing_id"),
+        rs.getInt("proposal_version"),
+        rs.getInt("base_listing_version"),
+        rs.getString("title"),
+        rs.getString("description"),
+        rs.getString("category_id"),
+        rs.getString("subcategory_id"),
+        rs.getString("item_condition"),
+        rs.getString("meetup_spot"),
+        hasNotes,
+        rs.getBoolean("photos_changed"),
+        rs.getString("review_status"),
+        rs.getString("review_reason"),
+        reviewedBy,
+        toInstant(rs.getTimestamp("reviewed_at")),
+        toInstant(rs.getTimestamp("created_at")),
+        toInstant(rs.getTimestamp("updated_at")),
         List.of()
+    );
+  }
+
+  static PendingEditPhotoRecord mapPendingEditPhotoRow(ResultSet rs) throws SQLException {
+    long srcPhotoVal = rs.getLong("source_photo_id");
+    Long sourcePhotoId = rs.wasNull() ? null : srcPhotoVal;
+    int widthVal = rs.getInt("width");
+    Integer width = rs.wasNull() ? null : widthVal;
+    int heightVal = rs.getInt("height");
+    Integer height = rs.wasNull() ? null : heightVal;
+    return new PendingEditPhotoRecord(
+        rs.getLong("id"),
+        rs.getLong("pending_edit_id"),
+        rs.getLong("listing_id"),
+        sourcePhotoId,
+        rs.getString("storage_key"),
+        rs.getString("thumbnail_storage_key"),
+        rs.getString("mime_type"),
+        rs.getInt("file_size"),
+        width,
+        height,
+        rs.getInt("display_order"),
+        toInstant(rs.getTimestamp("created_at"))
     );
   }
 

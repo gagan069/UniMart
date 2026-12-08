@@ -143,10 +143,10 @@ public final class ListingValidator {
     }
 
     BigDecimal stripped = parsed.stripTrailingZeros();
-    if (stripped.scale() > 2) {
-      throw ApiException.badRequest(errorCode, fieldName + " supports at most 2 decimal places.");
+    if (stripped.scale() > 0) {
+      throw ApiException.badRequest(errorCode, fieldName + " must be a whole rupee amount (fractional paise are not supported).");
     }
-    return parsed;
+    return stripped.setScale(0);
   }
 
   public static BigDecimal validateSellPrice(Object rawPrice) {
@@ -315,6 +315,20 @@ public final class ListingValidator {
     } catch (NumberFormatException ex) {
       throw ApiException.badRequest(code, message);
     }
+  }
+
+  public static String validateModerationReason(String rawReason, String fieldLabel) {
+    if (rawReason == null || rawReason.isBlank()) {
+      throw ApiException.badRequest("INVALID_REASON", fieldLabel + " is required.");
+    }
+    String cleaned = rawReason.trim().replaceAll("\\s+", " ");
+    if (cleaned.length() < 5 || cleaned.length() > 500) {
+      throw ApiException.badRequest("INVALID_REASON", fieldLabel + " must be between 5 and 500 characters.");
+    }
+    if (!CONTAINS_LETTER.matcher(cleaned).matches()) {
+      throw ApiException.badRequest("INVALID_REASON", fieldLabel + " must contain readable text.");
+    }
+    return cleaned;
   }
 
   private static BigDecimal parseFilterPrice(String raw, String paramName) {

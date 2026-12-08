@@ -5,6 +5,7 @@ import com.unimart.dao.ListingDao.DeleteOutcome;
 import com.unimart.dao.ListingDao.MutationStatus;
 import com.unimart.dao.ListingDao.PhotoLookupResult;
 import com.unimart.dao.ListingDao.PublicListingsPage;
+import com.unimart.dao.ListingDao.ResubmitOutcome;
 import com.unimart.dao.ListingDao.TransactionHook;
 import com.unimart.dao.ListingDao.UpdateOutcome;
 import com.unimart.http.ApiException;
@@ -18,6 +19,7 @@ import com.unimart.model.ListingQuery;
 import com.unimart.model.ListingRecord;
 
 import java.io.IOException;
+import java.math.BigDecimal;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.SQLException;
@@ -58,6 +60,22 @@ public class ListingService {
       boolean clearOriginalPrice,
       String meetupSpot,
       Boolean hasNotes
+  ) {}
+
+  public record ResubmitListingCommand(
+      Integer version,
+      String title,
+      String description,
+      String categoryId,
+      String subcategoryId,
+      boolean clearSubcategory,
+      String condition,
+      Object price,
+      Object originalPrice,
+      boolean clearOriginalPrice,
+      String meetupSpot,
+      Boolean hasNotes,
+      List<PhotoUploadInput> replacementPhotos
   ) {}
 
   public record PhotoBinaryResponse(
@@ -192,17 +210,54 @@ public class ListingService {
     if (existing.sellerId() != actor.id()) {
       throw ApiException.forbidden("LISTING_OWNERSHIP_REQUIRED", "Only the listing owner can edit this listing.");
     }
-    if ("approved".equals(existing.status()) || "sold".equals(existing.status())) {
-      throw ApiException.conflict(
-          "MODERATION_REQUIRED_FOR_EDIT",
-          "Editing approved or sold listings requires M4.2 moderation approval."
-      );
-    }
     if (existing.version() != command.version()) {
       throw ApiException.conflict(
           "STALE_LISTING_VERSION",
           "Listing was modified elsewhere (expected version " + existing.version() + "). Refresh and try again."
       );
+    }
+
+    if ("approved".equals(existing.status()) || "sold".equals(existing.status())) {
+      boolean hasContentFields = command.title() != null || command.description() != null
+          || command.categoryId() != null || command.subcategoryId() != null
+          || command.condition() != null || command.meetupSpot() != null || command.hasNotes() != null;
+      boolean hasPriceFields = command.price() != null || command.originalPrice() != null || command.clearOriginalPrice();
+      if (hasContentFields || !hasPriceFields) {
+        throw ApiException.conflict(
+            "MODERATION_REQUIRED_FOR_EDIT",
+            "Non-price edits to approved or sold listings must be submitted via /pending-edit."
+        );
+      }
+
+      BigDecimal nextPrice = command.price() != null
+          ? ListingValidator.validateSellPrice(command.price())
+          : existing.price();
+      Object rawOrig = command.clearOriginalPrice()
+          ? null
+          : (command.originalPrice() != null ? command.originalPrice() : existing.originalPrice());
+      BigDecimal nextOrig = ListingValidator.validateOriginalPrice(rawOrig, nextPrice);
+
+      try {
+        UpdateOutcome outcome = listingDao.updateApprovedPriceOnlyConditional(
+            listingId, actor.id(), command.version(), nextPrice, nextOrig
+        );
+        return switch (outcome.status()) {
+          case SUCCESS -> outcome.listing();
+          case NOT_FOUND -> throw new ApiException(404, "Not Found", "LISTING_NOT_FOUND", "Listing not found.");
+          case FORBIDDEN -> throw ApiException.forbidden("LISTING_OWNERSHIP_REQUIRED", "Only the listing owner can edit this listing.");
+          case MODERATION_REQUIRED -> throw ApiException.conflict(
+              "MODERATION_REQUIRED_FOR_EDIT",
+              "Editing this listing requires moderation review."
+          );
+          case STALE_VERSION -> throw ApiException.conflict(
+              "STALE_LISTING_VERSION",
+              "Listing was modified concurrently. Refresh before saving changes."
+          );
+        };
+      } catch (SQLException ex) {
+        System.err.println("[LISTINGS] Price update failed: SQLState=" + ex.getSQLState());
+        throw ApiException.serviceUnavailable("DATABASE_UNAVAILABLE", "Marketplace database is temporarily unavailable.");
+      }
     }
 
     String nextCategory = command.categoryId() != null ? command.categoryId() : existing.categoryId();
@@ -252,15 +307,156 @@ public class ListingService {
     }
   }
 
+  public ListingRecord markAsSold(long listingId, AuthUser actor, Integer expectedVersion) {
+    Objects.requireNonNull(actor, "Authenticated user is required");
+    if (expectedVersion == null || expectedVersion < 1) {
+      throw ApiException.badRequest("INVALID_VERSION", "A valid positive integer listing version is required.");
+    }
+    try {
+      ListingRecord existing = listingDao.findById(listingId)
+          .orElseThrow(() -> new ApiException(404, "Not Found", "LISTING_NOT_FOUND", "Listing not found."));
+      ListingLifecyclePolicy.requireVerifiedOwner(existing, actor);
+      ListingLifecyclePolicy.requireEligibleForSold(existing, expectedVersion);
+
+      UpdateOutcome outcome = listingDao.transitionOwnerAvailabilityConditional(
+          listingId, actor.id(), expectedVersion, "approved", "sold", false
+      );
+      return unwrapAvailabilityOutcome(outcome);
+    } catch (SQLException ex) {
+      System.err.println("[LISTINGS] Mark sold failed: SQLState=" + ex.getSQLState());
+      throw ApiException.serviceUnavailable("DATABASE_UNAVAILABLE", "Marketplace database is temporarily unavailable.");
+    }
+  }
+
+  public ListingRecord relistSoldListing(long listingId, AuthUser actor, Integer expectedVersion) {
+    Objects.requireNonNull(actor, "Authenticated user is required");
+    if (expectedVersion == null || expectedVersion < 1) {
+      throw ApiException.badRequest("INVALID_VERSION", "A valid positive integer listing version is required.");
+    }
+    try {
+      ListingRecord existing = listingDao.findById(listingId)
+          .orElseThrow(() -> new ApiException(404, "Not Found", "LISTING_NOT_FOUND", "Listing not found."));
+      ListingLifecyclePolicy.requireVerifiedOwner(existing, actor);
+      ListingLifecyclePolicy.requireEligibleForRelist(existing, expectedVersion);
+
+      UpdateOutcome outcome = listingDao.transitionOwnerAvailabilityConditional(
+          listingId, actor.id(), expectedVersion, "sold", "approved", true
+      );
+      return unwrapAvailabilityOutcome(outcome);
+    } catch (SQLException ex) {
+      System.err.println("[LISTINGS] Relist failed: SQLState=" + ex.getSQLState());
+      throw ApiException.serviceUnavailable("DATABASE_UNAVAILABLE", "Marketplace database is temporarily unavailable.");
+    }
+  }
+
+  public ListingRecord resubmitRejectedListing(long listingId, AuthUser actor, ResubmitListingCommand command) {
+    Objects.requireNonNull(actor, "Authenticated user is required");
+    if (command == null || command.version() == null || command.version() < 1) {
+      throw ApiException.badRequest("INVALID_VERSION", "A valid positive integer listing version is required.");
+    }
+
+    ListingRecord existing;
+    try {
+      existing = listingDao.findById(listingId)
+          .orElseThrow(() -> new ApiException(404, "Not Found", "LISTING_NOT_FOUND", "Listing not found."));
+    } catch (SQLException ex) {
+      System.err.println("[LISTINGS] Resubmit lookup failed: SQLState=" + ex.getSQLState());
+      throw ApiException.serviceUnavailable("DATABASE_UNAVAILABLE", "Marketplace database is temporarily unavailable.");
+    }
+
+    ListingLifecyclePolicy.requireVerifiedOwner(existing, actor);
+    ListingLifecyclePolicy.requireEligibleForResubmit(existing, command.version());
+
+    String nextCategory = command.categoryId() != null ? command.categoryId() : existing.categoryId();
+    String nextSubcategory;
+    if (command.clearSubcategory()) {
+      nextSubcategory = null;
+    } else if (command.subcategoryId() != null) {
+      nextSubcategory = command.subcategoryId().isBlank() ? null : command.subcategoryId();
+    } else if (command.categoryId() != null && !command.categoryId().equalsIgnoreCase(existing.categoryId())) {
+      nextSubcategory = null;
+    } else {
+      nextSubcategory = existing.subcategoryId();
+    }
+
+    Object nextOriginalPrice = command.clearOriginalPrice()
+        ? null
+        : (command.originalPrice() != null ? command.originalPrice() : existing.originalPrice());
+
+    ValidatedListingInput validated = ListingValidator.validateFullListingInput(
+        command.title() != null ? command.title() : existing.title(),
+        command.description() != null ? command.description() : existing.description(),
+        nextCategory,
+        nextSubcategory,
+        command.condition() != null ? command.condition() : existing.condition(),
+        command.price() != null ? command.price() : existing.price(),
+        nextOriginalPrice,
+        command.meetupSpot() != null ? command.meetupSpot() : existing.meetupSpot(),
+        command.hasNotes() != null ? command.hasNotes() : existing.hasNotes()
+    );
+
+    StagedPhotoBatch stagedReplacement = null;
+    if (command.replacementPhotos() != null && !command.replacementPhotos().isEmpty()) {
+      try {
+        stagedReplacement = photoStorage.stagePhotos(command.replacementPhotos());
+      } catch (ApiException ex) {
+        throw ex;
+      } catch (IOException ex) {
+        System.err.println("[UPLOAD] Resubmit photo staging failed: " + ex.getClass().getSimpleName());
+        throw ApiException.serviceUnavailable("STORAGE_UNAVAILABLE", "Failed to store replacement photos.");
+      }
+    }
+
+    try {
+      ResubmitOutcome outcome = listingDao.resubmitRejectedListing(
+          listingId,
+          actor.id(),
+          command.version(),
+          validated,
+          stagedReplacement == null ? null : stagedReplacement.photos()
+      );
+      return switch (outcome.status()) {
+        case SUCCESS -> {
+          photoStorage.deleteUnreferencedKeysQuietly(outcome.replacedLivePhotoKeys());
+          yield outcome.listing();
+        }
+        case NOT_FOUND -> {
+          if (stagedReplacement != null) stagedReplacement.cleanupAll();
+          throw new ApiException(404, "Not Found", "LISTING_NOT_FOUND", "Listing not found.");
+        }
+        case FORBIDDEN -> {
+          if (stagedReplacement != null) stagedReplacement.cleanupAll();
+          throw ApiException.forbidden("LISTING_OWNERSHIP_REQUIRED", "Only the listing owner can resubmit this listing.");
+        }
+        case MODERATION_REQUIRED -> {
+          if (stagedReplacement != null) stagedReplacement.cleanupAll();
+          throw ApiException.conflict("INVALID_STATUS_TRANSITION", "Only rejected listings can be resubmitted.");
+        }
+        case STALE_VERSION -> {
+          if (stagedReplacement != null) stagedReplacement.cleanupAll();
+          throw ApiException.conflict("STALE_LISTING_VERSION", "Listing version changed before resubmit completed.");
+        }
+      };
+    } catch (SQLException | RuntimeException ex) {
+      if (stagedReplacement != null) stagedReplacement.cleanupAll();
+      if (ex instanceof ApiException apiEx) throw apiEx;
+      System.err.println("[LISTINGS] Resubmit failed cleanly: " + ex.getClass().getSimpleName());
+      throw ApiException.serviceUnavailable("DATABASE_UNAVAILABLE", "Failed to resubmit listing.");
+    }
+  }
+
   public DeleteOutcome softDeleteListing(long listingId, AuthUser actor, Integer expectedVersion) {
     Objects.requireNonNull(actor, "Authenticated user is required");
     if (expectedVersion != null && expectedVersion < 1) {
       throw ApiException.badRequest("INVALID_VERSION", "version must be a positive integer.");
     }
     try {
-      DeleteOutcome outcome = listingDao.softDeleteListing(listingId, actor.id(), actor.isAdmin(), expectedVersion);
+      DeleteOutcome outcome = listingDao.softDeleteListing(listingId, actor.id(), false, expectedVersion);
       return switch (outcome.status()) {
-        case SUCCESS -> outcome;
+        case SUCCESS -> {
+          photoStorage.deleteUnreferencedKeysQuietly(outcome.unreferencedPendingKeys());
+          yield outcome;
+        }
         case NOT_FOUND -> throw new ApiException(404, "Not Found", "LISTING_NOT_FOUND", "Listing not found.");
         case FORBIDDEN -> throw ApiException.forbidden(
             "LISTING_OWNERSHIP_REQUIRED",
@@ -275,6 +471,16 @@ public class ListingService {
       System.err.println("[LISTINGS] Soft delete failed: SQLState=" + ex.getSQLState());
       throw ApiException.serviceUnavailable("DATABASE_UNAVAILABLE", "Marketplace database is temporarily unavailable.");
     }
+  }
+
+  private static ListingRecord unwrapAvailabilityOutcome(UpdateOutcome outcome) {
+    return switch (outcome.status()) {
+      case SUCCESS -> outcome.listing();
+      case NOT_FOUND -> throw new ApiException(404, "Not Found", "LISTING_NOT_FOUND", "Listing not found.");
+      case FORBIDDEN -> throw ApiException.forbidden("LISTING_OWNERSHIP_REQUIRED", "Only the listing owner can change availability.");
+      case MODERATION_REQUIRED -> throw ApiException.conflict("INVALID_STATUS_TRANSITION", "Listing status does not permit this transition.");
+      case STALE_VERSION -> throw ApiException.conflict("STALE_LISTING_VERSION", "Listing changed since last read. Refresh and retry.");
+    };
   }
 
   public PhotoBinaryResponse loadAuthorizedPhoto(

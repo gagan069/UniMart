@@ -10,8 +10,8 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Authoritative listing entity hydrated with seller display metadata and ordered photo metadata.
- * Excludes sensitive seller fields (email, student_id, password_hash) and local filesystem paths.
+ * Authoritative listing entity hydrated with seller display metadata, ordered photo metadata,
+ * and optional private moderation/pending-edit metadata (never leaked on public buyer queries).
  */
 public record ListingRecord(
     long id,
@@ -32,7 +32,11 @@ public record ListingRecord(
     Instant createdAt,
     Instant updatedAt,
     Instant deletedAt,
-    List<ListingPhotoRecord> photos
+    Instant lastApprovedAt,
+    String rejectionReason,
+    String removalReason,
+    List<ListingPhotoRecord> photos,
+    PendingEditRecord pendingEdit
 ) {
   public ListingRecord withPhotos(List<ListingPhotoRecord> resolvedPhotos) {
     return new ListingRecord(
@@ -54,7 +58,39 @@ public record ListingRecord(
         createdAt,
         updatedAt,
         deletedAt,
-        resolvedPhotos == null ? List.of() : List.copyOf(resolvedPhotos)
+        lastApprovedAt,
+        rejectionReason,
+        removalReason,
+        resolvedPhotos == null ? List.of() : List.copyOf(resolvedPhotos),
+        pendingEdit
+    );
+  }
+
+  public ListingRecord withPendingEdit(PendingEditRecord resolvedPendingEdit) {
+    return new ListingRecord(
+        id,
+        sellerId,
+        sellerName,
+        sellerDepartment,
+        title,
+        description,
+        categoryId,
+        subcategoryId,
+        condition,
+        price,
+        originalPrice,
+        meetupSpot,
+        hasNotes,
+        status,
+        version,
+        createdAt,
+        updatedAt,
+        deletedAt,
+        lastApprovedAt,
+        rejectionReason,
+        removalReason,
+        photos,
+        resolvedPendingEdit
     );
   }
 
@@ -104,6 +140,14 @@ public record ListingRecord(
     map.put("updated_at", updatedAt == null ? null : updatedAt.toString());
     if (includePrivateFields) {
       map.put("deleted_at", deletedAt == null ? null : deletedAt.toString());
+      map.put("last_approved_at", lastApprovedAt == null ? null : lastApprovedAt.toString());
+      map.put("rejection_reason", rejectionReason);
+      map.put("removal_reason", removalReason);
+      boolean hasPending = pendingEdit != null && "pending".equals(pendingEdit.reviewStatus());
+      map.put("hasPendingEdit", hasPending);
+      map.put("pendingEdit", hasPending ? pendingEdit.toResponseMap(this) : null);
+      map.put("pendingEditCreatedAt", hasPending && pendingEdit.createdAt() != null ? pendingEdit.createdAt().toString() : null);
+      map.put("proposalVersion", hasPending ? pendingEdit.proposalVersion() : null);
     }
     return map;
   }
