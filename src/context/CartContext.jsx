@@ -86,6 +86,11 @@ export function CartProvider({ children }) {
     }
   }, [dispatch, currentUserId]);
 
+  const activeOwnerKeyRef = useRef(acctKey);
+  useEffect(() => {
+    activeOwnerKeyRef.current = acctKey;
+  }, [acctKey]);
+
   const refreshNotifications = useCallback(
     async ({ signal } = {}) => {
       if (!acctKey || !user?.id) return;
@@ -96,10 +101,12 @@ export function CartProvider({ children }) {
         });
         return;
       }
+      const reqOwnerKey = acctKey;
       try {
         const res = await notificationsApi.listNotifications(user, { page: 1, pageSize: 30, signal });
+        if (activeOwnerKeyRef.current !== reqOwnerKey) return;
         setNotifStore((prev) =>
-          prev.ownerKey === acctKey ? { ownerKey: acctKey, entries: res.items } : prev
+          prev.ownerKey === reqOwnerKey ? { ownerKey: reqOwnerKey, entries: res.items } : prev
         );
       } catch (err) {
         if (!isAbortError(err)) {

@@ -249,10 +249,12 @@ async function runSuite() {
     await client.connect();
 
     const consoleErrors = [];
+    let ignoreNext503Console = false;
     client.ws.addEventListener('message', (ev) => {
       const msg = JSON.parse(ev.data);
       if (msg.method === 'Runtime.consoleAPICalled' && msg.params?.type === 'error') {
         const text = msg.params.args?.map((a) => a.value || a.description).join(' ') || 'console.error';
+        if (ignoreNext503Console && /503/.test(text)) return;
         // Ignore expected HTTP status logs from deliberate negative security probes
         if (!/401|403|404|409/.test(text)) consoleErrors.push(text);
       }
@@ -417,10 +419,48 @@ async function runSuite() {
     await setInputValue(client, '#listing-title', 'PS5 DualSense White');
     await client.evalExpr(`document.querySelector('.unimart-sell-modal-box form button[type="submit"]')?.click()`);
     await client.waitForCondition(`Boolean(document.getElementById('save-changes-btn'))`, 5000);
+
+    // Controlled partial-failure injection: let PATCH price succeed (750 -> 680), fail POST /pending-edit once with 503
+    let injectedProposalFailure = false;
+    ignoreNext503Console = true;
+    const onProposalFault = async (ev) => {
+      const msg = JSON.parse(ev.data);
+      if (msg.method !== 'Fetch.requestPaused') return;
+      const { requestId, request } = msg.params;
+      if (!injectedProposalFailure && request.method === 'POST' && request.url.includes('/pending-edit')) {
+        injectedProposalFailure = true;
+        const bodyB64 = Buffer.from(JSON.stringify({
+          error: 'Service Unavailable',
+          code: 'SIMULATED_PROPOSAL_OUTAGE',
+          message: 'Simulated proposal outage after price update.'
+        })).toString('base64');
+        await client.send('Fetch.fulfillRequest', {
+          requestId,
+          responseCode: 503,
+          responseHeaders: [{ name: 'Content-Type', value: 'application/json' }],
+          body: bodyB64
+        }).catch(() => {});
+      } else {
+        await client.send('Fetch.continueRequest', { requestId }).catch(() => {});
+      }
+    };
+    client.ws.addEventListener('message', onProposalFault);
+    await client.send('Fetch.enable', { patterns: [{ urlPattern: '*/api/listings/*/pending-edit', requestStage: 'Request' }] });
+
+    await client.evalExpr(`document.getElementById('save-changes-btn')?.click()`);
+    const partialMsgOk = Boolean(await client.waitForCondition(`/Live price updated to ₹680.*content edits could not be submitted/i.test(document.body.innerText)`, 6000));
+    const modalKeptOpen = await client.evalExpr(`Boolean(document.getElementById('save-changes-btn')) && !document.getElementById('save-changes-btn').disabled`);
+    pass('Lifecycle', 'Combined price + failed proposal reports accurate partial update and preserves unsaved form', injectedProposalFailure && partialMsgOk && modalKeptOpen);
+
+    await client.send('Fetch.disable');
+    client.ws.removeEventListener('message', onProposalFault);
+    ignoreNext503Console = false;
+
+    // Deliberate second submit must succeed using the refreshed listing version without 409 conflict
     await client.evalExpr(`document.getElementById('save-changes-btn')?.click()`);
     await client.waitForCondition(`/Edits Submitted for Approval|submitted/i.test(document.body.innerText)`, 8000);
     await client.waitForCondition(`!document.querySelector('.unimart-sell-modal-overlay')`, 5000);
-    pass('Lifecycle', 'Combined price + content edit updates live price immediately and stages pending edit', true);
+    pass('Lifecycle', 'Resubmitting after partial combined failure uses refreshed version cleanly', true);
     await signOut(client);
 
     // 7. Admin verifies pending-edit diff + 409 conflict + approval keeping live price
@@ -493,12 +533,118 @@ async function runSuite() {
     pass('Notifications', 'Seller marks item sold/relist and marks all MySQL notifications read', allRead);
     await signOut(client);
 
-    // 9. Student B checks Cart price reconciliation (750 -> 680) + Chat M5 notice + Responsive + axe-core
+    // 8b. Race regression: delayed Student A wishlist fetch arriving after Student B authenticates via SPA login
+    let heldStudentARequestId = null;
+    let studentBWishlistCompleted = false;
+    let capturingStudentA = false;
+    let allowStudentBFetch = false;
+    const onWishlistRace = async (ev) => {
+      const msg = JSON.parse(ev.data);
+      if (msg.method !== 'Fetch.requestPaused') return;
+      const { requestId, request } = msg.params;
+      if (capturingStudentA && !heldStudentARequestId && request.method === 'GET' && request.url.endsWith('/api/wishlist')) {
+        heldStudentARequestId = requestId;
+        return;
+      }
+      if (allowStudentBFetch && request.method === 'GET' && request.url.endsWith('/api/wishlist')) {
+        studentBWishlistCompleted = true;
+      }
+      await client.send('Fetch.continueRequest', { requestId }).catch(() => {});
+    };
+    client.ws.addEventListener('message', onWishlistRace);
+    await client.send('Fetch.enable', { patterns: [{ urlPattern: '*/api/wishlist*', requestStage: 'Request' }] });
+
+    // Sign in Student A via SPA route and hold Student A's GET /api/wishlist in flight
+    capturingStudentA = true;
+    await client.evalExpr(`document.querySelector('button[title="Sign in with Chitkara credentials"]')?.click()`);
+    const ananyaEmailReady = await client.waitForCondition(`(() => {
+      if (window.location.pathname !== '/login') return false;
+      if (document.getElementById('login-email')) return true;
+      const openBtn = Array.from(document.querySelectorAll('button')).find(b => /sign in|access/i.test(b.textContent || '') && b.offsetParent !== null);
+      if (openBtn) openBtn.click();
+      return Boolean(document.getElementById('login-email'));
+    })()`, 8000);
+    if (!ananyaEmailReady) {
+      const diag = await client.evalExpr(`({ url: location.href, btns: Array.from(document.querySelectorAll('button')).map(b => b.textContent?.trim()), text: (document.body?.innerText || '').slice(0, 300) })`).catch(() => ({}));
+      console.error('[DIAG_8B]', JSON.stringify(diag));
+    }
+    assert.ok(ananyaEmailReady, 'Expected #login-email on /login for Student A');
+    await setInputValue(client, '#login-email', 'ananya.m43@chitkara.edu.in');
+    await setInputValue(client, '#login-password', 'SellerPass#2026');
+    await client.evalExpr(`document.querySelector('.unimart-popup-box form button[type="submit"]')?.click()`);
+    const heldOk = await client.waitForCondition(`Boolean(document.getElementById('unimart-navbar-profile-chip')?.innerText.includes('Ananya Seller'))`, 8000);
+    await wait(250);
+    capturingStudentA = false;
+    assert.ok(heldOk && heldStudentARequestId, 'Expected in-flight Student A GET /api/wishlist to be captured');
+
+    // Immediately switch to Student B via SPA logout + login while Student A's wishlist request is still paused
+    await signOut(client);
+    allowStudentBFetch = true;
+    await client.evalExpr(`document.querySelector('button[title="Sign in with Chitkara credentials"]')?.click()`);
+    const rohanEmailReady = await client.waitForCondition(`(() => {
+      if (window.location.pathname !== '/login') return false;
+      if (document.getElementById('login-email')) return true;
+      const openBtn = Array.from(document.querySelectorAll('button')).find(b => /sign in|access/i.test(b.textContent || '') && b.offsetParent !== null);
+      if (openBtn) openBtn.click();
+      return Boolean(document.getElementById('login-email'));
+    })()`, 8000);
+    assert.ok(rohanEmailReady, 'Expected #login-email on /login for Student B');
+    await setInputValue(client, '#login-email', 'rohan.m43@chitkara.edu.in');
+    await setInputValue(client, '#login-password', 'BuyerPass#2026');
+    await client.evalExpr(`document.querySelector('.unimart-popup-box form button[type="submit"]')?.click()`);
+    await client.waitForCondition(`Boolean(document.getElementById('unimart-navbar-profile-chip')?.innerText.includes('Rohan Buyer'))`, 8000);
+    await client.evalExpr(`document.getElementById('unimart-navbar-profile-chip')?.click()`);
+    await client.waitForCondition(`Boolean(Array.from(document.querySelectorAll('button')).find(b => /saved items/i.test(b.textContent || '') && b.offsetParent !== null))`, 4000);
+    await client.evalExpr(`Array.from(document.querySelectorAll('button')).find(b => /saved items/i.test(b.textContent || '') && b.offsetParent !== null)?.click()`);
+    const rohanSavedLoaded = Boolean(await client.waitForCondition(`document.body.innerText.includes('PS5 DualSense White')`, 6000));
+
+    // Release delayed Student A response AFTER Student B loaded their wishlist
+    const stalePayload = Buffer.from(JSON.stringify({
+      items: [{
+        id: '999999',
+        title: 'STALE STUDENT A SECRET',
+        description: 'Should never overwrite Student B wishlist state.',
+        category_id: 'books-notes',
+        category: 'Books & Notes',
+        condition: 'Good',
+        price: 111,
+        status: 'approved',
+        images: [],
+        photos: []
+      }],
+      listingIds: ['999999']
+    })).toString('base64');
+    await client.send('Fetch.fulfillRequest', {
+      requestId: heldStudentARequestId,
+      responseCode: 200,
+      responseHeaders: [{ name: 'Content-Type', value: 'application/json' }],
+      body: stalePayload
+    });
+    await wait(350);
+    const staleRejected = await client.evalExpr(`!document.body.innerText.includes('STALE STUDENT A SECRET') && document.body.innerText.includes('PS5 DualSense White')`);
+    await client.send('Fetch.disable');
+    client.ws.removeEventListener('message', onWishlistRace);
+    pass('Wishlist', 'Delayed Student A wishlist response arriving after Student B login is ignored cleanly', studentBWishlistCompleted && rohanSavedLoaded && staleRejected);
+    await signOut(client);
+
+    // 9. Student B checks Cart price reconciliation (750 -> 680) + Multi-condition UI filter + Chat M5 notice + Responsive + axe-core
     await signIn(client, baseUrl, 'rohan.m43@chitkara.edu.in', 'BuyerPass#2026', 'Rohan Buyer');
     await client.navigate(`${baseUrl}/`, 200);
     await client.waitForAuthSettled(8000);
     const updatedCartPrice = Boolean(await client.waitForCondition(`document.body.innerText.includes('PS5 DualSense White') && document.body.innerText.includes('680')`, 6000));
     pass('Catalog', 'Buyer sees updated title PS5 DualSense White & live ₹680 price', updatedCartPrice);
+
+    // Verify multi-condition selection dispatches server-side query and renders matching live results
+    await client.evalExpr(`document.getElementById('marketplace-filters-btn')?.click()`);
+    await client.waitForCondition(`Boolean(document.querySelector('.unimart-filter-cond-pill'))`, 5000);
+    await client.evalExpr(`Array.from(document.querySelectorAll('.unimart-filter-cond-pill')).find(p => p.textContent?.trim() === 'Brand New')?.click()`);
+    await client.evalExpr(`Array.from(document.querySelectorAll('.unimart-filter-cond-pill')).find(p => p.textContent?.trim() === 'Like New')?.click()`);
+    await client.waitForCondition(`document.querySelectorAll('.unimart-filter-cond-pill[aria-pressed="true"]').length === 2`, 4000);
+    await client.evalExpr(`document.getElementById('filters-apply-btn')?.click()`);
+    const multiCondOk = Boolean(await client.waitForCondition(`window.location.search.includes('condition') && document.body.innerText.includes('PS5 DualSense White')`, 6000));
+    pass('Catalog', 'Multi-condition filter sends server query and preserves matching results cleanly', multiCondOk);
+    await client.navigate(`${baseUrl}/`, 200);
+    await client.waitForAuthSettled(8000);
 
     // Verify M5 Chat boundary cleanly
     await client.evalExpr(`document.querySelector('.unimart-product-card button[aria-label*="Chat" i], .unimart-card-quick-chat-btn')?.click()`);

@@ -668,10 +668,25 @@ export function useListingForm({ user, productList = [], dispatch, setAdminAlert
             if (setAdminAlert) setAdminAlert(null);
           }, 2500);
         } else {
-          const errMsg = getActionErrorMessage(actionResult.payload, actionResult.error?.message || 'Unable to save listing changes. Please try again.');
-          setSubmitError(errMsg);
-          if (setAdminAlert) {
-            setAdminAlert({ type: 'danger', text: errMsg });
+          const partial = actionResult.payload?.partialUpdate;
+          const errMsg = getActionErrorMessage(
+            actionResult.payload,
+            actionResult.error?.message || 'Unable to save listing changes. Please try again.'
+          );
+          if (partial?.priceUpdated && partial.updatedListing) {
+            editingItemRef.current = partial.updatedListing;
+            onMutationSuccess?.(partial.updatedListing);
+            const livePriceText = `₹${Number(partial.updatedListing.price).toLocaleString('en-IN')}`;
+            const partialMsg = `Live price updated to ${livePriceText}, but content edits could not be submitted: ${partial.proposalMessage || errMsg} Fix the details and resubmit.`;
+            setSubmitError(partialMsg);
+            if (setAdminAlert) {
+              setAdminAlert({ type: 'warning', text: partialMsg });
+            }
+          } else {
+            setSubmitError(errMsg);
+            if (setAdminAlert) {
+              setAdminAlert({ type: 'danger', text: errMsg });
+            }
           }
         }
       } finally {

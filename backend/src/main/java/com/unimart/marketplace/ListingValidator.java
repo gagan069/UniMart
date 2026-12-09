@@ -256,7 +256,7 @@ public final class ListingValidator {
       categoryId = validateCategoryId(rawCategory);
     }
 
-    String rawCondition = queryParams.get("condition");
+    String rawCondition = firstNonBlank(queryParams.get("condition"), queryParams.get("conditions"));
     List<String> conditions = List.of();
     if (rawCondition != null && !rawCondition.isBlank()) {
       Set<String> normalizedSet = new LinkedHashSet<>();

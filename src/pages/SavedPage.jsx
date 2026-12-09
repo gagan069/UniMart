@@ -156,6 +156,7 @@ export default function SavedPage() {
 
     const res = await dispatch(toggleWishlistItem({ userId: user.id, listingId: item.id }));
     if (toggleWishlistItem.fulfilled.match(res)) {
+      if (res.payload?.stale) return;
       setAdminAlert({
         type: 'info',
         text: res.payload.saved
@@ -165,7 +166,7 @@ export default function SavedPage() {
     } else {
       setAdminAlert({
         type: 'danger',
-        text: res.payload || 'Unable to update saved items right now.'
+        text: getActionErrorMessage(res.payload, 'Unable to update saved items right now.')
       });
     }
   };

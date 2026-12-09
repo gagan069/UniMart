@@ -69,11 +69,11 @@ Measured on `npm run build` (Vite `v8.2.2`, `135` modules, built in `317ms`) and
   - `/saved` (`SavedPage`): FCP `472 ms`, LCP `1084 ms`, CLS `0.0015`, `0` long tasks, `127.23 KB` JS transferred
   - `/admin` (`AdminPage`): FCP `436 ms`, LCP `788 ms`, CLS `0.1458`, `0` long tasks, `121.38 KB` JS transferred
 
-## 6. Backend Mode (M3 + M4.1–M4.3) & M5 Uni-Gram Boundaries
+## 6. Backend Mode (M3 + M4.1–M4.3) & M5 Messaging Boundaries
 
 - **Backend Mode (`!IS_DEMO_MODE`)**:
   - `src/api/httpClient.js` enforces same-origin `HttpOnly; SameSite=Lax` credentials, `X-Requested-With: UniMart` CSRF protection, `AbortController` propagation, GET-only transient retry, and structured HTTP `409` conflict metadata.
   - `src/api/listingMapper.js` safely normalizes `BIGINT` listing/seller IDs as strings and keeps `version` / `proposalVersion` tokens intact across `isUserListingOwner`, `canManageListing`, `selectors.js`, `listingsApi.js`, `wishlistApi.js`, `notificationsApi.js`, and `CartContext.jsx`.
-  - `Dashboard.jsx`, `ListingDetailsPage.jsx`, `SavedPage.jsx`, `useListingForm.js`, `AdminPage.jsx`, and `AdminConfirmModal.jsx` perform genuine Java/MySQL (`V005`) reads and writes, server-side search/filter/pagination, real JPEG compression uploads, mandatory moderation reasons, and explicit `409` conflict refreshes with zero silent demo fallback.
+  - `Dashboard.jsx`, `ListingDetailsPage.jsx`, `SavedPage.jsx`, `useListingForm.js`, `AdminPage.jsx`, and `AdminConfirmModal.jsx` perform genuine Java/MySQL (`V005`) reads and writes, server-side search/multi-condition filter/pagination, real JPEG compression uploads, mandatory moderation reasons, partial combined price/content update recovery, account-epoch/request-guarded wishlist state, and explicit `409` conflict refreshes with zero silent demo fallback.
 - **Demo Mode (`VITE_DEMO_MODE=true` / `--mode demo`)**: Preserves isolated `localStorage` simulation (`listingsDemoApi.js`, `SEEDED_USERS`, `?as=`, `Reset demo data`, and local demo chat drafts) cleanly for offline demonstration and regression tests.
-- **M5–M6 Messaging Boundary**: Cross-user persistent messaging (`ChatContext.jsx`) stays explicitly disabled in Backend Mode with a clear M5–M6 notice until dedicated chat storage/delivery arrives in M5. No external Uni-Gram server is integrated.
+- **M5–M6 Messaging Boundary**: Cross-user persistent messaging (`ChatContext.jsx`) stays explicitly disabled in Backend Mode with a clear M5–M6 notice until native UniMart Java/MySQL messaging (using REST polling) arrives in M5–M6.

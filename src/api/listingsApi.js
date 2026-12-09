@@ -65,7 +65,14 @@ function buildPublicQueryString(query = {}) {
   if (query.search && String(query.search).trim()) params.set('q', String(query.search).trim());
   const cat = query.category ?? query.category_id;
   if (cat && cat !== 'All') params.set('category', String(cat));
-  if (query.condition && String(query.condition).trim()) params.set('condition', String(query.condition).trim());
+  const rawConditions = Array.isArray(query.conditions)
+    ? query.conditions.map((c) => String(c).trim()).filter(Boolean)
+    : query.condition && String(query.condition).trim()
+    ? String(query.condition).split(',').map((c) => c.trim()).filter(Boolean)
+    : [];
+  if (rawConditions.length > 0) {
+    params.set('condition', [...new Set(rawConditions)].join(','));
+  }
   if (query.minPrice !== undefined && query.minPrice !== null && query.minPrice !== '') {
     params.set('minPrice', String(query.minPrice));
   }
@@ -332,8 +339,9 @@ export const listingsApi = {
 
     let latestListing = existing;
     let workingVersion = expectedListingVersion;
+    const pricePatched = priceChanged || origPriceChanged;
 
-    if (priceChanged || origPriceChanged) {
+    if (pricePatched) {
       const patchRes = await apiRequest(`/api/listings/${encodeURIComponent(id)}`, {
         method: 'PATCH',
         body: JSON.stringify({
@@ -358,44 +366,63 @@ export const listingsApi = {
       };
     }
 
-    const proposalSlots = photosChanged
-      ? await toPendingEditPhotoSlots(proposedPhotosList, latestListing)
-      : undefined;
+    try {
+      const proposalSlots = photosChanged
+        ? await toPendingEditPhotoSlots(proposedPhotosList, latestListing)
+        : undefined;
 
-    const clearSubcategory =
-      updates.subcategory_id !== undefined && !updates.subcategory_id && Boolean(latestListing.subcategory_id);
+      const clearSubcategory =
+        updates.subcategory_id !== undefined && !updates.subcategory_id && Boolean(latestListing.subcategory_id);
 
-    const proposalBody = {
-      expectedListingVersion: workingVersion,
-      ...(latestListing.proposalVersion != null ? { expectedProposalVersion: latestListing.proposalVersion } : {}),
-      ...(updates.title !== undefined ? { title: updates.title.trim() } : {}),
-      ...(updates.description !== undefined ? { description: updates.description.trim() } : {}),
-      ...(updates.category_id !== undefined ? { category_id: updates.category_id } : {}),
-      ...(clearSubcategory
-        ? { clearSubcategory: true }
-        : updates.subcategory_id !== undefined
-        ? { subcategory_id: updates.subcategory_id }
-        : {}),
-      ...(updates.condition || updates.item_condition ? { condition: updates.condition || updates.item_condition } : {}),
-      ...(updates.notes !== undefined || updates.meetupSpot !== undefined || updates.meetup_spot !== undefined
-        ? { meetupSpot: String(updates.notes ?? updates.meetupSpot ?? updates.meetup_spot ?? '').trim() }
-        : {}),
-      ...(updates.hasNotes !== undefined || updates.has_notes !== undefined
-        ? { hasNotes: Boolean(updates.hasNotes ?? updates.has_notes) }
-        : {}),
-      ...(proposalSlots ? { photos: proposalSlots } : {})
-    };
+      const proposalBody = {
+        expectedListingVersion: workingVersion,
+        ...(latestListing.proposalVersion != null ? { expectedProposalVersion: latestListing.proposalVersion } : {}),
+        ...(updates.title !== undefined ? { title: updates.title.trim() } : {}),
+        ...(updates.description !== undefined ? { description: updates.description.trim() } : {}),
+        ...(updates.category_id !== undefined ? { category_id: updates.category_id } : {}),
+        ...(clearSubcategory
+          ? { clearSubcategory: true }
+          : updates.subcategory_id !== undefined
+          ? { subcategory_id: updates.subcategory_id }
+          : {}),
+        ...(updates.condition || updates.item_condition ? { condition: updates.condition || updates.item_condition } : {}),
+        ...(updates.notes !== undefined || updates.meetupSpot !== undefined || updates.meetup_spot !== undefined
+          ? { meetupSpot: String(updates.notes ?? updates.meetupSpot ?? updates.meetup_spot ?? '').trim() }
+          : {}),
+        ...(updates.hasNotes !== undefined || updates.has_notes !== undefined
+          ? { hasNotes: Boolean(updates.hasNotes ?? updates.has_notes) }
+          : {}),
+        ...(proposalSlots ? { photos: proposalSlots } : {})
+      };
 
-    const propRes = await apiRequest(`/api/listings/${encodeURIComponent(id)}/pending-edit`, {
-      method: 'POST',
-      body: JSON.stringify(proposalBody)
-    });
-    return {
-      data: normalizeBackendListing(propRes.listing),
-      editType: 'pending_approval',
-      priceAlsoUpdated: priceChanged || origPriceChanged,
-      message: propRes.message || 'Edits submitted to admin for approval.'
-    };
+      const propRes = await apiRequest(`/api/listings/${encodeURIComponent(id)}/pending-edit`, {
+        method: 'POST',
+        body: JSON.stringify(proposalBody)
+      });
+      return {
+        data: normalizeBackendListing(propRes.listing),
+        editType: 'pending_approval',
+        priceAlsoUpdated: pricePatched,
+        message: propRes.message || 'Edits submitted to admin for approval.'
+      };
+    } catch (proposalErr) {
+      if (pricePatched && latestListing) {
+        const wrapped = proposalErr instanceof Error
+          ? proposalErr
+          : new Error('Content edits could not be submitted.');
+        wrapped.partialUpdate = {
+          updatedListing: latestListing,
+          priceUpdated: true,
+          updatedPrice: latestListing.price,
+          updatedOrigPrice: latestListing.origPrice,
+          updatedVersion: latestListing.version,
+          failedStage: 'pending_edit',
+          proposalMessage: wrapped.message
+        };
+        throw wrapped;
+      }
+      throw proposalErr;
+    }
   },
 
   async deleteListing(id, currentUser, options = {}) {

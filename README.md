@@ -156,8 +156,7 @@ npm run preview
 
 ## Troubleshooting & Limitations
 
-- **Database Connection Failures (`/api/ready` returns HTTP `503`)**: Ensure MySQL 8.0 is running on `127.0.0.1:3306`, verify `backend/.env` credentials, and apply `V001__foundation.sql` + `V002__authentication.sql` using [database/README.md](file:///c:/Users/thesa/Desktop/UNIMART/UniMart/database/README.md).
+- **Database Connection Failures (`/api/ready` returns HTTP `503`)**: Ensure MySQL 8.0 is running on `127.0.0.1:3306`, verify `backend/.env` credentials, and apply migrations `V001` through `V005` using [database/README.md](file:///c:/Users/thesa/Desktop/UNIMART/UniMart/database/README.md).
 - **Email Delivery / Google Sign-In Unconfigured Locally**: Without `SMTP_*` variables or `GOOGLE_CLIENT_ID` configured on the Java server, email verification resends, password reset email sends, and Google Sign-In return honest `503`/`501` unconfigured errors rather than simulating success.
 - **Stale Vite Dev Cache After Branch Switches**: If the dev server shows an outdated bundle or lazy-import error after pulling changes, stop Vite, delete `node_modules/.vite`, and run `npm run dev -- --force`.
-- **M4–M6 Marketplace & Messaging Scope**: Listings, moderation queues, wishlists, cart items, and peer chat messages remain browser-local until **M4–M6** wire marketplace CRUD and native messaging to Java + MySQL.
-- **Uni-Gram Boundary**: Native UniMart messaging is being built directly inside UniMart (`M5–M6`); no external Uni-Gram server is integrated.
+- **M5–M6 Messaging Scope**: Authentication, listings, photos, administrative moderation, wishlists, and moderation notifications are persisted in Java + MySQL (`V005`). Persistent buyer-seller chat will be built natively inside UniMart during **M5–M6** using Java/MySQL REST polling (`ChatContext.jsx` remains explicitly disabled in Backend Mode until then).

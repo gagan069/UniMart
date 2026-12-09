@@ -4,12 +4,13 @@ import { listingsApi } from '../../api/listingsApi.js';
 function extractSliceError(err, fallback) {
   if (!err) return fallback;
   const message = err.message || fallback;
-  if (typeof err.status === 'number' || err.code) {
+  if (typeof err.status === 'number' || err.code || err.partialUpdate) {
     return {
       message,
       status: err.status ?? 0,
       code: err.code || 'API_ERROR',
-      retryAfterSeconds: err.retryAfterSeconds ?? null
+      retryAfterSeconds: err.retryAfterSeconds ?? null,
+      ...(err.partialUpdate ? { partialUpdate: err.partialUpdate } : {})
     };
   }
   return message;
@@ -120,6 +121,7 @@ const initialState = {
   items: [],
   status: 'idle', // 'idle' | 'loading' | 'succeeded' | 'failed'
   error: null,
+  activeFetchRequestId: null
 };
 
 export const listingsSlice = createSlice({
@@ -148,16 +150,23 @@ export const listingsSlice = createSlice({
   extraReducers: (builder) => {
     builder
       // fetchListings
-      .addCase(fetchListings.pending, (state) => {
+      .addCase(fetchListings.pending, (state, action) => {
+        state.activeFetchRequestId = action.meta.requestId;
         state.status = 'loading';
         state.error = null;
       })
       .addCase(fetchListings.fulfilled, (state, action) => {
+        if (state.activeFetchRequestId && state.activeFetchRequestId !== action.meta.requestId) {
+          return;
+        }
         state.status = 'succeeded';
         state.items = action.payload;
         state.error = null;
       })
       .addCase(fetchListings.rejected, (state, action) => {
+        if (state.activeFetchRequestId && state.activeFetchRequestId !== action.meta.requestId) {
+          return;
+        }
         state.status = 'failed';
         state.error = getActionErrorMessage(action.payload, action.error.message || 'Failed to load listings');
       })
@@ -176,6 +185,15 @@ export const listingsSlice = createSlice({
           const index = state.items.findIndex((i) => String(i.id) === String(item.id));
           if (index !== -1) {
             state.items[index] = item;
+          }
+        }
+      })
+      .addCase(updateListing.rejected, (state, action) => {
+        const partialItem = action.payload?.partialUpdate?.updatedListing;
+        if (partialItem && partialItem.id) {
+          const index = state.items.findIndex((i) => String(i.id) === String(partialItem.id));
+          if (index !== -1) {
+            state.items[index] = partialItem;
           }
         }
       })

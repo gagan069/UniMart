@@ -3,15 +3,21 @@ import { wishlistApi } from '../../api/wishlistApi.js';
 
 export const fetchWishlist = createAsyncThunk(
   'wishlist/fetchWishlist',
-  async (userId, { rejectWithValue }) => {
-    if (!userId) return { listingIds: [], entries: [], userId: null };
+  async (userId, { getState, rejectWithValue }) => {
+    if (!userId) return { listingIds: [], entries: [], userId: null, startEpoch: getState().wishlist?.accountEpoch ?? 0 };
+    const normalizedUserId = String(userId);
+    const startEpoch = getState().wishlist?.accountEpoch ?? 0;
     try {
-      const response = await wishlistApi.getWishlist(userId);
+      const response = await wishlistApi.getWishlist(normalizedUserId);
       const uniqueIds = [...new Set((response.listingIds || []).map((id) => String(id)))];
       const entries = Array.isArray(response.items) ? response.items : [];
-      return { listingIds: uniqueIds, entries, userId };
+      return { listingIds: uniqueIds, entries, userId: normalizedUserId, startEpoch };
     } catch (err) {
-      return rejectWithValue(err.message || 'Failed to load saved listings');
+      return rejectWithValue({
+        message: err.message || 'Failed to load saved listings',
+        userId: normalizedUserId,
+        startEpoch
+      });
     }
   }
 );
@@ -22,30 +28,52 @@ export const toggleWishlistItem = createAsyncThunk(
     if (!userId) {
       return rejectWithValue('Please sign in with your college account to save items.');
     }
+    const normalizedUserId = String(userId);
+    const startEpoch = getState().wishlist?.accountEpoch ?? 0;
     try {
       const strId = String(listingId);
       const currentItems = getState().wishlist?.items || [];
       const currentlySaved = currentItems.some((id) => String(id) === strId);
-      const res = await wishlistApi.toggleWishlist(userId, strId, currentlySaved);
+      const res = await wishlistApi.toggleWishlist(normalizedUserId, strId, currentlySaved);
+      const afterState = getState().wishlist;
+      const stale =
+        !afterState ||
+        afterState.accountEpoch !== startEpoch ||
+        String(afterState.loadedUserId || '') !== normalizedUserId;
       const saved = Boolean(res?.saved);
-      return { listingId: strId, saved, listing: res.listing || null, message: res.message };
+      return { listingId: strId, userId: normalizedUserId, startEpoch, stale, saved, listing: res.listing || null, message: res.message };
     } catch (err) {
-      return rejectWithValue(err.message || 'Failed to update saved items');
+      return rejectWithValue({
+        message: err.message || 'Failed to update saved items',
+        userId: normalizedUserId,
+        startEpoch
+      });
     }
   }
 );
 
 export const removeWishlistItem = createAsyncThunk(
   'wishlist/removeWishlistItem',
-  async ({ userId, listingId }, { rejectWithValue }) => {
+  async ({ userId, listingId }, { getState, rejectWithValue }) => {
     if (!userId) {
       return rejectWithValue('Authentication required.');
     }
+    const normalizedUserId = String(userId);
+    const startEpoch = getState().wishlist?.accountEpoch ?? 0;
     try {
-      await wishlistApi.removeFromWishlist(userId, listingId);
-      return String(listingId);
+      await wishlistApi.removeFromWishlist(normalizedUserId, listingId);
+      const afterState = getState().wishlist;
+      const stale =
+        !afterState ||
+        afterState.accountEpoch !== startEpoch ||
+        String(afterState.loadedUserId || '') !== normalizedUserId;
+      return { listingId: String(listingId), userId: normalizedUserId, startEpoch, stale };
     } catch (err) {
-      return rejectWithValue(err.message || 'Failed to remove saved item');
+      return rejectWithValue({
+        message: err.message || 'Failed to remove saved item',
+        userId: normalizedUserId,
+        startEpoch
+      });
     }
   }
 );
@@ -56,7 +84,10 @@ const initialState = {
   status: 'idle', // 'idle' | 'loading' | 'succeeded' | 'failed'
   error: null,
   loadedUserId: null,
-  pendingToggleIds: []
+  activeFetchRequestId: null,
+  accountEpoch: 0,
+  pendingToggleIds: [],
+  pendingOpByListingId: {}
 };
 
 export const wishlistSlice = createSlice({
@@ -80,40 +111,76 @@ export const wishlistSlice = createSlice({
       state.status = 'idle';
       state.error = null;
       state.loadedUserId = null;
+      state.activeFetchRequestId = null;
+      state.accountEpoch += 1;
       state.pendingToggleIds = [];
+      state.pendingOpByListingId = {};
     }
   },
   extraReducers: (builder) => {
     builder
       .addCase(fetchWishlist.pending, (state, action) => {
-        const nextUserId = action.meta.arg || null;
+        const nextUserId = action.meta.arg ? String(action.meta.arg) : null;
         if (String(state.loadedUserId || '') !== String(nextUserId || '')) {
           state.items = [];
           state.entries = [];
+          state.pendingToggleIds = [];
+          state.pendingOpByListingId = {};
+          state.accountEpoch += 1;
           state.loadedUserId = nextUserId;
         }
+        state.activeFetchRequestId = action.meta.requestId;
         state.status = 'loading';
         state.error = null;
       })
       .addCase(fetchWishlist.fulfilled, (state, action) => {
+        const payloadUserId = action.payload.userId ? String(action.payload.userId) : null;
+        if (
+          state.activeFetchRequestId !== action.meta.requestId ||
+          String(state.loadedUserId || '') !== String(payloadUserId || '')
+        ) {
+          return;
+        }
         state.status = 'succeeded';
         state.items = action.payload.listingIds;
         state.entries = action.payload.entries;
-        state.loadedUserId = action.payload.userId;
+        state.loadedUserId = payloadUserId;
         state.error = null;
       })
       .addCase(fetchWishlist.rejected, (state, action) => {
+        if (state.activeFetchRequestId !== action.meta.requestId) {
+          return;
+        }
         state.status = 'failed';
-        state.error = action.payload || 'Failed to load wishlist';
+        state.error =
+          (action.payload && typeof action.payload === 'object' ? action.payload.message : action.payload) ||
+          'Failed to load wishlist';
       })
       .addCase(toggleWishlistItem.pending, (state, action) => {
+        const argUserId = action.meta.arg?.userId ? String(action.meta.arg.userId) : '';
+        if (!argUserId || String(state.loadedUserId || '') !== argUserId) {
+          return;
+        }
         const strId = String(action.meta.arg?.listingId);
+        state.pendingOpByListingId[strId] = action.meta.requestId;
         if (!state.pendingToggleIds.includes(strId)) {
           state.pendingToggleIds.push(strId);
         }
       })
       .addCase(toggleWishlistItem.fulfilled, (state, action) => {
-        const { listingId, saved, listing } = action.payload;
+        const { listingId, userId, startEpoch, stale, saved, listing } = action.payload;
+        if (
+          stale ||
+          state.accountEpoch !== startEpoch ||
+          String(state.loadedUserId || '') !== String(userId || '')
+        ) {
+          return;
+        }
+        const activeOpId = state.pendingOpByListingId[listingId];
+        if (activeOpId && activeOpId !== action.meta.requestId) {
+          return;
+        }
+        delete state.pendingOpByListingId[listingId];
         state.pendingToggleIds = state.pendingToggleIds.filter((id) => id !== listingId);
         if (saved) {
           if (!state.items.some((id) => String(id) === listingId)) {
@@ -128,13 +195,55 @@ export const wishlistSlice = createSlice({
         }
       })
       .addCase(toggleWishlistItem.rejected, (state, action) => {
+        const argUserId = action.meta.arg?.userId ? String(action.meta.arg.userId) : '';
+        if (String(state.loadedUserId || '') !== argUserId) {
+          return;
+        }
         const strId = String(action.meta.arg?.listingId);
+        const activeOpId = state.pendingOpByListingId[strId];
+        if (activeOpId && activeOpId !== action.meta.requestId) {
+          return;
+        }
+        delete state.pendingOpByListingId[strId];
         state.pendingToggleIds = state.pendingToggleIds.filter((id) => id !== strId);
       })
+      .addCase(removeWishlistItem.pending, (state, action) => {
+        const argUserId = action.meta.arg?.userId ? String(action.meta.arg.userId) : '';
+        if (!argUserId || String(state.loadedUserId || '') !== argUserId) {
+          return;
+        }
+        const strId = String(action.meta.arg?.listingId);
+        state.pendingOpByListingId[strId] = action.meta.requestId;
+      })
       .addCase(removeWishlistItem.fulfilled, (state, action) => {
-        const removedId = action.payload;
-        state.items = state.items.filter((id) => String(id) !== removedId);
-        state.entries = state.entries.filter((entry) => String(entry?.id) !== removedId);
+        const { listingId, userId, startEpoch, stale } = action.payload;
+        if (
+          stale ||
+          state.accountEpoch !== startEpoch ||
+          String(state.loadedUserId || '') !== String(userId || '')
+        ) {
+          return;
+        }
+        const activeOpId = state.pendingOpByListingId[listingId];
+        if (activeOpId && activeOpId !== action.meta.requestId) {
+          return;
+        }
+        delete state.pendingOpByListingId[listingId];
+        state.pendingToggleIds = state.pendingToggleIds.filter((id) => id !== listingId);
+        state.items = state.items.filter((id) => String(id) !== listingId);
+        state.entries = state.entries.filter((entry) => String(entry?.id) !== listingId);
+      })
+      .addCase(removeWishlistItem.rejected, (state, action) => {
+        const argUserId = action.meta.arg?.userId ? String(action.meta.arg.userId) : '';
+        if (String(state.loadedUserId || '') !== argUserId) {
+          return;
+        }
+        const strId = String(action.meta.arg?.listingId);
+        const activeOpId = state.pendingOpByListingId[strId];
+        if (activeOpId && activeOpId !== action.meta.requestId) {
+          return;
+        }
+        delete state.pendingOpByListingId[strId];
       });
   }
 });

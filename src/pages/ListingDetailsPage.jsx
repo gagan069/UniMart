@@ -296,6 +296,7 @@ export default function ListingDetailsPage() {
       toggleWishlistItem({ userId: user.id, listingId: targetItem.id })
     );
     if (toggleWishlistItem.fulfilled.match(actionResult)) {
+      if (actionResult.payload?.stale) return;
       const saved = actionResult.payload?.saved;
       setAdminAlert({
         type: saved ? 'success' : 'info',
@@ -306,7 +307,7 @@ export default function ListingDetailsPage() {
     } else {
       setAdminAlert({
         type: 'info',
-        text: actionResult.payload || 'Unable to update saved items right now.'
+        text: getActionErrorMessage(actionResult.payload, 'Unable to update saved items right now.')
       });
     }
   };

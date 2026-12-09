@@ -345,9 +345,6 @@ export default function Dashboard({ onGoToLogin }) {
     ]);
     let settled = false;
 
-    const singleCondition = selectedConditions.length === 1 ? selectedConditions[0] : '';
-    const requestPageSize = selectedConditions.length > 1 ? 50 : 25;
-
     Promise.resolve().then(() => {
       if (!settled && !controller.signal.aborted) {
         setBackendPublicState((prev) => ({ ...prev, status: 'loading', error: null, requestKey }));
@@ -359,13 +356,13 @@ export default function Dashboard({ onGoToLogin }) {
         {
           q: debouncedBackendSearch,
           category: selectedCategory,
-          condition: singleCondition,
+          conditions: selectedConditions,
           minPrice,
           maxPrice,
           meetupSpot,
           sort: sortBy,
-          page: selectedConditions.length > 1 ? 1 : currentPage,
-          pageSize: requestPageSize
+          page: currentPage,
+          pageSize: 25
         },
         { signal: controller.signal }
       )
@@ -421,7 +418,7 @@ export default function Dashboard({ onGoToLogin }) {
 
     Promise.resolve().then(() => {
       if (!settled && !controller.signal.aborted) {
-        setBackendMineState((prev) => ({ ...prev, status: 'loading', error: null }));
+        setBackendMineState({ items: [], status: 'loading', error: null });
       }
     });
 
@@ -719,9 +716,6 @@ export default function Dashboard({ onGoToLogin }) {
   // Dynamic filtering & deterministic sorting over complete visible pool before pagination
   const filteredProducts = useMemo(() => {
     if (!IS_DEMO_MODE && catalogTab === 'all') {
-      if (selectedConditions.length > 1) {
-        return backendPublicState.items.filter((item) => selectedConditions.includes(item.condition));
-      }
       return backendPublicState.items;
     }
     const filtered = filterListings(activeScopedProducts, {
@@ -837,6 +831,7 @@ export default function Dashboard({ onGoToLogin }) {
 
       const actionResult = await dispatch(toggleWishlistItem({ userId: user.id, listingId: item.id }));
       if (toggleWishlistItem.fulfilled.match(actionResult)) {
+        if (actionResult.payload?.stale) return;
         const saved = actionResult.payload?.saved;
         setAdminAlert({
           type: saved ? 'success' : 'info',
@@ -845,7 +840,7 @@ export default function Dashboard({ onGoToLogin }) {
       } else {
         setAdminAlert({
           type: 'danger',
-          text: actionResult.payload || 'Unable to update saved items right now.'
+          text: getActionErrorMessage(actionResult.payload, 'Unable to update saved items right now.')
         });
       }
     },
@@ -1056,7 +1051,7 @@ export default function Dashboard({ onGoToLogin }) {
           onClearMeetupSpot={() => updateBrowseState({ meetupSpot: '' }, { resetPage: true })}
           currentPage={currentPage}
           onPageChange={handlePageChange}
-          serverPagination={!IS_DEMO_MODE && catalogTab === 'all' && selectedConditions.length <= 1 ? backendPublicState.pagination : null}
+          serverPagination={!IS_DEMO_MODE && catalogTab === 'all' ? backendPublicState.pagination : null}
           categories={categories}
           user={user}
           handleGoToLogin={handleGoToLogin}

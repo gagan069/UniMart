@@ -432,6 +432,92 @@ class ListingIntegrationTest {
     assertEquals(404, get(anon, "/api/listings/" + soldItem.id()).statusCode());
   }
 
+  @Test
+  void multiConditionFilteringRunsOnServerBeforePaginationAcross105Listings() throws Exception {
+    UserDao userDao = new UserDao(dbManager);
+    AuthUser seller = userDao.findByEmail("alpha.m4@chitkara.edu.in").orElseThrow();
+
+    // Insert 105 approved fixtures directly:
+    // - 60 cheapest "Good" items (prices 101..160) fill the first 50 unfiltered records completely
+    // - 30 "Like New" items (prices 2001..2030) and 15 "Fair" items (prices 3001..3015) sit outside top 50
+    String sql = """
+        INSERT INTO listings (
+          seller_id, title, description, category_id, item_condition,
+          price, original_price, meetup_spot, has_notes, status, version, last_approved_at
+        )
+        VALUES (?, ?, ?, 'books-notes', ?, ?, ?, 'Library Entrance', FALSE, 'approved', 1, CURRENT_TIMESTAMP)
+        """;
+    try (Connection conn = dbManager.openConnection();
+         PreparedStatement stmt = conn.prepareStatement(sql)) {
+      for (int i = 1; i <= 105; i++) {
+        String condition;
+        int price;
+        if (i <= 60) {
+          condition = "Good";
+          price = 100 + i;
+        } else if (i <= 90) {
+          condition = "Like New";
+          price = 2000 + (i - 60);
+        } else {
+          condition = "Fair";
+          price = 3000 + (i - 90);
+        }
+        stmt.setLong(1, seller.id());
+        stmt.setString(2, "Scale Fixture Item " + i);
+        stmt.setString(3, "Fixture listing description for multi-condition server pagination test #" + i);
+        stmt.setString(4, condition);
+        stmt.setInt(5, price);
+        stmt.setInt(6, price + 500);
+        stmt.addBatch();
+      }
+      stmt.executeBatch();
+    }
+
+    HttpClient anon = newCookieClient();
+
+    // Unfiltered page 1 (size 50) contains only the 50 cheapest Good items — zero Like New or Fair items
+    HttpResponse<String> top50Res = get(anon, "/api/listings?sort=price-asc&page=1&pageSize=50");
+    assertEquals(200, top50Res.statusCode(), top50Res.body());
+    JsonObject top50Obj = JsonParser.parseString(top50Res.body()).getAsJsonObject();
+    assertTrue(top50Obj.getAsJsonObject("pagination").get("total").getAsInt() >= 105);
+    for (var el : top50Obj.getAsJsonArray("items")) {
+      String cond = el.getAsJsonObject().get("condition").getAsString();
+      assertEquals("Good", cond);
+    }
+
+    // Server-side multi-condition query (?condition=Like New,Fair) across all 105+ rows
+    HttpResponse<String> multiPage2 = get(
+        anon,
+        "/api/listings?condition=Like%20New,Fair&sort=price-asc&page=2&pageSize=25"
+    );
+    assertEquals(200, multiPage2.statusCode(), multiPage2.body());
+    JsonObject multiObj = JsonParser.parseString(multiPage2.body()).getAsJsonObject();
+    JsonObject pag = multiObj.getAsJsonObject("pagination");
+    assertEquals(45, pag.get("total").getAsInt());
+    assertEquals(2, pag.get("page").getAsInt());
+    assertEquals(25, pag.get("pageSize").getAsInt());
+    assertEquals(2, pag.get("totalPages").getAsInt());
+    JsonArray page2Items = multiObj.getAsJsonArray("items");
+    assertEquals(20, page2Items.size());
+    for (var el : page2Items) {
+      String cond = el.getAsJsonObject().get("condition").getAsString();
+      assertTrue("Like New".equals(cond) || "Fair".equals(cond), "Unexpected condition on page 2: " + cond);
+    }
+
+    // Repeated query param form (?condition=Like New&condition=Fair) must also work identically
+    HttpResponse<String> repeatedRes = get(
+        anon,
+        "/api/listings?condition=Like%20New&condition=Fair&sort=price-asc&page=1&pageSize=25"
+    );
+    assertEquals(200, repeatedRes.statusCode(), repeatedRes.body());
+    JsonObject repeatedObj = JsonParser.parseString(repeatedRes.body()).getAsJsonObject();
+    assertEquals(45, repeatedObj.getAsJsonObject("pagination").get("total").getAsInt());
+    assertEquals(25, repeatedObj.getAsJsonArray("items").size());
+
+    // Invalid condition inside multi-condition filter fails with 400
+    assertEquals(400, get(anon, "/api/listings?condition=Like%20New,NotARealCondition").statusCode());
+  }
+
   private ListingRecord insertFixtureListing(
       long sellerId,
       String status,
