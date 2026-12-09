@@ -1,8 +1,8 @@
-# UniMart — M5 Native Persistent Buyer-Seller Messaging Architecture
+# UniMart — M5–M6 Native Persistent Buyer-Seller Messaging Architecture
 
-This document specifies UniMart's native persistent buyer-seller messaging backend (**M5**), built on the existing **Java 21 (`HttpServer`)**, **JDBC**, **MySQL 8.0 (`V006`)**, and server-managed **HttpOnly session + CSRF** architecture.
+This document specifies UniMart's native persistent buyer-seller messaging backend (**M5**) and React adaptive REST polling integration (**M6**), built on **Java 21 (`HttpServer`)**, **JDBC**, **MySQL 8.0 (`V006`)**, and server-managed **HttpOnly session + CSRF** architecture.
 
-Ordinary Backend Mode chat UI (`ChatContext.jsx` / `ChatModal.jsx`) remains intentionally gated until **M6** connects React over adaptive REST polling.
+In ordinary Backend Mode, `ChatContext.jsx`, `ChatModal.jsx`, `FloatingChatButton.jsx`, `MeetupReviewModal.jsx`, and `chatMapper.js` connect directly to `/api/conversations*`, while Demo Mode (`--mode demo`) retains isolated local threads cleanly.
 
 ---
 
@@ -196,16 +196,24 @@ All endpoints require verified active session cookies (`401`/`403` otherwise) an
 
 ---
 
-## 5. M6 Frontend Integration Handoff
+## 5. M6 Frontend Integration & Adaptive REST Polling
 
-1. **API Client**: `src/api/chatApi.js` already exposes contract-aligned Backend Mode REST wrappers (`getConversations`, `startOrGetConversation`, `getConversation`, `getMessages`, `sendMessage`, `markAsRead`, `getUnreadCount`, `toggleReaction`).
-2. **Client Idempotency ID**: M6 must generate a UUID (`crypto.randomUUID()` with fallback) per composed submission, attach it to the optimistic `Pending` message bubble, and **keep the exact same `clientMessageId`** across manual retries (`Failed` -> `Retry`) so server idempotency prevents duplicates.
-3. **Safe Rendering**: Render `msg.body` strictly as React text children (`<div className="unimart-chat-bubble-text">{msg.body}</div>`), **never** using `dangerouslySetInnerHTML`.
-4. **Meetup Drafts & Cart**: `openChatWithItem(item, { draftText })` must call `POST /api/conversations` with `{ listingId: item.id }` and populate `draftsByConvId[conv.id]` locally without auto-sending or clearing the cart.
-5. **Adaptive Polling Cadence**:
-   - Active open thread: poll `GET /api/conversations/{id}/messages?afterSeq=<latestSeq>` every `~2s`.
-   - Open inbox list / unread badge: poll `GET /api/conversations` (`~5s`).
-   - Minimized or backgrounded app: poll `GET /api/conversations/unread-count` (`~10–15s`).
-   - Pause timers when `document.visibilityState === 'hidden'`, trigger immediate refresh on `visibilitychange` -> `visible`, and apply exponential backoff on errors (`429 Retry-After` / `503` / network).
-   - Call `POST /api/conversations/{id}/read` only when the user actually views the conversation (never on background list polls).
-   - On `401` session expiration, stop polling cleanly and surface sign-in recovery via `AuthContext`.
+1. **API & Mapping Layer (`src/api/chatApi.js`, `src/api/chatMapper.js`)**:
+   - `chatApi.js` exposes same-origin REST wrappers (`getConversations`, `startOrGetConversation`, `getConversation`, `getMessages`, `sendMessage`, `markAsRead`, `getUnreadCount`, `toggleReaction`) preserving BIGINT-safe trimmed string IDs (`String(listingId).trim()`).
+   - `chatMapper.js` translates server `Conversation` and `Message` DTOs into the existing `ChatModal` contract, determines sender ownership strictly by comparing server IDs (`String(senderId) === String(viewerId)`), and formats timestamps/dates deterministically from server `createdAt`.
+2. **Account Isolation & State Management (`src/context/ChatContext.jsx`)**:
+   - Preserves Demo Mode (`IS_DEMO_MODE`, local `unimart_chat_conversations_v6_<accountKey>`) while driving ordinary builds strictly via Backend Mode APIs without `localStorage` message fallbacks.
+   - Enforces `accountEpochRef` + active account key validation across every async fetch/poll/send/reaction call so delayed responses from a prior account or logged-out session cannot overwrite active UI state.
+   - Isolates editable per-conversation drafts (`unimart_chat_drafts_v1_<accountKey>`) locally by account and conversation ID without persisting private message histories.
+3. **Adaptive Sequential Polling & Catch-Up**:
+   - Schedules sequential `setTimeout` polls via `runPollCycle` + `AbortController`: `~2000ms` for the active visible thread, `~5000ms` for an open inbox list, and `~12000ms` for background/minimized authenticated state.
+   - Stops immediately on logout or `401`, pauses when `document.hidden` is true, refreshes immediately on `visibilitychange`, `focus`, and `online`, and applies exponential backoff (plus `Retry-After`) up to `30s` on errors.
+   - Performs bounded contiguous `afterSeq` catch-up loops (up to `5` pages of `100`), prepends older history via `beforeSeq` (`limit=40`) while preserving scroll offset in `ChatModal.jsx`, and periodically refreshes the loaded visible window so reactions and `Read` receipts update live even without new messages.
+4. **Idempotency, Reactions, Read Receipts & Concurrency Refinement**:
+   - Generates a stable `clientMessageId` (`cm_<uuid>`) per submission, displays honest `Pending` (`Sending...`) and `Failed` states, reuses the exact `clientMessageId` on `Retry` (reconciling `200 idempotentReplay` and surfacing `409 IDEMPOTENCY_CONFLICT`), and never invents a `Delivered` state.
+   - Uses explicit `"add"` / `"remove"` actions for message reactions so retries are retry-safe.
+   - Submits `POST /api/conversations/{id}/read` with explicit `lastReadSeq` only when the user actively views the thread (visible tab, unminimized modal, near bottom).
+   - `ConversationDao.findByIdForUpdate` uses `FOR UPDATE OF c` (MySQL 8.0) so `markAsRead` locks only the `conversations` row and eliminates lock-order inversion against `MessageDao.sendMessage` (`listings -> conversations`).
+5. **Entry Points & Safe Rendering**:
+   - All entry points (`Dashboard.jsx`, `ListingDetailsPage.jsx`, `SavedPage.jsx`, `Navbar.jsx`, `FloatingChatButton.jsx`, `MeetupReviewModal.jsx`, guest `open_chat` intent replay) connect to genuine persistent conversations; `MeetupReviewModal` rechecks live listing availability and prices before prefilling editable drafts without auto-sending or clearing the cart.
+   - `ChatModal.jsx` renders message text strictly as plain React text nodes (zero `dangerouslySetInnerHTML`) and dynamically transitions removed-listing conversations to read-only history.

@@ -1,4 +1,4 @@
-# UniMart Java Backend Foundation (M2 – M5)
+# UniMart Java Backend Foundation (M2 – M6)
 
 This directory contains the Java 21 HTTP backend, JDBC data access layer, cryptographic authentication core, persistent marketplace listing/photo/wishlist foundation, administrative moderation engine, native persistent buyer-seller messaging APIs, and local admin provisioning CLI for UniMart.
 
@@ -19,7 +19,7 @@ This directory contains the Java 21 HTTP backend, JDBC data access layer, crypto
   - `PhotoStorageService`: Coherent `10 MB` bounded JSON/Base64 transport (`<= 4` photos, `<= 1.5 MB` decoded JPEG/PNG; `<= 350 KB` WebP boundary), header-first `ImageReader` pixel-bomb guard (`<= 8000px`, `<= 25 MP`), RIFF chunk-walk WebP validation, `<= 600px` JPEG thumbnailing, UUID-keyed `UPLOAD_DIR` storage (`listings/`, `thumbs/`, private `pending/`), and compensating file cleanup.
   - `ListingDao`, `ModerationDao`, `NotificationDao`, `WishlistDao`: Transactional JDBC persistence with deterministic `listings -> listing_pending_edits` `FOR UPDATE` locking, stale `409 STALE_REVIEW_VERSION` enforcement, independent live price preservation, `sold` status preservation on proposal approval, soft deletion (`deleted_at`), atomic seller notifications, and persistent saved items (`wishlist`) that mask non-public/removed items from non-owners.
 - **Native Messaging (`com.unimart.messaging`, `ConversationDao`, `MessageDao`, `MessagingHandlers`)**:
-  - `ConversationDao` & `MessageDao`: Transactional JDBC persistence with deterministic `listings -> conversations` `FOR UPDATE` lock ordering, `UNIQUE (listing_id, buyer_id, seller_id)` deduplication, monotonic per-conversation `conversation_seq` polling cursors, `(conversation_id, sender_id, client_message_id)` idempotency (`200` replay vs `409` conflict), monotonic participant read-state cursors, server-derived unread totals, and `utf8mb4_bin` emoji reactions.
+  - `ConversationDao` & `MessageDao`: Transactional JDBC persistence with deterministic `listings -> conversations` (`FOR UPDATE OF c` row-scoped locking so `markAsRead` does not acquire `listings` locks), `UNIQUE (listing_id, buyer_id, seller_id)` deduplication, monotonic per-conversation `conversation_seq` polling cursors, `(conversation_id, sender_id, client_message_id)` idempotency (`200` replay vs `409` conflict), monotonic participant read-state cursors, server-derived unread totals, and `utf8mb4_bin` emoji reactions.
   - `MessagingValidator` & `MessagingService`: Strict `1..1000` char plain-text message bounds, participant-only `404` non-disclosure (including blocking admins from private chats), and listing lifecycle rules (approved, sold meetup coordination, removed read-only history, suspended participant blocking).
 - **Endpoints (`HealthHandlers`, `AuthHandlers`, `ListingHandlers`, `AdminModerationHandlers`, `NotificationHandlers`, `WishlistHandlers`, `MessagingHandlers`)**:
   - `GET /api/health`, `GET /api/ready`

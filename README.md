@@ -2,7 +2,7 @@
 
 A peer-to-peer campus marketplace web application built for **Chitkara University** students and campus administrators. UniMart supports browsing pre-owned textbooks, lab tools, electronics, dorm essentials, and student-made crafts, paired with an admin moderation workflow (`Pending` -> `Approved` / `Rejected`, staged live-edit diffs, and `Sold` lifecycle reconciliation).
 
-> **Full-Stack M5 Status:** UniMart connects the React 19 marketplace (`Dashboard`, `ListingDetailsPage`, `SavedPage`, `SellListingModal`, `AdminPage`, `CartContext`, persistent wishlist, and seller notifications) to the Java 21 (`HttpServer`) + MySQL 8.0 (`JDBC`, schema `V006`) backend in standard builds (`npm run build` / `npm run dev`), while preserving an isolated `localStorage` **Demo Mode** (`npx vite build --mode demo` / `VITE_DEMO_MODE=true`). Native persistent buyer-seller messaging APIs (`/api/conversations*`, `V006`) are implemented and verified in **M5** ([docs/MESSAGING_ARCHITECTURE.md](docs/MESSAGING_ARCHITECTURE.md)), while `ChatContext` / `ChatModal` UI integration stays gated in Backend Mode until **M6**.
+> **Full-Stack M6 Status:** UniMart connects the React 19 marketplace (`Dashboard`, `ListingDetailsPage`, `SavedPage`, `SellListingModal`, `AdminPage`, `CartContext`, persistent wishlist, seller notifications, and real-time buyer-seller `ChatContext`/`ChatModal`) to the Java 21 (`HttpServer`) + MySQL 8.0 (`JDBC`, schema `V006`) backend in standard builds (`npm run build` / `npm run dev`), while preserving an isolated `localStorage` **Demo Mode** (`npx vite build --mode demo` / `VITE_DEMO_MODE=true`). See [docs/MESSAGING_ARCHITECTURE.md](docs/MESSAGING_ARCHITECTURE.md).
 
 ---
 
@@ -20,7 +20,7 @@ A peer-to-peer campus marketplace web application built for **Chitkara Universit
   - **Demo Mode (`VITE_DEMO_MODE=true` / `npx vite build --mode demo`)**: Enables offline quick-fill buttons (`Admin`, `Satkar Singh`, `Priya K.`), simulated OTP preview, `?as=admin|satkar|priya|guest|<id>` switcher, and Admin `Reset demo data`.
   - Deferred auth intent persistence (`pendingAuthIntent.js` with 15-minute TTL and sanitized internal return URLs).
 - **Buyer Workflows (`/saved`, Cart Popover, Meetup Plan, Chat)**:
-  - Persistent MySQL wishlist (`/api/wishlist` in Backend Mode, account-isolated `localStorage` in Demo Mode), Shopping Cart with account-scoped local persistence & live backend reconciliation (`Sold`, removed, and price changes), Campus Meetup Review modal (`MeetupReviewModal.jsx`), and Demo-only local seller inquiry drafts (`ChatContext` displays the explicit M5–M6 notice in Backend Mode).
+  - Persistent MySQL wishlist (`/api/wishlist` in Backend Mode, account-isolated `localStorage` in Demo Mode), Shopping Cart with account-scoped local persistence & live backend reconciliation (`Sold`, removed, and price changes), Campus Meetup Review modal (`MeetupReviewModal.jsx`), and persistent student-to-student buyer-seller messaging (`/api/conversations*` with adaptive REST polling, idempotent retries, read receipts, unread counts, and emoji reactions in Backend Mode; isolated local threads in Demo Mode).
   - Persistent MySQL seller moderation notifications (`/api/notifications`, unread badge, `Mark all read`) and automatic buyer reconciliation banners.
 - **Seller Workflows (`SellListingModal`)**:
   - Two-step listing submission modal (`Step1Details`, `Step2Photos`) with sample campus images, client-side image compression (`imageCompressor.js`, up to 4 photos), duplicate-submit guards, and staged `pendingEdit` submissions for already-approved listings.
@@ -95,10 +95,10 @@ npm run preview
 ## Verification & Documentation
 
 - **Verification & Regression Suites**:
-  - Live backend JUnit verification, Chrome & Edge `m3-auth-backend.mjs`, Chrome & Edge `m43-marketplace-backend.mjs` (full multi-user E2E), plus Demo Mode `regression.mjs` and `phase8-suite.mjs`. See [tests/README.md](file:///c:/Users/thesa/Desktop/UNIMART/UniMart/tests/README.md).
-- **Frontend Architecture & Integration Boundaries**: See [docs/FRONTEND_ARCHITECTURE.md](file:///c:/Users/thesa/Desktop/UNIMART/UniMart/docs/FRONTEND_ARCHITECTURE.md).
-- **Project Evaluation / Viva Prep**: See [docs/VIVA_GUIDE.md](file:///c:/Users/thesa/Desktop/UNIMART/UniMart/docs/VIVA_GUIDE.md).
-- **5–8 Minute Demo Playbook**: See [docs/DEMO_GUIDE.md](file:///c:/Users/thesa/Desktop/UNIMART/UniMart/docs/DEMO_GUIDE.md).
+  - Live backend JUnit verification (`51/51`), Chrome & Edge `m3-auth-backend.mjs`, Chrome & Edge `m43-marketplace-backend.mjs`, Chrome & Edge `m6-chat-backend.mjs` (multi-user persistent messaging & adaptive polling), plus Demo Mode `regression.mjs` and `phase8-suite.mjs`. See [tests/README.md](tests/README.md).
+- **Frontend Architecture & Integration Details**: See [docs/FRONTEND_ARCHITECTURE.md](docs/FRONTEND_ARCHITECTURE.md).
+- **Project Evaluation / Viva Prep**: See [docs/VIVA_GUIDE.md](docs/VIVA_GUIDE.md).
+- **5–8 Minute Demo Playbook**: See [docs/DEMO_GUIDE.md](docs/DEMO_GUIDE.md).
 
 ---
 
@@ -123,8 +123,7 @@ npm run preview
 - **Optional Environment Variable**: `VITE_GOOGLE_CLIENT_ID` enables real Google Identity SSO on `/login`. Without it, `/login` cleanly falls back to demo accounts, local student credentials, and OTP flows.
 
 - **Backend & Persistence**:
-  - **Backend & Persistence (`backend/`, `database/`) — M2 – M5**: JDK 21-targeted `com.sun.net.httpserver.HttpServer` + Maven Wrapper + MySQL Connector/J 8.4.0 providing `GET /api/health`, `GET /api/ready`, genuine M3 authentication (`/api/auth/*`), M4 marketplace/moderation/wishlist/notifications (`/api/listings/*`, `/api/admin/*`, `/api/wishlist/*`, `/api/notifications/*`), M5 native persistent buyer-seller messaging (`/api/conversations*`), versioned SQL migrations (`V001`–`V006`), local admin provisioning CLI (`AdminProvisionCli`), and Vite `/api` proxying (`vite.config.js`).
-  - **M6 Frontend Chat Boundary**: Native messaging backend APIs and `src/api/chatApi.js` REST wrappers are ready in M5; `ChatContext.jsx` / `ChatModal.jsx` remain gated in ordinary Backend Mode until **M6** connects adaptive REST polling.
+  - **Backend & Persistence (`backend/`, `database/`) — M2 – M6**: JDK 21-targeted `com.sun.net.httpserver.HttpServer` + Maven Wrapper + MySQL Connector/J 8.4.0 providing `GET /api/health`, `GET /api/ready`, genuine M3 authentication (`/api/auth/*`), M4 marketplace/moderation/wishlist/notifications (`/api/listings/*`, `/api/admin/*`, `/api/wishlist/*`, `/api/notifications/*`), M5–M6 native persistent buyer-seller messaging (`/api/conversations*`) with adaptive REST polling in `ChatContext.jsx` / `ChatModal.jsx` / `chatMapper.js`, versioned SQL migrations (`V001`–`V006`), local admin provisioning CLI (`AdminProvisionCli`), and Vite `/api` proxying (`vite.config.js`).
 
 ---
 
@@ -133,7 +132,7 @@ npm run preview
 - **Prerequisites**: JDK 21+ (verified with JDK `26.0.1` targeting `--release 21`), MySQL Server `8.0+`, Node.js `20+`.
 - **Database Setup & Migrations**: See [database/README.md](database/README.md) (`V001` through `V006`).
 - **Backend, Auth, Marketplace & Messaging Architecture**: See [backend/README.md](backend/README.md), [docs/AUTHENTICATION_ARCHITECTURE.md](docs/AUTHENTICATION_ARCHITECTURE.md), [docs/MARKETPLACE_ARCHITECTURE.md](docs/MARKETPLACE_ARCHITECTURE.md), and [docs/MESSAGING_ARCHITECTURE.md](docs/MESSAGING_ARCHITECTURE.md).
-- **Configuration**: Copy [backend/.env.example](file:///c:/Users/thesa/Desktop/UNIMART/UniMart/backend/.env.example) to gitignored `backend/.env` or export `APP_HOST`, `APP_PORT`, `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD`, optional `SMTP_*` and `GOOGLE_CLIENT_ID`.
+- **Configuration**: Copy [backend/.env.example](backend/.env.example) to gitignored `backend/.env` or export `APP_HOST`, `APP_PORT`, `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD`, optional `SMTP_*` and `GOOGLE_CLIENT_ID`.
 - **One-Step Windows Launcher**:
   ```powershell
   .\start-unimart.bat
@@ -159,4 +158,4 @@ npm run preview
 - **Database Connection Failures (`/api/ready` returns HTTP `503`)**: Ensure MySQL 8.0 is running on `127.0.0.1:3306`, verify `backend/.env` credentials, and apply migrations `V001` through `V006` using [database/README.md](database/README.md).
 - **Email Delivery / Google Sign-In Unconfigured Locally**: Without `SMTP_*` variables or `GOOGLE_CLIENT_ID` configured on the Java server, email verification resends, password reset email sends, and Google Sign-In return honest `503`/`501` unconfigured errors rather than simulating success.
 - **Stale Vite Dev Cache After Branch Switches**: If the dev server shows an outdated bundle or lazy-import error after pulling changes, stop Vite, delete `node_modules/.vite`, and run `npm run dev -- --force`.
-- **M6 Frontend Chat Scope**: Authentication, listings, photos, administrative moderation, wishlists, moderation notifications, and M5 buyer-seller messaging APIs (`/api/conversations*`) are persisted in Java + MySQL (`V006`). React chat UI integration (`ChatContext.jsx` / `ChatModal.jsx`) remains gated in Backend Mode until **M6** connects adaptive REST polling.
+- **Local Configuration Blockers (SMTP / Google OAuth)**: Live verification-email sending and Google SSO remain honestly disabled (`503`/`501`) until valid `SMTP_*` credentials and `GOOGLE_CLIENT_ID` are provided. Authentication, marketplace listings, moderation, wishlists, notifications, and M5–M6 buyer-seller persistent messaging (`/api/conversations*` + `ChatContext` adaptive polling) run live against Java + MySQL (`V006`).

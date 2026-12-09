@@ -174,13 +174,6 @@ export default function SavedPage() {
   const handleChatClick = (e, item) => {
     if (e) e.stopPropagation();
     if (!user) return;
-    if (!IS_DEMO_MODE) {
-      setAdminAlert({
-        type: 'info',
-        text: 'Persistent cross-user messaging is scheduled for M5–M6.'
-      });
-      return;
-    }
     if (isUserListingOwner(item, user)) {
       setAdminAlert({
         type: 'info',
@@ -188,7 +181,12 @@ export default function SavedPage() {
       });
       return;
     }
-    openChatWithItem(item);
+    Promise.resolve(openChatWithItem(item)).catch((err) => {
+      setAdminAlert({
+        type: 'warning',
+        text: err?.message || 'Unable to open chat for this listing.'
+      });
+    });
   };
 
   const handleBuyClick = (e, item) => {
@@ -431,12 +429,12 @@ export default function SavedPage() {
         </Suspense>
       )}
 
-      {IS_DEMO_MODE && hasLoadedChat && (
+      {hasLoadedChat && (
         <Suspense fallback={null}>
           <ChatModal />
         </Suspense>
       )}
-      {IS_DEMO_MODE && !listingForm.isSellModalOpen && <FloatingChatButton />}
+      {!listingForm.isSellModalOpen && <FloatingChatButton />}
     </div>
   );
 }

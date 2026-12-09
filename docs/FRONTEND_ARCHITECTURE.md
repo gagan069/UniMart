@@ -10,7 +10,7 @@
     - `AuthContext` (`authContextState.js`): Server-authoritative session hydration (`GET /api/auth/session` with `loading`/`authenticated`/`unauthenticated`/`unavailable` states, `BroadcastChannel` + storage-ping cross-tab logout/login sync) in ordinary builds, and `?as=` demo switcher / simulated login ONLY when `VITE_DEMO_MODE=true`.
     - `ThemeContext` (`themeContextState.js`): Light/dark `data-theme` persistence (`unimart-theme`).
     - `CartContext` (`cartContextState.js`): Mode-scoped, account-isolated campus cart items (`demo_<id>` vs `backend_<id>`), `MeetupReviewModal` state, listing-change reconciliation notices, and account-specific notifications (`accountStorage.js`).
-    - `ChatContext` (`chatContextState.js`): Mode-scoped, account-isolated peer-to-peer chat threads and per-listing editable inquiry drafts.
+    - `ChatContext` (`chatContextState.js`): Mode-scoped, account-isolated buyer-seller chat threads, server-mapped conversation/message state (`chatMapper.js`), per-conversation editable drafts, adaptive REST polling (`2s`/`5s`/`12s`), and Demo Mode simulated local threads.
 - **Styling & Icon Optimization**: Tokenized CSS design system (`src/index.css`, `src/Dashboard.css`, route-scoped CSS loaded only with lazy routes; `.material-symbols-outlined` bounded to `1em × 1em`). Material Symbols Outlined is bundled via a reproducible local ligature subset (`scripts/subset-material-symbols.mjs` -> `src/assets/fonts/material-symbols-outlined-subset.woff2`, shrinking font weight from `4.03 MB` to `10.86 KB`).
 
 ## 2. Performance & Optimization Architecture
@@ -69,11 +69,14 @@ Measured on `npm run build` (Vite `v8.2.2`, `135` modules, built in `317ms`) and
   - `/saved` (`SavedPage`): FCP `472 ms`, LCP `1084 ms`, CLS `0.0015`, `0` long tasks, `127.23 KB` JS transferred
   - `/admin` (`AdminPage`): FCP `436 ms`, LCP `788 ms`, CLS `0.1458`, `0` long tasks, `121.38 KB` JS transferred
 
-## 6. Backend Mode (M3 + M4.1–M4.3) & M5 Messaging Boundaries
+## 6. Backend Mode (M3 + M4.1–M4.3 + M5–M6) Integration
 
 - **Backend Mode (`!IS_DEMO_MODE`)**:
   - `src/api/httpClient.js` enforces same-origin `HttpOnly; SameSite=Lax` credentials, `X-Requested-With: UniMart` CSRF protection, `AbortController` propagation, GET-only transient retry, and structured HTTP `409` conflict metadata.
   - `src/api/listingMapper.js` safely normalizes `BIGINT` listing/seller IDs as strings and keeps `version` / `proposalVersion` tokens intact across `isUserListingOwner`, `canManageListing`, `selectors.js`, `listingsApi.js`, `wishlistApi.js`, `notificationsApi.js`, and `CartContext.jsx`.
-  - `Dashboard.jsx`, `ListingDetailsPage.jsx`, `SavedPage.jsx`, `useListingForm.js`, `AdminPage.jsx`, and `AdminConfirmModal.jsx` perform genuine Java/MySQL (`V005`) reads and writes, server-side search/multi-condition filter/pagination, real JPEG compression uploads, mandatory moderation reasons, partial combined price/content update recovery, account-epoch/request-guarded wishlist state, and explicit `409` conflict refreshes with zero silent demo fallback.
-- **Demo Mode (`VITE_DEMO_MODE=true` / `--mode demo`)**: Preserves isolated `localStorage` simulation (`listingsDemoApi.js`, `SEEDED_USERS`, `?as=`, `Reset demo data`, and local demo chat drafts) cleanly for offline demonstration and regression tests.
-  - **M5–M6 Messaging Boundary**: Native Java/MySQL persistent messaging APIs (`V006`, `/api/conversations*`) and `src/api/chatApi.js` REST wrappers are prepared in **M5** ([docs/MESSAGING_ARCHITECTURE.md](docs/MESSAGING_ARCHITECTURE.md)); `ChatContext.jsx` remains gated in ordinary Backend Mode until **M6** connects adaptive REST polling.
+  - `Dashboard.jsx`, `ListingDetailsPage.jsx`, `SavedPage.jsx`, `useListingForm.js`, `AdminPage.jsx`, and `AdminConfirmModal.jsx` perform genuine Java/MySQL (`V006`) reads and writes, server-side search/multi-condition filter/pagination, real JPEG compression uploads, mandatory moderation reasons, partial combined price/content update recovery, account-epoch/request-guarded wishlist state, and explicit `409` conflict refreshes with zero silent demo fallback.
+  - **M6 Persistent Buyer-Seller Messaging (`chatApi.js`, `chatMapper.js`, `ChatContext.jsx`, `ChatModal.jsx`, `FloatingChatButton.jsx`, `MeetupReviewModal.jsx`)**:
+    - Preserves `BIGINT` database IDs as trimmed strings end-to-end; determines sender ownership strictly by server user IDs (`senderId`) and renders bodies as plain React text nodes (no `dangerouslySetInnerHTML`).
+    - Coordinates adaptive sequential REST polling (`2000ms` active visible thread, `5000ms` open inbox list, `12000ms` minimized/closed authenticated background, paused when `document.hidden`, immediate refresh on `visibilitychange`/`focus`/`online`, exponential backoff + `Retry-After`, stopped on logout or `401`).
+    - Supports `beforeSeq` scroll-preserving older history pagination, bounded contiguous `afterSeq` catch-up loops, periodic recent-window refreshes so reactions & read receipts update without new messages, idempotent `clientMessageId` retries (`200` replay / `409` conflict handling), explicit `add`/`remove` reaction requests, visible-only `markAsRead` with explicit `lastReadSeq`, and `accountEpochRef` isolation across account switches.
+- **Demo Mode (`VITE_DEMO_MODE=true` / `--mode demo`)**: Preserves isolated `localStorage` simulation (`listingsDemoApi.js`, `SEEDED_USERS`, `?as=`, `Reset demo data`, and local demo chat drafts) cleanly for offline demonstration and regression tests without hitting `/api/conversations*`.

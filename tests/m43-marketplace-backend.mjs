@@ -646,11 +646,13 @@ async function runSuite() {
     await client.navigate(`${baseUrl}/`, 200);
     await client.waitForAuthSettled(8000);
 
-    // Verify M5 Chat boundary cleanly
+    // Verify genuine M6 Backend Mode chat opens cleanly for the live listing
     await client.waitForCondition(`Boolean(document.querySelector('.unimart-product-card button[aria-label*="Chat" i], .unimart-card-quick-chat-btn'))`, 6000);
     await client.evalExpr(`document.querySelector('.unimart-product-card button[aria-label*="Chat" i], .unimart-card-quick-chat-btn')?.click()`);
-    const m5NoticeOk = Boolean(await client.waitForCondition(`/M5/i.test(document.body.innerText)`, 4000));
-    pass('Boundary', 'Backend Mode shows clear M5-M6 boundary notice instead of fake local chat', m5NoticeOk);
+    const chatOpenedOk = Boolean(await client.waitForCondition(`Boolean(document.querySelector('.unimart-airbnb-chat-window-card textarea[aria-label="Message text"]')) && /PS5 DualSense White/i.test(document.querySelector('.unimart-chat-header-title')?.textContent || '')`, 6000));
+    pass('Messaging', 'Backend Mode opens genuine persistent seller chat modal for live listing', chatOpenedOk);
+    await client.evalExpr(`document.querySelector('.unimart-airbnb-chat-window-card button[aria-label="Close chat"]')?.click()`);
+    await client.waitForCondition(`!document.querySelector('.unimart-airbnb-chat-window-card')`, 4000);
 
     // Responsive check on /, /saved, /admin (signed out/public) across 320, 390, 1366, 1920
     let overflowFailures = 0;

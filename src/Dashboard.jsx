@@ -537,18 +537,18 @@ export default function Dashboard({ onGoToLogin }) {
       }
 
       if (type === 'open_chat') {
-        if (!IS_DEMO_MODE) {
-          setAdminAlert({
-            type: 'info',
-            text: 'Persistent cross-user messaging is scheduled for M5–M6.'
-          });
-        } else if (isUserListingOwner(target, user)) {
+        if (isUserListingOwner(target, user)) {
           setAdminAlert({
             type: 'info',
             text: 'This is your own listing! You can manage it under "My Listings".'
           });
         } else {
-          openChatWithItem(target);
+          Promise.resolve(openChatWithItem(target)).catch((err) => {
+            setAdminAlert({
+              type: 'warning',
+              text: err?.message || 'Unable to start a chat for this listing right now.'
+            });
+          });
         }
       }
     };
@@ -855,13 +855,6 @@ export default function Dashboard({ onGoToLogin }) {
         redirectGuestToLogin({ type: 'open_chat', listingId: item.id });
         return;
       }
-      if (!IS_DEMO_MODE) {
-        setAdminAlert({
-          type: 'info',
-          text: 'Persistent cross-user messaging is scheduled for M5–M6. Switch to Demo Mode (--mode demo) to preview local chat threads.'
-        });
-        return;
-      }
       if (isUserListingOwner(item, user)) {
         setAdminAlert({
           type: 'info',
@@ -869,7 +862,12 @@ export default function Dashboard({ onGoToLogin }) {
         });
         return;
       }
-      openChatWithItem(item);
+      Promise.resolve(openChatWithItem(item)).catch((err) => {
+        setAdminAlert({
+          type: 'warning',
+          text: err?.message || 'Unable to open chat for this listing.'
+        });
+      });
     },
     [user, redirectGuestToLogin, setAdminAlert, openChatWithItem]
   );
@@ -1168,14 +1166,14 @@ export default function Dashboard({ onGoToLogin }) {
 
       <CampusInfoModal topic={infoTopic} onClose={() => setInfoTopic(null)} />
 
-      {/* Real-time Campus Marketplace Chat (Demo Mode only until M5) */}
-      {IS_DEMO_MODE && hasLoadedChat && (
+      {/* Campus Marketplace Chat (Demo Mode local state / Backend Mode persistent REST polling) */}
+      {hasLoadedChat && (
         <Suspense fallback={null}>
           <ChatModal />
         </Suspense>
       )}
       {/* Hide FloatingChatButton while Sell modal is open so it doesn't obstruct or show above backdrop */}
-      {IS_DEMO_MODE && !listingForm.isSellModalOpen && <FloatingChatButton />}
+      {!listingForm.isSellModalOpen && <FloatingChatButton />}
     </div>
   );
 }

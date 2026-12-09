@@ -388,7 +388,7 @@ public class ConversationDao {
 
   static Optional<ConversationRecord> findByIdForUpdate(Connection conn, long conversationId)
       throws SQLException {
-    String sql = BASE_CONVERSATION_SELECT + " WHERE c.id = ? LIMIT 1 FOR UPDATE";
+    String sql = BASE_CONVERSATION_SELECT + " WHERE c.id = ? LIMIT 1 FOR UPDATE OF c";
     try (PreparedStatement stmt = conn.prepareStatement(sql)) {
       stmt.setLong(1, conversationId);
       try (ResultSet rs = stmt.executeQuery()) {

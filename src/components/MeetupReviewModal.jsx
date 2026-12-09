@@ -1,7 +1,11 @@
-import React, { useEffect, useMemo, useRef } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import ListingImage from './ListingImage.jsx';
 import { useFocusTrap } from '../hooks/useFocusTrap.js';
+import { useAuth } from '../context/authContextState.js';
+import { IS_DEMO_MODE } from '../lib/demoMode.js';
+import { listingsApi } from '../api/listingsApi.js';
+import { canViewListingDetails } from '../lib/listingUtils.js';
 
 export default function MeetupReviewModal({
   isOpen,
@@ -10,8 +14,11 @@ export default function MeetupReviewModal({
   subtotal = 0,
   onOpenSellerChat
 }) {
+  const { user } = useAuth() || {};
   const closeBtnRef = useRef(null);
   const dialogRef = useRef(null);
+  const [openingSellerId, setOpeningSellerId] = useState(null);
+  const [meetupAlert, setMeetupAlert] = useState(null);
 
   useFocusTrap(Boolean(isOpen), dialogRef, { initialFocusRef: closeBtnRef });
 
@@ -54,17 +61,77 @@ export default function MeetupReviewModal({
 
   if (!isOpen) return null;
 
-  const buildDraftMessage = (group) => {
-    if (!group || group.items.length === 0) return '';
-    if (group.items.length === 1) {
-      const single = group.items[0];
+  const buildDraftMessage = (groupItems) => {
+    if (!groupItems || groupItems.length === 0) return '';
+    if (groupItems.length === 1) {
+      const single = groupItems[0];
       const spotPart = single.meetupSpot ? ` near ${single.meetupSpot}` : '';
       return `Hi! I'm interested in your ${single.title} listed for ₹${Number(single.price || 0).toLocaleString('en-IN')}${spotPart}. Is it still available, and can we arrange a campus meetup?`;
     }
-    const itemsSummary = group.items
+    const itemsSummary = groupItems
       .map((i) => `${i.title} (₹${Number(i.price || 0).toLocaleString('en-IN')})`)
       .join(', ');
     return `Hi! I'm interested in these listings: ${itemsSummary}. Are they still available to arrange an in-person campus meetup?`;
+  };
+
+  const handleOpenGroupChat = async (group) => {
+    if (!group || !onOpenSellerChat || openingSellerId) return;
+    setMeetupAlert(null);
+
+    const sortedItems = [...group.items].sort((a, b) =>
+      String(a.id).localeCompare(String(b.id))
+    );
+
+    if (IS_DEMO_MODE) {
+      const draftText = buildDraftMessage(sortedItems);
+      const targetItem = sortedItems[0]?.listingObj || sortedItems[0];
+      if (targetItem) {
+        onOpenSellerChat(targetItem, draftText);
+      }
+      return;
+    }
+
+    setOpeningSellerId(group.sellerId);
+    try {
+      const checks = await Promise.all(
+        sortedItems.map(async (entry) => {
+          try {
+            const res = await listingsApi.getListingById(entry.id, user);
+            const live = res?.data;
+            if (!live) return null;
+            const access = canViewListingDetails(live, user);
+            if (!access.allowed || live.status !== 'approved') return null;
+            return {
+              ...entry,
+              title: live.title,
+              price: live.price,
+              meetupSpot: live.notes || live.pickupSpot || live.meetupSpot || entry.meetupSpot,
+              listingObj: live
+            };
+          } catch {
+            return null;
+          }
+        })
+      );
+
+      const verifiedItems = checks.filter(Boolean);
+      if (verifiedItems.length === 0) {
+        setMeetupAlert(
+          `None of the selected listings from ${group.sellerName} are currently available for a new chat.`
+        );
+        return;
+      }
+
+      const draftText = buildDraftMessage(verifiedItems);
+      const anchor = verifiedItems[0].listingObj || verifiedItems[0];
+      await Promise.resolve(onOpenSellerChat(anchor, draftText));
+    } catch (err) {
+      setMeetupAlert(
+        err?.message || `Unable to open chat with ${group.sellerName} right now.`
+      );
+    } finally {
+      setOpeningSellerId(null);
+    }
   };
 
   return (
@@ -114,6 +181,12 @@ export default function MeetupReviewModal({
             UniMart does not process online payments or automated bookings. Opening a chat prepares an editable draft—nothing is sent or reserved until you send it directly.
           </span>
         </div>
+
+        {meetupAlert && (
+          <div className="alert alert-warning py-2 px-3 small mb-3" role="status">
+            {meetupAlert}
+          </div>
+        )}
 
         {sellerGroups.length === 0 ? (
           <div className="text-center py-4 text-muted small">
@@ -173,16 +246,15 @@ export default function MeetupReviewModal({
                   type="button"
                   className="unimart-sell-btn unimart-meetup-cta-btn w-100 justify-content-center"
                   style={{ fontSize: '0.84rem' }}
-                  onClick={() => {
-                    const draftText = buildDraftMessage(group);
-                    const targetItem = group.items[0]?.listingObj || group.items[0];
-                    if (onOpenSellerChat && targetItem) {
-                      onOpenSellerChat(targetItem, draftText);
-                    }
-                  }}
+                  disabled={openingSellerId === group.sellerId}
+                  onClick={() => handleOpenGroupChat(group)}
                 >
                   <span className="material-symbols-outlined" style={{ fontSize: '18px' }}>chat</span>
-                  <span>Open Chat &amp; Draft Message to {group.sellerName}</span>
+                  <span>
+                    {openingSellerId === group.sellerId
+                      ? `Opening chat with ${group.sellerName}...`
+                      : `Open Chat & Draft Message to ${group.sellerName}`}
+                  </span>
                 </button>
               </section>
             ))}

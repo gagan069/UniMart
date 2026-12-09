@@ -75,7 +75,21 @@ node tests/m43-marketplace-backend.mjs --chrome
 node tests/m43-marketplace-backend.mjs --edge
 ```
 
-### 5. Phase 8.1 External QA Verification Suite (`tests/external-qa-suite.mjs`)
+### 5. M6 Genuine Multi-User Messaging & Polling E2E Suite (`tests/m6-chat-backend.mjs`)
+
+Drives two completely isolated headless browser profiles (Seller + Buyer) plus an unauthorized third-user probe against the ordinary production bundle (`npm run build`), `vite preview`, isolated Java `HttpServer` (`unimart_test`), and MySQL `V006`:
+
+- Guest `open_chat` intent login replay, conversation creation/reuse deduplication, plain-text body escaping (`0` injected HTML nodes), and server unread/read-receipt updates.
+- Live adaptive ~2s/5s/12s REST polling, hidden-tab pause & visibility resume, logout stop, persistent message reactions updating without new messages, and reload persistence.
+- Controlled post-commit response-drop simulation confirming idempotent `Retry` with reused `clientMessageId` and zero duplicate rows.
+- `beforeSeq` older-history pagination preserving scroll offset, isolated conversation drafts (`#16`), multi-seller `MeetupReviewModal` drafting without auto-sending/cart clearing, `Sold`/`Removed` lifecycle transitions, account-switch race protection, responsive viewports (`320px..1920px`), and `axe-core` WCAG 2.1 AA checks across light & dark themes.
+
+```powershell
+node tests/m6-chat-backend.mjs --chrome
+node tests/m6-chat-backend.mjs --edge
+```
+
+### 6. Phase 8.1 External QA Verification Suite (`tests/external-qa-suite.mjs`)
 
 Verifies Phase 8.1 UI/marketplace/accessibility fixes (`docs/EXTERNAL_QA_MATRIX.md`). *(Note: After M3 replaced simulated `localStorage` auth on ordinary builds, non-demo checks validate locked demo shortcuts while full marketplace/moderation assertions use demo-mode accounts or `m3-auth-backend.mjs`.)*
 

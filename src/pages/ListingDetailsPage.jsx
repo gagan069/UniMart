@@ -319,13 +319,6 @@ export default function ListingDetailsPage() {
       redirectGuestToLogin({ type: 'open_chat', listingId: targetItem.id });
       return;
     }
-    if (!IS_DEMO_MODE) {
-      setAdminAlert({
-        type: 'info',
-        text: 'Persistent cross-user messaging is scheduled for M5–M6. Switch to Demo Mode (--mode demo) to preview local chat threads.'
-      });
-      return;
-    }
     if (isUserListingOwner(targetItem, user)) {
       setAdminAlert({
         type: 'info',
@@ -333,7 +326,12 @@ export default function ListingDetailsPage() {
       });
       return;
     }
-    openChatWithItem(targetItem);
+    Promise.resolve(openChatWithItem(targetItem)).catch((err) => {
+      setAdminAlert({
+        type: 'warning',
+        text: err?.message || 'Unable to open chat for this listing.'
+      });
+    });
   };
 
   const handleBuyClick = (e, targetItem = item) => {
@@ -371,42 +369,75 @@ export default function ListingDetailsPage() {
     const { type, listingId } = intent.action;
     if (type === 'open_sell') {
       listingForm.openSellModal();
-      return;
+      return undefined;
     }
-    const target = listingId
-      ? rawListings.find((l) => String(l.id) === String(listingId))
-      : item;
-    if (!target) return;
 
-    if (type === 'save') {
-      if (wishlistIds.includes(String(target.id))) {
-        setAdminAlert({
-          type: 'info',
-          text: `"${target.title}" is already in your Saved Items.`
-        });
-      } else {
-        dispatch(toggleWishlistItem({ userId: user.id, listingId: target.id }));
-        setAdminAlert({
-          type: 'success',
-          text: `Saved "${target.title}" to your wishlist.`
-        });
+    let cancelled = false;
+    const executeReplay = async () => {
+      let target = listingId
+        ? rawListings.find((l) => String(l.id) === String(listingId))
+        : item;
+      if (!target && listingId && !IS_DEMO_MODE) {
+        try {
+          const fetched = await listingsApi.getListingById(listingId, user);
+          target = fetched.data;
+        } catch {
+          target = null;
+        }
       }
-      return;
-    }
-    if (type === 'add_to_cart') {
-      handleAddToCart(target);
-      return;
-    }
-    if (type === 'open_chat') {
-      if (isUserListingOwner(target, user)) {
+      if (cancelled) return;
+      if (!target) {
         setAdminAlert({
-          type: 'info',
-          text: 'This is your own listing! You can manage it directly here or under "My Listings".'
+          type: 'warning',
+          text: 'That listing is no longer available.'
         });
-      } else {
-        openChatWithItem(target);
+        return;
       }
-    }
+
+      if (type === 'save') {
+        if (wishlistIds.includes(String(target.id))) {
+          setAdminAlert({
+            type: 'info',
+            text: `"${target.title}" is already in your Saved Items.`
+          });
+        } else {
+          dispatch(toggleWishlistItem({ userId: user.id, listingId: target.id }));
+          setAdminAlert({
+            type: 'success',
+            text: `Saved "${target.title}" to your wishlist.`
+          });
+        }
+        return;
+      }
+      if (type === 'add_to_cart') {
+        handleAddToCart(target);
+        return;
+      }
+      if (type === 'open_chat') {
+        if (isUserListingOwner(target, user)) {
+          setAdminAlert({
+            type: 'info',
+            text: 'This is your own listing! You can manage it directly here or under "My Listings".'
+          });
+        } else {
+          try {
+            await openChatWithItem(target);
+          } catch (err) {
+            if (!cancelled) {
+              setAdminAlert({
+                type: 'warning',
+                text: err?.message || 'Unable to start a chat for this listing.'
+              });
+            }
+          }
+        }
+      }
+    };
+
+    executeReplay();
+    return () => {
+      cancelled = true;
+    };
   }, [
     user,
     listingsStatus,
@@ -984,12 +1015,12 @@ export default function ListingDetailsPage() {
         </Suspense>
       )}
 
-      {IS_DEMO_MODE && hasLoadedChat && (
+      {hasLoadedChat && (
         <Suspense fallback={null}>
           <ChatModal />
         </Suspense>
       )}
-      {IS_DEMO_MODE && !listingForm.isSellModalOpen && <FloatingChatButton />}
+      {!listingForm.isSellModalOpen && <FloatingChatButton />}
     </div>
   );
 }

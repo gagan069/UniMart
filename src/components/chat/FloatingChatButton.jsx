@@ -39,7 +39,7 @@ export default function FloatingChatButton() {
         </div>
         <div className="d-flex align-items-center gap-1">
           {unreadTotal > 0 && (
-            <span className="badge rounded-pill bg-danger" style={{ fontSize: '0.7rem' }}>
+            <span className="badge rounded-pill bg-danger" aria-hidden="true" style={{ fontSize: '0.7rem' }}>
               {unreadTotal}
             </span>
           )}
@@ -56,7 +56,13 @@ export default function FloatingChatButton() {
       type="button"
       className="unimart-chat-floating-btn"
       onClick={toggleChat}
-      aria-label={isOpen ? 'Close campus marketplace chat' : 'Messages — Open campus marketplace chat'}
+      aria-label={
+        isOpen
+          ? 'Close campus marketplace chat'
+          : unreadTotal > 0
+            ? `Messages — ${unreadTotal} unread, open campus marketplace chat`
+            : 'Messages — Open campus marketplace chat'
+      }
       title="Chat with campus sellers"
     >
       <div className="chat-btn-icon-wrap">
@@ -64,7 +70,7 @@ export default function FloatingChatButton() {
           {isOpen ? 'close' : 'chat'}
         </span>
         {!isOpen && unreadTotal > 0 && (
-          <span className="unimart-chat-unread-badge">{unreadTotal}</span>
+          <span className="unimart-chat-unread-badge" aria-hidden="true">{unreadTotal}</span>
         )}
       </div>
       <span className="chat-btn-label">

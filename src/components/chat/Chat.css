@@ -575,20 +575,24 @@
 
 .unimart-chat-item-sublabel {
   font-size: 0.72rem;
-  color: #717171;
+  color: #595959;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
 [data-theme='dark'] .unimart-chat-item-sublabel {
-  color: #94a3b8;
+  color: #cbd5e1;
 }
 
 .unimart-chat-item-date {
   font-size: 0.7rem;
-  color: #717171;
+  color: #595959;
   flex-shrink: 0;
+}
+
+[data-theme='dark'] .unimart-chat-item-date {
+  color: #cbd5e1;
 }
 
 .unimart-chat-item-title {
@@ -607,7 +611,7 @@
 
 .unimart-chat-item-seller-line {
   font-size: 0.72rem;
-  color: #717171;
+  color: #595959;
   margin-bottom: 2px;
   white-space: nowrap;
   overflow: hidden;
@@ -615,12 +619,12 @@
 }
 
 [data-theme='dark'] .unimart-chat-item-seller-line {
-  color: #94a3b8;
+  color: #cbd5e1;
 }
 
 .unimart-chat-item-snippet {
   font-size: 0.75rem;
-  color: #717171;
+  color: #595959;
   margin: 0;
   white-space: nowrap;
   overflow: hidden;
@@ -628,7 +632,7 @@
 }
 
 [data-theme='dark'] .unimart-chat-item-snippet {
-  color: #94a3b8;
+  color: #cbd5e1;
 }
 
 /* Empty Sidebar State (When user has never chatted) */
@@ -1148,10 +1152,14 @@
 
 .unimart-chat-input-hint {
   font-size: 0.7rem;
-  color: #94a3b8;
+  color: #595959;
   display: flex;
   align-items: center;
   gap: 4px;
+}
+
+[data-theme='dark'] .unimart-chat-input-hint {
+  color: #94a3b8;
 }
 
 .unimart-chat-input-hint kbd {

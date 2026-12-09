@@ -119,7 +119,7 @@ export const chatApi = {
 
     return apiRequest('/api/conversations', {
       method: 'POST',
-      body: JSON.stringify({ listingId: Number(listingId) }),
+      body: JSON.stringify({ listingId: String(listingId ?? '').trim() }),
       signal
     });
   },

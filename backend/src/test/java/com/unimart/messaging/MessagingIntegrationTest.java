@@ -753,6 +753,125 @@ class MessagingIntegrationTest {
     assertTrue(deltaRes.body().length() < 512, "Empty incremental poll payload should stay compact");
   }
 
+  @Test
+  void mixedConcurrentOperationsAvoidDeadlocksAndPreserveConsistentReadAndSeqState() throws Exception {
+    HttpClient buyerClient = login("msg.buyer@chitkara.edu.in", "BuyerPass#2026");
+    HttpClient sellerClient = login("msg.seller@chitkara.edu.in", "SellerPass#2026");
+    HttpClient adminClient = login("msg.admin@chitkara.edu.in", "AdminPass#2026");
+
+    long listingId = createListing(sellerClient, "Concurrent Mixed Ops Item");
+    assertEquals(200, postJson(adminClient, "/api/admin/listings/" + listingId + "/approve",
+        "{\"expectedListingVersion\":1}").statusCode());
+    long convId = startConversation(buyerClient, listingId);
+
+    // Seed initial message so reaction and markAsRead workers have a valid target immediately
+    HttpResponse<String> seedRes = postJson(buyerClient, "/api/conversations/" + convId + "/messages",
+        "{\"body\":\"Seed message for concurrent lock check\",\"clientMessageId\":\"mix-seed-1\"}");
+    assertEquals(201, seedRes.statusCode(), seedRes.body());
+    long seedMsgId = JsonParser.parseString(seedRes.body()).getAsJsonObject()
+        .getAsJsonObject("message").get("id").getAsLong();
+
+    int rounds = 6;
+    CountDownLatch ready = new CountDownLatch(4);
+    CountDownLatch start = new CountDownLatch(1);
+    ExecutorService pool = Executors.newFixedThreadPool(4);
+    List<Future<List<Integer>>> futures = new ArrayList<>();
+
+    // Worker 1: Buyer sends messages concurrently
+    futures.add(pool.submit(() -> {
+      List<Integer> codes = new ArrayList<>();
+      ready.countDown();
+      start.await();
+      for (int i = 1; i <= rounds; i++) {
+        HttpResponse<String> r = postJson(buyerClient, "/api/conversations/" + convId + "/messages",
+            "{\"body\":\"Buyer concurrent " + i + "\",\"clientMessageId\":\"mix-b-" + i + "\"}");
+        codes.add(r.statusCode());
+      }
+      return codes;
+    }));
+
+    // Worker 2: Seller sends replies concurrently
+    futures.add(pool.submit(() -> {
+      List<Integer> codes = new ArrayList<>();
+      ready.countDown();
+      start.await();
+      for (int i = 1; i <= rounds; i++) {
+        HttpResponse<String> r = postJson(sellerClient, "/api/conversations/" + convId + "/messages",
+            "{\"body\":\"Seller concurrent " + i + "\",\"clientMessageId\":\"mix-s-" + i + "\"}");
+        codes.add(r.statusCode());
+      }
+      return codes;
+    }));
+
+    // Worker 3: Seller & Buyer alternate markAsRead (exercises findByIdForUpdate without lock inversion)
+    futures.add(pool.submit(() -> {
+      List<Integer> codes = new ArrayList<>();
+      ready.countDown();
+      start.await();
+      for (int i = 1; i <= rounds; i++) {
+        HttpResponse<String> r1 = postJson(sellerClient, "/api/conversations/" + convId + "/read", "{}");
+        codes.add(r1.statusCode());
+        HttpResponse<String> r2 = postJson(buyerClient, "/api/conversations/" + convId + "/read", "{}");
+        codes.add(r2.statusCode());
+      }
+      return codes;
+    }));
+
+    // Worker 4: Seller toggles reactions and flips sold -> relist mid-stream
+    futures.add(pool.submit(() -> {
+      List<Integer> codes = new ArrayList<>();
+      ready.countDown();
+      start.await();
+      String[] emojis = {"👍", "❤️", "🔥"};
+      for (int i = 0; i < rounds; i++) {
+        String action = (i % 2 == 0) ? "add" : "remove";
+        HttpResponse<String> reactRes = postJson(sellerClient,
+            "/api/conversations/" + convId + "/messages/" + seedMsgId + "/reactions",
+            "{\"emoji\":\"" + emojis[i % emojis.length] + "\",\"action\":\"" + action + "\"}");
+        codes.add(reactRes.statusCode());
+        if (i == 1) {
+          codes.add(postJson(sellerClient, "/api/listings/" + listingId + "/sold",
+              "{\"expectedListingVersion\":2}").statusCode());
+        } else if (i == 3) {
+          codes.add(postJson(sellerClient, "/api/listings/" + listingId + "/relist",
+              "{\"expectedListingVersion\":3}").statusCode());
+        }
+      }
+      return codes;
+    }));
+
+    ready.await();
+    start.countDown();
+    for (Future<List<Integer>> fut : futures) {
+      List<Integer> statusCodes = fut.get();
+      for (int code : statusCodes) {
+        assertTrue(code == 200 || code == 201, "Expected 200/201 without deadlock or 500, got: " + code);
+      }
+    }
+    pool.shutdown();
+
+    // Final catch-up markAsRead by both sides to verify accurate sequential ordering and unread reconciliation
+    assertEquals(200, postJson(buyerClient, "/api/conversations/" + convId + "/read", "{}").statusCode());
+    assertEquals(200, postJson(sellerClient, "/api/conversations/" + convId + "/read", "{}").statusCode());
+
+    JsonObject history = JsonParser.parseString(
+        get(buyerClient, "/api/conversations/" + convId + "/messages?limit=50").body()).getAsJsonObject();
+    JsonArray items = history.getAsJsonArray("items");
+    int expectedTotal = 1 + (rounds * 2);
+    assertEquals(expectedTotal, items.size());
+    for (int idx = 0; idx < items.size(); idx++) {
+      assertEquals(idx + 1L, items.get(idx).getAsJsonObject().get("conversationSeq").getAsLong(),
+          "Per-conversation sequence must remain contiguous without gaps or duplicates");
+    }
+
+    JsonObject buyerUnread = JsonParser.parseString(
+        get(buyerClient, "/api/conversations/unread-count").body()).getAsJsonObject();
+    JsonObject sellerUnread = JsonParser.parseString(
+        get(sellerClient, "/api/conversations/unread-count").body()).getAsJsonObject();
+    assertEquals(0, buyerUnread.get("totalUnreadMessages").getAsInt());
+    assertEquals(0, sellerUnread.get("totalUnreadMessages").getAsInt());
+  }
+
   private long startConversation(HttpClient client, long listingId) throws Exception {
     HttpResponse<String> res = postJson(client, "/api/conversations", "{\"listingId\":" + listingId + "}");
     assertTrue(res.statusCode() == 200 || res.statusCode() == 201, res.body());
