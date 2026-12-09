@@ -80,13 +80,30 @@ public interface GoogleTokenVerifier {
         }
         JsonObject json = JsonParser.parseString(resp.body()).getAsJsonObject();
         String aud = json.has("aud") ? json.get("aud").getAsString() : "";
+        String iss = json.has("iss") ? json.get("iss").getAsString() : "";
+        String expStr = json.has("exp") ? json.get("exp").getAsString() : "";
         String email = json.has("email") ? json.get("email").getAsString() : "";
         String emailVerified = json.has("email_verified") ? json.get("email_verified").getAsString() : "false";
         String sub = json.has("sub") ? json.get("sub").getAsString() : "";
         String name = json.has("name") ? json.get("name").getAsString() : "";
 
-        if (!expectedClientId.equals(aud) || !"true".equalsIgnoreCase(emailVerified) || sub.isBlank()) {
-          throw ApiException.unauthorized("INVALID_GOOGLE_TOKEN", "Google token audience or verification claim is invalid.");
+        boolean validIssuer = "https://accounts.google.com".equals(iss) || "accounts.google.com".equals(iss);
+        long expEpoch = 0L;
+        if (!expStr.isBlank()) {
+          try {
+            expEpoch = Long.parseLong(expStr);
+          } catch (NumberFormatException ignored) {
+            expEpoch = 0L;
+          }
+        }
+        boolean notExpired = expEpoch > java.time.Instant.now().getEpochSecond();
+
+        if (!expectedClientId.equals(aud)
+            || !validIssuer
+            || !notExpired
+            || !"true".equalsIgnoreCase(emailVerified)
+            || sub.isBlank()) {
+          throw ApiException.unauthorized("INVALID_GOOGLE_TOKEN", "Google token audience, issuer, expiry, or verification claim is invalid.");
         }
         String normEmail = AuthValidator.normalizeEmail(email);
         return new VerifiedGoogleProfile(sub, normEmail, name);

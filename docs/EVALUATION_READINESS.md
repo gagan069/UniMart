@@ -50,7 +50,7 @@ Copy `backend/.env.example` into gitignored `backend/.env` or export process env
 | **Cookies/CORS** | `AUTH_COOKIE_NAME`, `AUTH_COOKIE_SECURE`, `AUTH_ALLOWED_ORIGINS` | `false` allowed only on loopback HTTP | **`AUTH_COOKIE_SECURE=true` enforced for HTTPS/non-loopback** |
 | **Session TTL** | `AUTH_DEFAULT_SESSION_HOURS`, `AUTH_REMEMBER_SESSION_DAYS` | `24` hours / `30` days | Configure per institutional session policy |
 | **Upload Storage** | `UPLOAD_DIR` | Gitignored `backend/uploads` (`listings/`, `thumbs/`, `pending/`) | Persistent volume outside web root |
-| **SMTP (Blocked locally)** | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM`, `SMTP_STARTTLS` | Unset -> OTP email resend & password recovery email return `503 EMAIL_DELIVERY_UNCONFIGURED` honestly | Configure verified institution relay |
+| **SMTP** | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM`, `SMTP_STARTTLS` | `587` + `STARTTLS=true` (`smtp.gmail.com` App Password in gitignored `backend/.env` when enabled; `503` when unset) | Configure verified institution/App-Password relay with TLS |
 | **Google SSO (Blocked locally)** | `GOOGLE_CLIENT_ID`, `VITE_GOOGLE_CLIENT_ID` | Unset -> `POST /api/auth/google` returns `501 GOOGLE_AUTH_UNCONFIGURED` honestly | Supply valid Google Web Client ID restricted to `@chitkara.edu.in` |
 
 ---

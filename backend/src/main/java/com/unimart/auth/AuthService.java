@@ -175,7 +175,17 @@ public class AuthService {
         RESEND_COOLDOWN,
         MAX_CHALLENGE_ATTEMPTS
     );
-    emailSender.sendVerificationCode(created.email(), created.name(), otp);
+    try {
+      emailSender.sendVerificationCode(created.email(), created.name(), otp);
+    } catch (ApiException ex) {
+      return new RegisterOutcome(
+          created,
+          true,
+          false,
+          "failed",
+          "Account registered, but the verification email could not be delivered right now. Please try Resend verification code."
+      );
+    }
 
     return new RegisterOutcome(
         created,

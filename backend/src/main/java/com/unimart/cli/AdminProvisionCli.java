@@ -65,6 +65,17 @@ public final class AdminProvisionCli {
     }
 
     String email = AuthValidator.normalizeEmail(flags.get("--email"));
+    boolean forceUpdate = hasFlag(args, "--force-update");
+    userDao.findByEmail(email)
+        .filter(AuthUser::isEmailVerified)
+        .ifPresent(existing -> {
+          if (!forceUpdate) {
+            System.err.println("[CLI] Refusing to silently overwrite existing verified account (" + email
+                + "). Pass --force-update explicitly if you intend to update this development account.");
+            System.exit(1);
+          }
+        });
+
     boolean isAdmin = "admin".equals(role);
     String name = flags.containsKey("--name")
         ? AuthValidator.validateFullName(flags.get("--name"), !isAdmin)
@@ -145,9 +156,9 @@ public final class AdminProvisionCli {
     System.out.println("UniMart Local Development Account Provisioning CLI (M3.1)");
     System.out.println("Usage:");
     System.out.println("  Provision or update a verified development administrator (interactive password prompt):");
-    System.out.println("    java -cp \"target/classes;target/lib/*\" com.unimart.cli.AdminProvisionCli --role admin --email dev.admin@chitkara.edu.in --name \"Dev Campus Admin\" --student-id ADMIN-001");
+    System.out.println("    java -cp \"target/classes;target/lib/*\" com.unimart.cli.AdminProvisionCli --role admin --email dev.admin@chitkara.edu.in --name \"Dev Campus Admin\" --student-id ADMIN-001 [--force-update]");
     System.out.println("  Provision or update a verified development student account (interactive password prompt):");
-    System.out.println("    java -cp \"target/classes;target/lib/*\" com.unimart.cli.AdminProvisionCli --role student --email dev.student1@chitkara.edu.in --name \"Dev Student One\" --student-id 2110999001");
+    System.out.println("    java -cp \"target/classes;target/lib/*\" com.unimart.cli.AdminProvisionCli --role student --email dev.student1@chitkara.edu.in --name \"Dev Student One\" --student-id 2110999001 [--force-update]");
     System.out.println("  Locally mark a registered user email as verified when SMTP is unconfigured:");
     System.out.println("    java -cp \"target/classes;target/lib/*\" com.unimart.cli.AdminProvisionCli --verify-email student@chitkara.edu.in");
   }

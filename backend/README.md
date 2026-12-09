@@ -13,7 +13,7 @@ This directory contains the Java 21 HTTP backend, JDBC data access layer, crypto
   - `TokenCrypto`: 32-byte `SecureRandom` opaque session tokens stored strictly as SHA-256 hex digests in `sessions.token_hash`; keyed **HMAC-SHA256 (`AUTH_CHALLENGE_SECRET`, >= 32 bytes Base64)** OTP challenge digests bound to nonce, userId, purpose, and expiration (never falling back to unkeyed hashing).
   - `AuthValidator`: Enforces `@chitkara.edu.in` domain, numeric Student ID, reserved-name guards on registration, `8..128` char password strength, and 6-digit OTP format.
   - `CsrfGuard` & `RateLimiter`: Origin/Referer allowlist + `application/json` / `X-Requested-With` custom-header protection on unsafe methods, plus sliding fixed-window HTTP `429` throttling with `Retry-After`.
-  - `EmailSender` & `GoogleTokenVerifier`: Explicit honest unconfigured behavior (`503 EMAIL_DELIVERY_UNCONFIGURED`, `501 GOOGLE_AUTH_UNCONFIGURED`) unless real SMTP / Google OAuth environment variables are configured.
+  - `EmailSender` (`SmtpEmailSender`, `UnavailableEmailSender`) & `GoogleTokenVerifier`: Explicit honest unconfigured behavior (`503 EMAIL_DELIVERY_UNCONFIGURED`, `501 GOOGLE_AUTH_UNCONFIGURED`) unless real SMTP / Google OAuth environment variables are configured. `SmtpEmailSender` enforces `HTTPS` endpoint TLS hostname verification on STARTTLS (`587`) and implicit SSL (`465`), refuses plaintext `AUTH PLAIN`, dot-stuffs message bodies, and isolates post-`250` `QUIT` closes cleanly; `GoogleTokenVerifier` verifies `aud`, `iss`, `exp`, `email_verified=true`, and `@chitkara.edu.in`.
 - **Marketplace & Moderation (`com.unimart.marketplace`, `com.unimart.dao`)**:
   - `ListingCatalog`, `ListingValidator`, `ListingLifecyclePolicy`: Canonical 10 categories/subcategories, 5 item conditions (`condition`/`conditions` query aliases normalized uniformly before `COUNT(*)`/`LIMIT`/`OFFSET`), whole-rupee `BigDecimal` checks (`1..100000` sell, `<= 200000` MRP `>` price), meaningful short title validation (`PS5`, `M2`, `3M` allowed; punctuation/digit-only rejected), and explicit moderation/sold/relist transition rules (no admin self-approval).
   - `PhotoStorageService`: Coherent `10 MB` bounded JSON/Base64 transport (`<= 4` photos, `<= 1.5 MB` decoded JPEG/PNG; `<= 350 KB` WebP boundary), header-first `ImageReader` pixel-bomb guard (`<= 8000px`, `<= 25 MP`), RIFF chunk-walk WebP validation, `<= 600px` JPEG thumbnailing, UUID-keyed `UPLOAD_DIR` storage (`listings/`, `thumbs/`, private `pending/`), and compensating file cleanup.
@@ -59,7 +59,7 @@ java -jar target\unimart-backend-0.1.0-SNAPSHOT.jar
 
 ## 3. Local Development Account Provisioning CLI (`AdminProvisionCli`)
 
-Never store passwords in migrations or source files, and never pass `--password` on command-line arguments. Provision a verified Campus Admin or development student accounts interactively for evaluation and M4–M7 testing:
+Never store passwords in migrations or source files, and never pass `--password` on command-line arguments. Existing verified accounts are protected unless `--force-update` is passed explicitly. Provision a verified Campus Admin or development student accounts interactively for evaluation and M4–M7 testing:
 
 ```powershell
 cd backend

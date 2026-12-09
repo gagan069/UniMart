@@ -33,6 +33,7 @@ This document explains UniMart's genuine Java + MySQL authentication architectur
    - Verified accounts (`email_verified_at IS NOT NULL`) are **never** overwritten (`409 Conflict`).
    - Unverified accounts cannot log in (`403 EMAIL_NOT_VERIFIED`).
    - Within the active `15`-minute verification window (or while an unexpired challenge is active), duplicate registration on the same email or `student_id` returns `409 Conflict`. Once stale (`>= 15` minutes old with no active challenge), re-registering safely reclaims the expired unverified reservation inside a `FOR UPDATE` transaction without requiring manual DB cleanup.
+   - If outbound SMTP fails during initial registration (`EMAIL_DELIVERY_FAILED`), `AuthService.registerStudent` preserves the newly created unverified account and active challenge (`HTTP 201` with `verificationEmailSent: false`, `deliveryStatus: "failed"`) so the student transitions to the OTP screen with an honest warning and can retry via **Resend verification code**.
 6. **CSRF & Request Hygiene Policy (`CsrfGuard.java`)**:
    - Reusable via `CsrfGuard.verifyJsonMutation` / `CsrfGuard.verifyActionMutation` for M3, M4, and M5+ handlers.
    - If `Origin` is present: rejects `"null"` and any origin absent from `AUTH_ALLOWED_ORIGINS` (`403 CSRF_ORIGIN_REJECTED`).
@@ -49,7 +50,7 @@ This document explains UniMart's genuine Java + MySQL authentication architectur
 | **Authentication Source** | Java `/api/auth/*` + MySQL `users` & `sessions` | Simulated `mockUsers.js` + `localStorage` |
 | **`?as=` & Demo Quick-Fill** | Disabled (`404`/ignored) | Enabled (`?as=admin\|satkar\|priya`) |
 | **Session Storage in Browser** | Zero tokens/roles in `localStorage` (`HttpOnly` cookie only) | Simulated `unimart_active_session_user_v1` |
-| **Listing, Moderation & Messaging** | Live on Java/MySQL (`V006`) across `/api/listings/*`, `/api/admin/*`, `/api/wishlist/*`, `/api/notifications/*`, and `/api/conversations*` | Full local `localStorage` Sell, Edit, Approve/Reject, Cart, Wishlist & Chat flows |
+| **Listing, Moderation & Messaging** | Live on Java/MySQL (`V007`) across `/api/listings/*`, `/api/admin/*`, `/api/wishlist/*`, `/api/notifications/*`, and `/api/conversations*` | Full local `localStorage` Sell, Edit, Approve/Reject, Cart, Wishlist & Chat flows |
 | **SMTP & Google OAuth** | Honest unconfigured `503`/`501` until server env configured | Simulated demo OTP preview & client Google demo flow |
 
 ---
@@ -60,10 +61,21 @@ All variables belong only in gitignored local `backend/.env` or process environm
 
 - **Challenge HMAC Secret (Required for OTP verification & password reset):**
   - `AUTH_CHALLENGE_SECRET` = Base64 encoding of `>= 32` cryptographically random bytes.
-- **Live Outbound SMTP (Optional — currently unconfigured; endpoints return `503`):**
-  - `SMTP_HOST`, `SMTP_PORT` (default `587`), `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM`, `SMTP_STARTTLS` (`true`/`false`).
-- **Server-Verified Google OAuth (Optional — currently unconfigured; `/api/auth/google` returns `501`):**
-  - `GOOGLE_CLIENT_ID` (verified server-side against Google `tokeninfo` `aud`, `email_verified=true`, and `@chitkara.edu.in`).
+- **Live Outbound SMTP (`SmtpEmailSender.java`):**
+  - `SMTP_HOST`, `SMTP_PORT` (`587` STARTTLS or `465` implicit SSL), `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM`, `SMTP_STARTTLS` (`true`/`false`).
+  - **Gmail App Password Setup**: Enable 2-Step Verification on a dedicated sender Google account, create an **App Password** (never store your ordinary Google login password), and set `SMTP_HOST=smtp.gmail.com`, `SMTP_PORT=587`, `SMTP_STARTTLS=true`, `SMTP_USERNAME=<dedicated-gmail>`, `SMTP_PASSWORD=<16-char-app-password>`, and `SMTP_FROM=<sender-address>` strictly inside gitignored `backend/.env`.
+  - **Transport Security**: `SmtpEmailSender` enforces `SSLParameters.setEndpointIdentificationAlgorithm("HTTPS")` hostname verification for both `STARTTLS` and implicit SSL, refuses to send `AUTH PLAIN` credentials over unencrypted connections (`EMAIL_DELIVERY_INSECURE`), applies RFC 5321 CRLF & dot-stuffing, and treats SMTP `250` acceptance after `DATA` cleanly even if a subsequent `QUIT` socket closes early.
+  - **Troubleshooting**: `503 EMAIL_DELIVERY_UNCONFIGURED` indicates missing `SMTP_HOST`/`SMTP_FROM` or insecure plaintext auth config; `503 EMAIL_DELIVERY_FAILED` indicates network/TLS/authentication rejection (verify port 587 egress, App Password, and `SMTP_FROM`). Unverified students who registered while SMTP was offline can resume via **Sign In -> Verify -> Resend verification code**.
+- **Server-Verified Google OAuth (Optional — disabled `501 GOOGLE_AUTH_UNCONFIGURED` unless configured):**
+  - `GOOGLE_CLIENT_ID` (and frontend `VITE_GOOGLE_CLIENT_ID`), verified server-side against Google `tokeninfo` for matching `aud`, `iss` (`accounts.google.com`), unexpired `exp`, `email_verified=true`, and `@chitkara.edu.in`.
+
+### Read-Only Account Inventory Query (Safe Local Inspection)
+To inspect registered accounts in `unimart` without ever exposing password hashes, session tokens, or HMAC challenge digests:
+```sql
+SELECT id, name, email, role, student_id, account_status, email_verified_at
+FROM unimart.users
+ORDER BY id;
+```
 
 ---
 
@@ -85,12 +97,12 @@ java -cp "target\classes;target\lib\*" com.unimart.cli.AdminProvisionCli --role 
 java -cp "target\classes;target\lib\*" com.unimart.cli.AdminProvisionCli --role student --email dev.student2@chitkara.edu.in --name "Dev Student Two" --student-id 2110999002
 ```
 
-Locally provisioned accounts are tagged clearly in CLI output as local development accounts (`local-dev-cli`), distinct from externally SMTP-verified university registrations.
+Locally provisioned accounts are tagged clearly in CLI output as local development accounts (`local-dev-cli`), distinct from externally SMTP-verified university registrations. `AdminProvisionCli` refuses to overwrite existing verified accounts unless `--force-update` is passed explicitly.
 
 ---
 
-## 5. Remaining Limitations Ahead of M5–M6
+## 5. Remaining Limitations & Operational Notes
 
-- **SMTP & Google OAuth**: Remain explicitly configuration-blocked (`503` / `501`) until server credentials are provided.
+- **SMTP & Google OAuth**: When credentials are omitted from `backend/.env`, `GET /api/auth/config` reports them unconfigured (`503` / `501`); once configured with real provider secrets, automated tests still require owner-authorized inbox receipt confirmation for external email sign-off.
 - **In-Memory Rate Limiter**: `RateLimiter` is bounded in-memory per JVM process (appropriate for single-instance college deployment; resets on server restart).
-- **Messaging Persistence (`M5–M7`)**: Marketplace listings, moderation, wishlist, cart reconciliation (`M4.3`, `V005`), and native persistent buyer-seller messaging (`M5–M7`, `V006` — `ChatContext.jsx`, `chatHelpers.js`, `ChatModal.jsx`, `/api/conversations*`) are integrated in Backend Mode using the same `HttpOnly` session cookies and `CsrfGuard` header checks (`SessionService.resolveValidSession`).
+- **Messaging Persistence (`M5–M7`)**: Marketplace listings, moderation, wishlist, cart reconciliation (`M4.3`, `V005`), and native persistent buyer-seller messaging (`M5–M7`, `V007` — `ChatContext.jsx`, `chatHelpers.js`, `ChatModal.jsx`, `/api/conversations*`) are integrated in Backend Mode using the same `HttpOnly` session cookies and `CsrfGuard` header checks.

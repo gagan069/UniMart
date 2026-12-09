@@ -602,4 +602,116 @@ class AuthIntegrationTest {
         {"name":"Attacker Later","email":"attacker@chitkara.edu.in","student_id":"2110996600","password":"AttackPass#9"}
         """).statusCode());
   }
+
+  @Test
+  void registrationPreservesUnverifiedAccountOnDeliveryFailureAndResumesViaResend() throws Exception {
+    java.util.concurrent.atomic.AtomicBoolean failNextSend = new java.util.concurrent.atomic.AtomicBoolean(true);
+    RecordingEmailSender flakySender = new RecordingEmailSender() {
+      @Override
+      public void sendVerificationCode(String toEmail, String userName, String otpCode) {
+        if (failNextSend.getAndSet(false)) {
+          throw com.unimart.http.ApiException.serviceUnavailable(
+              "EMAIL_DELIVERY_FAILED", "Simulated SMTP outage");
+        }
+        super.sendVerificationCode(toEmail, userName, otpCode);
+      }
+    };
+
+    AuthSettings flakySettings = AuthSettings.defaultsForTests();
+    ExecutorService flakyExec = Executors.newFixedThreadPool(2);
+    HttpServer flakyServer = Main.startFullServer(
+        "127.0.0.1",
+        0,
+        flakySettings,
+        dbManager,
+        flakySender,
+        new GoogleTokenVerifier.UnconfiguredGoogleTokenVerifier(),
+        new RateLimiter(clock),
+        clock,
+        flakyExec
+    );
+    try {
+      int flakyPort = flakyServer.getAddress().getPort();
+      HttpClient client = newCookieClient();
+
+      HttpResponse<String> regRes = client.send(
+          HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + flakyPort + "/api/auth/register"))
+              .header("Content-Type", "application/json")
+              .header("X-Requested-With", "UniMart")
+              .POST(HttpRequest.BodyPublishers.ofString("""
+                  {"name":"Flaky Mail Student","email":"flaky.mail@chitkara.edu.in","student_id":"2110997711","password":"Password123"}
+                  """))
+              .build(),
+          HttpResponse.BodyHandlers.ofString());
+      assertEquals(201, regRes.statusCode());
+      JsonObject regJson = JsonParser.parseString(regRes.body()).getAsJsonObject();
+      assertFalse(regJson.get("verificationEmailSent").getAsBoolean());
+      assertEquals("failed", regJson.get("deliveryStatus").getAsString());
+      assertFalse(regJson.get("message").getAsString().toLowerCase().contains("otp sent"));
+
+      // Advance past cooldown and resend cleanly once SMTP recovers
+      clock.advance(Duration.ofSeconds(61));
+      HttpResponse<String> resendRes = client.send(
+          HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + flakyPort + "/api/auth/email/resend"))
+              .header("Content-Type", "application/json")
+              .header("X-Requested-With", "UniMart")
+              .POST(HttpRequest.BodyPublishers.ofString("{\"email\":\"flaky.mail@chitkara.edu.in\"}"))
+              .build(),
+          HttpResponse.BodyHandlers.ofString());
+      assertEquals(200, resendRes.statusCode());
+      String otp = flakySender.latestOtp("flaky.mail@chitkara.edu.in", "verification");
+      assertNotNull(otp);
+
+      HttpResponse<String> verifyRes = client.send(
+          HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + flakyPort + "/api/auth/email/verify"))
+              .header("Content-Type", "application/json")
+              .header("X-Requested-With", "UniMart")
+              .POST(HttpRequest.BodyPublishers.ofString(String.format(
+                  "{\"email\":\"flaky.mail@chitkara.edu.in\",\"otp\":\"%s\"}", otp)))
+              .build(),
+          HttpResponse.BodyHandlers.ofString());
+      assertEquals(200, verifyRes.statusCode());
+    } finally {
+      flakyServer.stop(0);
+      flakyExec.shutdownNow();
+    }
+  }
+
+  @Test
+  void challengePurposesAreStrictlyIsolatedBetweenVerificationAndReset() throws Exception {
+    HttpClient client = newCookieClient();
+    assertEquals(201, postJson(client, "/api/auth/register", """
+        {"name":"Purpose Test","email":"purpose.test@chitkara.edu.in","student_id":"2110998822","password":"Password123"}
+        """).statusCode());
+    String verifyOtp = emailSender.latestOtp("purpose.test@chitkara.edu.in", "verification");
+    assertNotNull(verifyOtp);
+
+    // Verification OTP must NOT reset password
+    assertEquals(400, postJson(client, "/api/auth/password/reset", String.format("""
+        {"email":"purpose.test@chitkara.edu.in","otp":"%s","newPassword":"NewPassword123"}
+        """, verifyOtp)).statusCode());
+
+    // Complete genuine email verification -> request password reset -> ensure reset OTP revokes active sessions
+    assertEquals(200, postJson(client, "/api/auth/email/verify", String.format("""
+        {"email":"purpose.test@chitkara.edu.in","otp":"%s"}
+        """, verifyOtp)).statusCode());
+    assertEquals(200, get(client, "/api/auth/me").statusCode());
+
+    assertEquals(200, postJson(client, "/api/auth/password/forgot", """
+        {"email":"purpose.test@chitkara.edu.in"}
+        """).statusCode());
+    String resetOtp = emailSender.latestOtp("purpose.test@chitkara.edu.in", "reset");
+    assertNotNull(resetOtp);
+
+    assertEquals(200, postJson(client, "/api/auth/password/reset", String.format("""
+        {"email":"purpose.test@chitkara.edu.in","otp":"%s","newPassword":"ResetPass#456"}
+        """, resetOtp)).statusCode());
+    assertEquals(401, get(client, "/api/auth/me").statusCode(), "Existing session must be revoked after password reset");
+    assertEquals(401, postJson(client, "/api/auth/login", """
+        {"email":"purpose.test@chitkara.edu.in","password":"Password123"}
+        """).statusCode());
+    assertEquals(200, postJson(client, "/api/auth/login", """
+        {"email":"purpose.test@chitkara.edu.in","password":"ResetPass#456"}
+        """).statusCode());
+  }
 }
