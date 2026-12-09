@@ -155,6 +155,19 @@ public class NotificationDao {
     }
   }
 
+  public int markAllAsRead(long recipientUserId) throws SQLException {
+    String updateSql = """
+        UPDATE notifications
+        SET read_at = CURRENT_TIMESTAMP
+        WHERE recipient_user_id = ? AND read_at IS NULL
+        """;
+    try (Connection conn = dbManager.openConnection();
+         PreparedStatement stmt = conn.prepareStatement(updateSql)) {
+      stmt.setLong(1, recipientUserId);
+      return stmt.executeUpdate();
+    }
+  }
+
   private static NotificationRecord mapRow(ResultSet rs) throws SQLException {
     long listingIdVal = rs.getLong("listing_id");
     Long listingId = rs.wasNull() ? null : listingIdVal;

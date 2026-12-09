@@ -57,10 +57,24 @@ export async function compressImage(file, maxDimension = 1200, quality = 0.75) {
           ctx.fillRect(0, 0, width, height);
 
           ctx.drawImage(img, 0, 0, width, height);
-          const compressedDataUrl = canvas.toDataURL('image/jpeg', quality);
+          let currentQuality = quality;
+          let compressedDataUrl = canvas.toDataURL('image/jpeg', currentQuality);
+          // Stay well below the backend 1.5 MB per-photo decoded limit
+          const estimateBytes = (dataUrl) => {
+            const commaIdx = dataUrl.indexOf(',');
+            const base64 = commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : dataUrl;
+            return Math.floor((base64.length * 3) / 4);
+          };
+          while (estimateBytes(compressedDataUrl) > 1_100_000 && currentQuality > 0.35) {
+            currentQuality = Math.max(0.35, Number((currentQuality - 0.15).toFixed(2)));
+            compressedDataUrl = canvas.toDataURL('image/jpeg', currentQuality);
+          }
+          if (estimateBytes(compressedDataUrl) > 1_450_000) {
+            return reject(new Error(`"${file.name}" remains larger than 1.5 MB after compression. Choose a smaller image.`));
+          }
           resolve(compressedDataUrl);
-        } catch {
-          resolve(e.target.result);
+        } catch (err) {
+          reject(err instanceof Error ? err : new Error(`Failed to process "${file.name}".`));
         }
       };
       img.src = e.target.result;

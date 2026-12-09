@@ -77,8 +77,8 @@ async function runSuite() {
         cards: document.querySelectorAll('.unimart-product-card').length,
         spotlights: document.querySelectorAll('.unimart-spotlight-card').length,
         catTabs: document.querySelectorAll('.unimart-cat-pills .unimart-pill-tab').length,
-        cartBadge: document.querySelector('button[aria-label="Shopping Cart"] .unimart-badge-count')?.textContent || '0',
-        notifBadge: document.querySelector('button[aria-label="Campus alerts"] .unimart-badge-count')?.textContent || '0'
+        cartBadge: document.querySelector('button[aria-label^="Shopping Cart"] .unimart-badge-count')?.textContent || '0',
+        notifBadge: document.querySelector('button[aria-label^="Campus alerts"] .unimart-badge-count')?.textContent || '0'
       }))()`);
       pass('Guest', 'Homepage demo catalog and spotlight cards load cleanly', guestState.cards >= 8 && guestState.spotlights === 3 && guestState.catTabs >= 10);
       pass('Guest', 'Fresh guest starts with zero cart/notification badges', guestState.cartBadge === '0' && guestState.notifBadge === '0');
@@ -264,7 +264,7 @@ async function runSuite() {
         }));
       })()`);
       await signInDemo(client, baseUrl, 'Student B');
-      const invalidIntentHandled = await client.evalExpr(`/no longer available/i.test(document.body.innerText) && document.querySelector('button[aria-label="Shopping Cart"] .unimart-badge-count') === null`);
+      const invalidIntentHandled = await client.evalExpr(`/no longer available/i.test(document.body.innerText) && document.querySelector('button[aria-label^="Shopping Cart"] .unimart-badge-count') === null`);
       pass('Auth', 'Invalid listing auth intent shows clear warning and creates no cart item', invalidIntentHandled);
       await signOut(client);
 
@@ -426,22 +426,24 @@ async function runSuite() {
       await wait(150);
 
       // Save + Add to Cart + Duplicate Cart check
+      await client.waitForCondition(`Boolean(document.querySelector('.unimart-detail-wishlist-pill'))`, 5000);
       await client.evalExpr(`document.querySelector('.unimart-detail-wishlist-pill')?.click()`);
-      await wait(450);
+      await client.waitForCondition(`Boolean(document.querySelector('.unimart-detail-wishlist-pill.is-wishlisted'))`, 5000);
       await client.evalExpr(`document.getElementById('detail-add-to-cart-btn')?.click()`);
       await wait(250);
       await client.evalExpr(`document.getElementById('detail-add-to-cart-btn')?.click()`);
       await wait(200);
-      const cartCountAfterDup = await client.evalExpr(`document.querySelector('button[aria-label="Shopping Cart"] .unimart-badge-count')?.textContent?.trim()`);
+      const cartCountAfterDup = await client.evalExpr(`document.querySelector('button[aria-label^="Shopping Cart"] .unimart-badge-count')?.textContent?.trim()`);
       pass('Buyer', 'Fullscreen gallery works, wishlist saves, and duplicate cart add is blocked cleanly', galleryOpen && cartCountAfterDup === '1');
 
       // Visit /saved & open Cart -> Meetup Review -> Chat draft
       await client.navigate(`${baseUrl}/saved`, 700);
+      await client.waitForCondition(`document.body.innerText.includes('Clean Code Paperback Phase 8')`, 5000);
       const savedHasItem = await client.evalExpr(`document.body.innerText.includes('Clean Code Paperback Phase 8')`);
       if (screenshotsDir) {
         await client.screenshot(path.join(screenshotsDir, 'p8_final_saved_desktop_light_1366.png'));
       }
-      await client.evalExpr(`document.querySelector('button[aria-label="Shopping Cart"]')?.click()`);
+      await client.evalExpr(`document.querySelector('button[aria-label^="Shopping Cart"]')?.click()`);
       await wait(250);
       if (screenshotsDir) {
         await client.screenshot(path.join(screenshotsDir, 'p8_final_cart_popover_1366.png'));
@@ -462,7 +464,7 @@ async function runSuite() {
       const chatSentOk = await client.evalExpr(`document.body.innerText.includes('Clean Code Paperback Phase 8') && document.querySelector('.unimart-chat-airbnb-textarea')?.value === ''`);
       await client.evalExpr(`document.querySelector('button[aria-label="Close chat"]')?.click()`);
       await wait(150);
-      pass('Buyer', '/saved, Cart, Meetup Review contextual draft, and local Chat composer work seamlessly', savedHasItem && chatDrafted && chatSentOk);
+      pass('Buyer', '/saved, Cart, Meetup Review contextual draft, and local Chat composer work seamlessly', savedHasItem && chatDrafted && chatSentOk, `saved=${savedHasItem}, drafted=${chatDrafted}, sent=${chatSentOk}`);
 
       // Student A proposes non-price edit -> Admin inspects Diff & rejects -> live data untouched -> Student A resubmits price/title edit -> Admin approves -> Student B sees updated price in /saved & Cart!
       await signOut(client);

@@ -853,7 +853,7 @@ export default function LoginPage({
         title="Previous Page (Left Arrow Key)"
         aria-label="Previous Page"
       >
-        <span className="material-symbols-outlined">chevron_left</span>
+        <span className="material-symbols-outlined" aria-hidden="true">chevron_left</span>
       </button>
 
       <button
@@ -864,7 +864,7 @@ export default function LoginPage({
         title="Next Page (Right Arrow Key)"
         aria-label="Next Page"
       >
-        <span className="material-symbols-outlined">chevron_right</span>
+        <span className="material-symbols-outlined" aria-hidden="true">chevron_right</span>
       </button>
 
       {/* Guest Mode Toast */}
@@ -906,7 +906,7 @@ export default function LoginPage({
                 disabled={true}
                 aria-label="Previous"
               >
-                <span className="material-symbols-outlined" style={{ fontSize: '18px' }}>arrow_back_ios_new</span>
+                <span className="material-symbols-outlined" style={{ fontSize: '18px' }} aria-hidden="true">arrow_back_ios_new</span>
               </button>
 
               <div className="unimart-dots-cluster">
@@ -931,7 +931,7 @@ export default function LoginPage({
                 aria-label="Next"
                 title="Next Page"
               >
-                <span className="material-symbols-outlined" style={{ fontSize: '18px' }}>arrow_forward_ios</span>
+                <span className="material-symbols-outlined" style={{ fontSize: '18px' }} aria-hidden="true">arrow_forward_ios</span>
               </button>
             </div>
 

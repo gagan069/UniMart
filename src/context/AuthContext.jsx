@@ -134,9 +134,34 @@ export function AuthProvider({ children }) {
 
   const authMutationVersionRef = useRef(0);
   const lastSyncRef = useRef(0);
+  const userRef = useRef(user);
+  useEffect(() => {
+    userRef.current = user;
+  }, [user]);
+
+  const setStableUser = useCallback((nextUser) => {
+    setUser((prev) => {
+      if (!prev && !nextUser) return prev;
+      if (
+        prev &&
+        nextUser &&
+        String(prev.id) === String(nextUser.id) &&
+        prev.name === nextUser.name &&
+        prev.email === nextUser.email &&
+        prev.role === nextUser.role &&
+        prev.account_status === nextUser.account_status &&
+        prev.student_id === nextUser.student_id &&
+        prev.department === nextUser.department &&
+        Boolean(prev.emailVerified) === Boolean(nextUser.emailVerified)
+      ) {
+        return prev;
+      }
+      return nextUser;
+    });
+  }, []);
 
   const refreshBackendSession = useCallback(async ({ silent = false } = {}) => {
-    if (IS_DEMO_MODE) return user;
+    if (IS_DEMO_MODE) return userRef.current;
     const reqVersion = authMutationVersionRef.current;
     if (!silent) {
       setLoading(true);
@@ -154,12 +179,12 @@ export function AuthProvider({ children }) {
         });
       }
       if (sessionPayload?.authenticated && sessionPayload?.user) {
-        setUser(sessionPayload.user);
+        setStableUser(sessionPayload.user);
         setAuthStatus('authenticated');
         setAuthError(null);
         return sessionPayload.user;
       }
-      setUser(null);
+      setStableUser(null);
       setAuthStatus('unauthenticated');
       setAuthError(null);
       return null;
@@ -167,7 +192,7 @@ export function AuthProvider({ children }) {
       if (authMutationVersionRef.current !== reqVersion) {
         return null;
       }
-      setUser(null);
+      setStableUser(null);
       setAuthStatus('unavailable');
       setAuthError(err?.message || 'Unable to verify session with authentication server.');
       return null;
@@ -176,7 +201,7 @@ export function AuthProvider({ children }) {
         setLoading(false);
       }
     }
-  }, [user]);
+  }, [setStableUser]);
 
   useEffect(() => {
     let mounted = true;
@@ -247,7 +272,7 @@ export function AuthProvider({ children }) {
     return () => {
       mounted = false;
     };
-  }, [refreshBackendSession]);
+  }, []);
 
   // Cross-tab synchronization
   useEffect(() => {

@@ -36,7 +36,8 @@ export const selectMyListings = (userId) => {
       key,
       createSelector([selectAllListings], (items) => {
         if (!userId) return [];
-        return items.filter((item) => item.seller_id === userId);
+        const targetId = String(userId);
+        return items.filter((item) => item.seller_id !== undefined && item.seller_id !== null && String(item.seller_id) === targetId);
       })
     );
   }
@@ -75,7 +76,9 @@ export const selectVisibleListings = (user) => {
           // Sold items leave the public catalog but stay in My Listings
           if (item.status === 'sold') return false;
           // Owner sees all their own pending/approved/rejected listings
-          if (item.seller_id === userId) return true;
+          if (item.seller_id !== undefined && item.seller_id !== null && String(item.seller_id) === String(userId)) {
+            return true;
+          }
           // For other sellers, only show approved or reserved
           return item.status === 'approved' || item.status === 'reserved';
         });
@@ -90,6 +93,7 @@ export const selectVisibleListings = (user) => {
  * Wishlist selectors
  */
 export const selectWishlistItems = (state) => state.wishlist.items;
+export const selectWishlistEntries = (state) => state.wishlist.entries || [];
 export const selectWishlistStatus = (state) => state.wishlist.status;
 const EMPTY_PENDING_IDS = [];
 export const selectWishlistPendingIds = (state) => state.wishlist.pendingToggleIds || EMPTY_PENDING_IDS;

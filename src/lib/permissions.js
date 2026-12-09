@@ -27,7 +27,13 @@ export function canManageListing(user, listing) {
   if (!user || !listing) return false;
   if (isAdmin(user)) return true;
   if (!IS_DEMO_MODE) {
-    return Boolean(listing.seller_id && user.id && String(listing.seller_id) === `backend_${String(user.id)}`);
+    return Boolean(
+      listing.seller_id !== undefined &&
+      listing.seller_id !== null &&
+      user.id !== undefined &&
+      user.id !== null &&
+      String(listing.seller_id) === String(user.id)
+    );
   }
-  return Boolean(listing.seller_id && user.id && listing.seller_id === user.id);
+  return Boolean(listing.seller_id && user.id && String(listing.seller_id) === String(user.id));
 }

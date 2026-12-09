@@ -35,6 +35,7 @@ const ListingGrid = memo(function ListingGrid({
   onClearMeetupSpot,
   currentPage = 1,
   onPageChange,
+  serverPagination = null,
   categories,
   user,
   handleGoToLogin,
@@ -51,11 +52,18 @@ const ListingGrid = memo(function ListingGrid({
   onToggleSoldClick,
   onOpenListing
 }) {
-  const activePage = Math.min(Math.max(1, currentPage), Math.max(1, Math.ceil(filteredProducts.length / PAGE_SIZE)));
+  const effectivePageSize = serverPagination?.pageSize || PAGE_SIZE;
+  const totalDisplayCount = serverPagination ? Number(serverPagination.total || 0) : filteredProducts.length;
+  const activePage = serverPagination
+    ? Math.max(1, Number(serverPagination.page || currentPage))
+    : Math.min(Math.max(1, currentPage), Math.max(1, Math.ceil(filteredProducts.length / effectivePageSize)));
   const paginatedProducts = useMemo(() => {
-    const startIndex = (activePage - 1) * PAGE_SIZE;
-    return filteredProducts.slice(startIndex, startIndex + PAGE_SIZE);
-  }, [filteredProducts, activePage]);
+    if (serverPagination) {
+      return filteredProducts;
+    }
+    const startIndex = (activePage - 1) * effectivePageSize;
+    return filteredProducts.slice(startIndex, startIndex + effectivePageSize);
+  }, [filteredProducts, activePage, effectivePageSize, serverPagination]);
 
   const handleSelectPhoto = useCallback(
     (id, idx) => setCardPhotoIndex((prev) => ({ ...prev, [id]: idx })),
@@ -81,7 +89,7 @@ const ListingGrid = memo(function ListingGrid({
               <h3 className="unimart-section-title mb-0">
                 <span>Marketplace Catalog</span>
                 <span className="badge rounded-pill bg-light text-muted border fs-6 fw-semibold" aria-live="polite">
-                  {filteredProducts.length} {filteredProducts.length === 1 ? 'Item' : 'Items'} Available
+                  {totalDisplayCount} {totalDisplayCount === 1 ? 'Item' : 'Items'} Available
                 </span>
               </h3>
             </div>
@@ -161,7 +169,7 @@ const ListingGrid = memo(function ListingGrid({
 
       {/* Product Cards Grid, Loading Skeleton, Error, or Empty State */}
       {listingsStatus === 'loading' && filteredProducts.length === 0 ? (
-        <div className="unimart-products-grid" aria-busy="true" aria-label="Loading marketplace listings">
+        <div className="unimart-products-grid" role="status" aria-busy="true" aria-label="Loading marketplace listings">
           {Array.from({ length: 8 }).map((_, idx) => (
             <div key={idx} className="unimart-skeleton-card" aria-hidden="true">
               <div className="unimart-skeleton-block unimart-skeleton-img" />
@@ -301,11 +309,11 @@ const ListingGrid = memo(function ListingGrid({
             ))}
           </div>
 
-          {/* Pagination Controls (25 items per page) */}
+          {/* Pagination Controls */}
           <Pagination
             currentPage={activePage}
-            totalItems={filteredProducts.length}
-            pageSize={PAGE_SIZE}
+            totalItems={totalDisplayCount}
+            pageSize={effectivePageSize}
             onPageChange={onPageChange}
             itemLabel="products"
             targetScrollId="marketplace-catalog"

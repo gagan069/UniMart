@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { CdpClient, VIEWPORTS, getPageWsUrl, resolveBrowserBinary, wait, waitForHttp } from './lib/cdp.mjs';
@@ -94,6 +94,7 @@ async function runSuite() {
   let previewProc = null;
   let chromeProc = null;
   let client = null;
+  let userDataDir = null;
   const results = [];
   const pass = (group, name, ok, detail = '') => {
     results.push({ group, name, ok: Boolean(ok), detail });
@@ -123,7 +124,7 @@ async function runSuite() {
     await waitForHttp(baseUrl, 50, 200);
 
     const browserBin = resolveBrowserBinary(preferredBrowser);
-    const userDataDir = fs.mkdtempSync(path.join(process.env.TEMP || '/tmp', 'unimart-m3-'));
+    userDataDir = fs.mkdtempSync(path.join(process.env.TEMP || '/tmp', 'unimart-m3-'));
     chromeProc = spawn(
       browserBin,
       [
@@ -170,7 +171,9 @@ async function runSuite() {
       }
     });
 
-    await client.navigate(`${baseUrl}/`, 1200);
+    await client.navigate(`${baseUrl}/`, 300);
+    await client.waitForAuthSettled(10000);
+    await client.waitForCondition(`Boolean(document.querySelector('.material-symbols-outlined'))`, 8000);
     const fontLoadedAndIconsSmall = await client.evalExpr(`(async () => {
       await document.fonts.ready;
       const loaded = Array.from(document.fonts).some(f => f.family.includes('Material Symbols') && f.status === 'loaded');
@@ -186,40 +189,40 @@ async function runSuite() {
     );
 
     // 2. Demo lockdown & zero mock fallback
-    await client.navigate(`${baseUrl}/?as=admin`, 700);
+    await client.navigate(`${baseUrl}/?as=admin`, 200);
+    await client.waitForAuthSettled(8000);
     const demoBlocked = await client.evalExpr(`(() => ({
       noDemoReset: !window.resetUniMartDemoData,
       notAdmin: !document.getElementById('unimart-navbar-profile-chip')?.innerText.includes('Admin')
     }))()`);
     pass('Security', 'Backend build ignores ?as=admin and disables demo reset globals', demoBlocked.noDemoReset && demoBlocked.notAdmin);
 
-    await client.navigate(`${baseUrl}/login`, 700);
+    await client.navigate(`${baseUrl}/login`, 200);
+    await client.waitForAuthSettled(8000);
+    await client.waitForCondition(`Boolean(Array.from(document.querySelectorAll('button')).find(b => /sign in|access/i.test(b.textContent || '') && b.offsetParent !== null))`, 8000);
     await client.evalExpr(`Array.from(document.querySelectorAll('button')).find(b => /sign in|access/i.test(b.textContent || '') && b.offsetParent !== null)?.click()`);
-    await wait(350);
+    await client.waitForCondition(`Boolean(document.getElementById('login-email'))`, 8000);
     const noDemoBtns = await client.evalExpr(`document.querySelectorAll('.unimart-demo-btn').length === 0`);
     await setInputValue(client, '#login-email', 'satkar0696.becse25@chitkara.edu.in');
     await setInputValue(client, '#login-password', 'student123');
     await client.evalExpr(`document.querySelector('form button[type="submit"]')?.click()`);
-    let loginAlertTxt = '';
-    for (let i = 0; i < 25; i++) {
-      await wait(150);
-      loginAlertTxt = await client.evalExpr(`document.querySelector('.alert')?.innerText || ''`);
-      if (loginAlertTxt) break;
-    }
+    const loginAlertTxt = await client.waitForCondition(`document.querySelector('.alert')?.innerText || ''`, 8000) || '';
     const demoCredRejected = await client.evalExpr(`/invalid email or password/i.test(document.body.innerText) && window.location.pathname === '/login'`);
     pass('Security', 'Demo quick-fill hidden and hardcoded mock account rejected by Java/MySQL backend', noDemoBtns && demoCredRejected, `noDemo=${noDemoBtns}, alert="${loginAlertTxt}", path=${await client.evalExpr('window.location.pathname')}`);
 
     // 3. Forged localStorage session ignored cleanly
     await client.evalExpr(`localStorage.setItem('unimart_active_session_user_v1', JSON.stringify({ id: 'admin_1', email: 'admin@chitkara.edu.in', role: 'admin', name: 'Forged' }));`);
-    await client.navigate(`${baseUrl}/admin`, 800);
-    const forgedCleared = await client.evalExpr(`window.location.pathname === '/' && !localStorage.getItem('unimart_active_session_user_v1')`);
-    pass('Security', 'Forged localStorage session is purged and blocked from /admin', forgedCleared);
+    await client.navigate(`${baseUrl}/admin`, 200);
+    await client.waitForAuthSettled(8000);
+    const forgedCleared = await client.waitForCondition(`window.location.pathname === '/' && !localStorage.getItem('unimart_active_session_user_v1')`, 8000);
+    pass('Security', 'Forged localStorage session is purged and blocked from /admin', Boolean(forgedCleared));
 
     // 4. Google Sign-In disabled cleanly when unconfigured
-    await client.navigate(`${baseUrl}/register`, 600);
+    await client.navigate(`${baseUrl}/register`, 200);
+    await client.waitForAuthSettled(8000);
+    await client.waitForCondition(`Boolean(document.querySelector('.unimart-sso-btn'))`, 8000);
     await client.evalExpr(`document.querySelector('.unimart-sso-btn')?.click()`);
-    await wait(250);
-    const googleDisabledMsg = await client.evalExpr(`/disabled/i.test(document.body.innerText) && /GOOGLE_CLIENT_ID/i.test(document.body.innerText)`);
+    const googleDisabledMsg = Boolean(await client.waitForCondition(`/disabled/i.test(document.body.innerText) && /GOOGLE_CLIENT_ID/i.test(document.body.innerText)`, 8000));
     pass('Auth', 'Google Sign-In reports unconfigured status cleanly instead of spoofing local session', googleDisabledMsg);
 
     // 5. Real registration -> Email Verification OTP -> Authenticated HTTP-only Session
@@ -298,17 +301,16 @@ async function runSuite() {
     pass('Session', 'Logout revokes backend session and protects /saved after reload', loggedOutRedirect);
 
     // 8. Forgot Password -> OTP -> Reset -> New Password login
-    await client.navigate(`${baseUrl}/login`, 600);
+    await client.navigate(`${baseUrl}/login`, 200);
+    await client.waitForAuthSettled(8000);
+    await client.waitForCondition(`Boolean(Array.from(document.querySelectorAll('button')).find(b => /sign in|access/i.test(b.textContent || '') && b.offsetParent !== null))`, 8000);
     await client.evalExpr(`Array.from(document.querySelectorAll('button')).find(b => /sign in|access/i.test(b.textContent || '') && b.offsetParent !== null)?.click()`);
-    await wait(300);
+    await client.waitForCondition(`Boolean(document.querySelector('.unimart-forgot-link'))`, 8000);
     await client.evalExpr(`document.querySelector('.unimart-forgot-link')?.click()`);
-    await wait(250);
+    await client.waitForCondition(`Boolean(document.getElementById('forgot-email'))`, 8000);
     await setInputValue(client, '#forgot-email', studentEmail);
     await client.evalExpr(`document.querySelector('.unimart-forgot-box form button[type="submit"]')?.click()`);
-    for (let i = 0; i < 20; i++) {
-      await wait(150);
-      if (await client.evalExpr(`Boolean(document.querySelector('.unimart-forgot-box .unimart-otp-box'))`)) break;
-    }
+    await client.waitForCondition(`Boolean(document.querySelector('.unimart-forgot-box .unimart-otp-box'))`, 8000);
     const resetOtp = await fetchTestOtp(apiPort, studentEmail, 'reset');
     assert.ok(resetOtp && /^\d{6}$/.test(resetOtp), 'Test server should record 6-digit password reset OTP');
     await client.evalExpr(`(() => {
@@ -318,66 +320,53 @@ async function runSuite() {
       boxes.forEach((b, idx) => { set.call(b, code[idx]); b.dispatchEvent(new Event('input', { bubbles: true })); });
     })()`);
     await client.evalExpr(`document.querySelector('.unimart-forgot-box form button[type="submit"]')?.click()`);
-    await wait(250);
+    await client.waitForCondition(`Boolean(document.getElementById('forgot-new-password'))`, 8000);
     await setInputValue(client, '#forgot-new-password', 'ResetPass#2026');
     await setInputValue(client, '#forgot-confirm-password', 'ResetPass#2026');
     await client.evalExpr(`document.querySelector('.unimart-forgot-box form button[type="submit"]')?.click()`);
-    for (let i = 0; i < 25; i++) {
-      await wait(150);
-      if (await client.evalExpr(`/password reset successful/i.test(document.body.innerText)`)) break;
-    }
-    const resetMsgOk = await client.evalExpr(`/password reset successful/i.test(document.body.innerText)`);
-    for (let i = 0; i < 30; i++) {
-      await wait(150);
-      if (await client.evalExpr(`Boolean(document.getElementById('login-email'))`)) break;
-    }
+    const resetMsgOk = Boolean(await client.waitForCondition(`/password reset successful/i.test(document.body.innerText)`, 8000));
+    await client.waitForCondition(`Boolean(document.getElementById('login-email'))`, 8000);
     await setInputValue(client, '#login-email', studentEmail);
     await setInputValue(client, '#login-password', 'ResetPass#2026');
     await client.evalExpr(`document.querySelector('.unimart-popup-box form button[type="submit"]')?.click()`);
-    for (let i = 0; i < 30; i++) {
-      await wait(150);
-      if (await client.evalExpr(`(window.location.pathname === '/' || window.location.pathname === '/saved') && document.getElementById('unimart-navbar-profile-chip')?.innerText.includes('Meera Test')`)) break;
-    }
-    const loginWithResetPassOk = await client.evalExpr(`(window.location.pathname === '/' || window.location.pathname === '/saved') && document.getElementById('unimart-navbar-profile-chip')?.innerText.includes('Meera Test')`);
+    const loginWithResetPassOk = Boolean(await client.waitForCondition(`(window.location.pathname === '/' || window.location.pathname === '/saved') && document.getElementById('unimart-navbar-profile-chip')?.innerText.includes('Meera Test')`, 8000));
     pass('Recovery', 'Forgot-password OTP flow resets DB password and authenticates cleanly', resetMsgOk && loginWithResetPassOk, `resetMsg=${resetMsgOk}, loginOk=${loginWithResetPassOk}, path=${await client.evalExpr('window.location.pathname')}`);
 
-    // 9. Admin DB login -> /admin access + axe-core + responsive sanity
+    // 9. Admin DB login -> /admin access + M4.3 live workspace + axe-core + responsive sanity
     await client.evalExpr(`document.getElementById('unimart-navbar-profile-chip')?.click()`);
-    await wait(200);
+    await client.waitForCondition(`Boolean(Array.from(document.querySelectorAll('button')).find(b => /sign out/i.test(b.textContent || '') && b.offsetParent !== null))`, 5000);
     await client.evalExpr(`Array.from(document.querySelectorAll('button')).find(b => /sign out/i.test(b.textContent || '') && b.offsetParent !== null)?.click()`);
-    await wait(500);
-    await client.navigate(`${baseUrl}/login`, 600);
+    await client.waitForCondition(`!document.getElementById('unimart-navbar-profile-chip')`, 5000);
+    await client.navigate(`${baseUrl}/login`, 200);
+    await client.waitForAuthSettled(8000);
+    await client.waitForCondition(`Boolean(Array.from(document.querySelectorAll('button')).find(b => /sign in|access/i.test(b.textContent || '') && b.offsetParent !== null))`, 8000);
     await client.evalExpr(`Array.from(document.querySelectorAll('button')).find(b => /sign in|access/i.test(b.textContent || '') && b.offsetParent !== null)?.click()`);
-    await wait(300);
+    await client.waitForCondition(`Boolean(document.getElementById('login-email'))`, 8000);
     await setInputValue(client, '#login-email', 'testadmin@chitkara.edu.in');
     await setInputValue(client, '#login-password', 'TestAdmin#2026');
     await client.evalExpr(`document.querySelector('.unimart-popup-box form button[type="submit"]')?.click()`);
-    for (let i = 0; i < 30; i++) {
-      await wait(150);
-      if (await client.evalExpr(`window.location.pathname === '/' || window.location.pathname === '/saved'`)) break;
-    }
-    await client.navigate(`${baseUrl}/admin`, 300);
-    for (let i = 0; i < 25; i++) {
-      await wait(150);
-      if (await client.evalExpr(`(document.body?.innerText || '').includes('Campus Admin') && !/Loading UNIMART/i.test(document.body?.innerText || '')`)) break;
-    }
-    const adminAllowed = await client.evalExpr(`window.location.pathname === '/admin' && (document.body?.innerText || '').includes('Campus Admin') && Boolean(document.getElementById('admin-backend-boundary-notice'))`);
-    pass('RBAC', 'DB-provisioned admin accesses /admin cleanly with M4 boundary disclosure', adminAllowed);
+    await client.waitForCondition(`document.getElementById('unimart-navbar-profile-chip')?.innerText.includes('Test Campus Admin')`, 8000);
+    await client.navigate(`${baseUrl}/admin`, 200);
+    const adminAllowed = Boolean(await client.waitForCondition(`window.location.pathname === '/admin' && (document.body?.innerText || '').includes('Campus Admin') && Boolean(document.getElementById('admin-pending-approvals-section'))`, 8000));
+    pass('RBAC', 'DB-provisioned admin accesses live /admin moderation workspace cleanly', adminAllowed);
 
-    // Confirm Backend Mode marketplace mutation actions surface M4/M5 boundary instead of faking local writes
-    await client.navigate(`${baseUrl}/`, 600);
+    // Confirm Backend Mode authenticates Sell modal genuinely (M4.3)
+    await client.navigate(`${baseUrl}/`, 200);
+    await client.waitForAuthSettled(8000);
+    await client.waitForCondition(`Boolean(document.querySelector('.unimart-sell-btn'))`, 8000);
     await client.evalExpr(`document.querySelector('.unimart-sell-btn')?.click()`);
-    await wait(250);
-    const sellBlockedInBackend = await client.evalExpr(`!document.getElementById('listing-title') && /M4/i.test(document.body?.innerText || '')`);
-    pass('Boundary', 'Backend Mode restricts unbacked local Sell submission and explains M4 boundary', sellBlockedInBackend);
+    const sellOpensInBackend = Boolean(await client.waitForCondition(`Boolean(document.getElementById('listing-title'))`, 5000));
+    pass('Marketplace', 'Authenticated Backend Mode opens live Sell listing modal cleanly', sellOpensInBackend);
+    await client.evalExpr(`document.querySelector('[aria-label="Close listing modal"]')?.click()`);
 
     // Responsive check on /login, /, /admin across key mobile/desktop viewports
     let overflowFailures = 0;
     for (const route of ['/', '/admin', '/login']) {
-      await client.navigate(`${baseUrl}${route}`, 500);
+      await client.navigate(`${baseUrl}${route}`, 200);
+      await client.waitForAuthSettled(8000);
       for (const [w, h] of [VIEWPORTS[0], VIEWPORTS[2], VIEWPORTS[7]]) {
         await client.setViewport(w, h);
-        await wait(100);
+        await wait(120);
         const ok = await client.evalExpr(`document.documentElement.scrollWidth <= document.documentElement.clientWidth`);
         if (!ok) overflowFailures++;
       }
@@ -389,7 +378,9 @@ async function runSuite() {
     const axeFailures = [];
     for (const route of ['/', '/admin', '/login']) {
       for (const theme of ['light', 'dark']) {
-        await client.navigate(`${baseUrl}${route}`, 600);
+        await client.navigate(`${baseUrl}${route}`, 200);
+        await client.waitForAuthSettled(8000);
+        await client.waitForCondition(`(async () => { await document.fonts.ready; return !document.querySelector('[aria-busy="true"]'); })()`, 6000);
         await client.evalExpr(`document.documentElement.setAttribute('data-theme', '${theme}')`);
         await wait(200);
         const violations = await client.evalExpr(`(async () => {
@@ -418,15 +409,18 @@ async function runSuite() {
     for (const p of [previewProc, javaProc]) {
       if (!p) continue;
       if (process.platform === 'win32') {
-        spawn('taskkill', ['/F', '/T', '/PID', String(p.pid)], { stdio: 'ignore' });
+        spawnSync('taskkill', ['/F', '/T', '/PID', String(p.pid)], { stdio: 'ignore' });
       } else {
         p.kill('SIGKILL');
       }
     }
+    try { fs.rmSync(userDataDir, { recursive: true, force: true }); } catch {}
   }
 }
 
-runSuite().catch((err) => {
-  console.error('\nM3 BACKEND AUTH SUITE FAILED:', err);
-  process.exit(1);
-});
+runSuite()
+  .then(() => process.exit(0))
+  .catch((err) => {
+    console.error('\nM3 BACKEND AUTH SUITE FAILED:', err);
+    process.exit(1);
+  });

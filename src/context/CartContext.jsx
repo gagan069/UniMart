@@ -5,6 +5,9 @@ import { useToast } from '../hooks/useToast.js';
 import { CartContext } from './cartContextState.js';
 import { selectAllListings, selectListingsStatus } from '../store/selectors.js';
 import { fetchWishlist, clearWishlist } from '../store/slices/wishlistSlice.js';
+import { listingsApi } from '../api/listingsApi.js';
+import { notificationsApi } from '../api/notificationsApi.js';
+import { isAbortError } from '../api/httpClient.js';
 import { canViewListingDetails } from '../lib/listingUtils.js';
 import { isUserListingOwner } from '../lib/constants.js';
 import { IS_DEMO_MODE } from '../lib/demoMode.js';
@@ -34,8 +37,14 @@ export function CartProvider({ children }) {
 
   const [notifStore, setNotifStore] = useState(() => ({
     ownerKey: acctKey,
-    entries: acctKey ? readPersistedNotifications(user) : []
+    entries: IS_DEMO_MODE && acctKey ? readPersistedNotifications(user) : []
   }));
+
+  // Remote cart cache keyed by listingId when an entry isn't in the current paginated catalog slice
+  const [remoteCartState, setRemoteCartState] = useState({
+    ownerKey: acctKey,
+    byId: {}
+  });
 
   const [isMeetupReviewOpen, setIsMeetupReviewOpen] = useState(false);
 
@@ -53,7 +62,14 @@ export function CartProvider({ children }) {
   if (notifStore.ownerKey !== acctKey) {
     setNotifStore({
       ownerKey: acctKey,
-      entries: acctKey ? readPersistedNotifications(user) : []
+      entries: IS_DEMO_MODE && acctKey ? readPersistedNotifications(user) : []
+    });
+  }
+
+  if (remoteCartState.ownerKey !== acctKey) {
+    setRemoteCartState({
+      ownerKey: acctKey,
+      byId: {}
     });
   }
 
@@ -61,7 +77,7 @@ export function CartProvider({ children }) {
   const syncedWishlistUserRef = useRef(undefined);
   const currentUserId = user?.id || null;
   useEffect(() => {
-    if (syncedWishlistUserRef.current === currentUserId) return;
+    if (String(syncedWishlistUserRef.current || '') === String(currentUserId || '')) return;
     syncedWishlistUserRef.current = currentUserId;
     if (currentUserId) {
       dispatch(fetchWishlist(currentUserId));
@@ -70,7 +86,63 @@ export function CartProvider({ children }) {
     }
   }, [dispatch, currentUserId]);
 
-  // Synchronize persisted cart, notifications, and database resets across tabs
+  const refreshNotifications = useCallback(
+    async ({ signal } = {}) => {
+      if (!acctKey || !user?.id) return;
+      if (IS_DEMO_MODE) {
+        setNotifStore({
+          ownerKey: acctKey,
+          entries: readPersistedNotifications(user)
+        });
+        return;
+      }
+      try {
+        const res = await notificationsApi.listNotifications(user, { page: 1, pageSize: 30, signal });
+        setNotifStore((prev) =>
+          prev.ownerKey === acctKey ? { ownerKey: acctKey, entries: res.items } : prev
+        );
+      } catch (err) {
+        if (!isAbortError(err)) {
+          // Keep previous notifications on transient background poll failure
+        }
+      }
+    },
+    [acctKey, user]
+  );
+
+  // Load notifications on sign-in + refresh gently when tab is visible in Backend Mode
+  useEffect(() => {
+    if (!acctKey || !user?.id || IS_DEMO_MODE) return undefined;
+    const controller = new AbortController();
+    const initTimer = setTimeout(() => {
+      refreshNotifications({ signal: controller.signal });
+    }, 0);
+
+    const intervalId = setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+        refreshNotifications();
+      }
+    }, 25000);
+
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        refreshNotifications();
+      }
+    };
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', handleVisibility);
+    }
+    return () => {
+      clearTimeout(initTimer);
+      controller.abort();
+      clearInterval(intervalId);
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', handleVisibility);
+      }
+    };
+  }, [acctKey, user?.id, refreshNotifications]);
+
+  // Synchronize persisted cart, Demo notifications, and database resets across tabs
   useEffect(() => {
     if (typeof window === 'undefined') return undefined;
     const syncAccountStores = () => {
@@ -78,10 +150,12 @@ export function CartProvider({ children }) {
         ownerKey: acctKey,
         entries: acctKey ? readPersistedCart(user) : []
       });
-      setNotifStore({
-        ownerKey: acctKey,
-        entries: acctKey ? readPersistedNotifications(user) : []
-      });
+      if (IS_DEMO_MODE) {
+        setNotifStore({
+          ownerKey: acctKey,
+          entries: acctKey ? readPersistedNotifications(user) : []
+        });
+      }
     };
     const handleStorage = (e) => {
       if (!acctKey) return;
@@ -97,8 +171,57 @@ export function CartProvider({ children }) {
     };
   }, [acctKey, user]);
 
+  // Fetch genuine status/price for cart items not present in the current catalog page
+  useEffect(() => {
+    if (IS_DEMO_MODE || !acctKey || listingsStatus !== 'succeeded' || cartStore.entries.length === 0) {
+      return undefined;
+    }
+
+    const missingIds = cartStore.entries
+      .map((entry) => String(entry.listingId))
+      .filter((id) => {
+        const inCatalog = allListings.some((l) => String(l.id) === id);
+        if (inCatalog) return false;
+        return !remoteCartState.byId[id];
+      });
+
+    if (missingIds.length === 0) return undefined;
+
+    const controller = new AbortController();
+    Promise.all(
+      missingIds.map(async (id) => {
+        try {
+          const res = await listingsApi.getListingById(id, user, { signal: controller.signal });
+          return [id, { state: 'loaded', listing: res.data }];
+        } catch (err) {
+          if (isAbortError(err)) return null;
+          if (err?.status === 404 || err?.status === 403) {
+            return [id, { state: 'missing', listing: null }];
+          }
+          return [id, { state: 'error', listing: null }];
+        }
+      })
+    ).then((results) => {
+      if (controller.signal.aborted) return;
+      const updates = {};
+      for (const pair of results) {
+        if (pair) updates[pair[0]] = pair[1];
+      }
+      if (Object.keys(updates).length > 0) {
+        setRemoteCartState((prev) =>
+          prev.ownerKey === acctKey
+            ? { ownerKey: acctKey, byId: { ...prev.byId, ...updates } }
+            : prev
+        );
+      }
+    });
+
+    return () => controller.abort();
+  }, [acctKey, listingsStatus, cartStore.entries, allListings, remoteCartState.byId, user]);
+
   const addNotification = useCallback(
     (payload) => {
+      if (!IS_DEMO_MODE) return;
       if (!acctKey || !payload?.title) return;
       setNotifStore((prev) => {
         if (prev.ownerKey !== acctKey) return prev;
@@ -124,38 +247,71 @@ export function CartProvider({ children }) {
     [acctKey, user]
   );
 
-  const handleMarkAllNotificationsRead = useCallback(() => {
+  const handleMarkAllNotificationsRead = useCallback(async () => {
     if (!acctKey) return;
-    setNotifStore((prev) => {
-      if (prev.ownerKey !== acctKey || prev.entries.length === 0) return prev;
-      const nextList = prev.entries.map((n) => ({ ...n, read: true }));
-      writePersistedNotifications(user, nextList);
-      return { ownerKey: acctKey, entries: nextList };
-    });
-  }, [acctKey, user]);
-
-  const handleMarkNotificationRead = useCallback(
-    (id) => {
-      if (!acctKey) return;
+    if (IS_DEMO_MODE) {
       setNotifStore((prev) => {
-        if (prev.ownerKey !== acctKey) return prev;
-        const nextList = prev.entries.map((n) =>
-          String(n.id) === String(id) ? { ...n, read: true } : n
-        );
+        if (prev.ownerKey !== acctKey || prev.entries.length === 0) return prev;
+        const nextList = prev.entries.map((n) => ({ ...n, read: true }));
         writePersistedNotifications(user, nextList);
         return { ownerKey: acctKey, entries: nextList };
       });
+      return;
+    }
+
+    try {
+      await notificationsApi.markAllAsRead(user);
+      setNotifStore((prev) =>
+        prev.ownerKey === acctKey
+          ? { ownerKey: acctKey, entries: prev.entries.map((n) => ({ ...n, read: true })) }
+          : prev
+      );
+    } catch {
+      // ignore transient error
+    }
+  }, [acctKey, user]);
+
+  const handleMarkNotificationRead = useCallback(
+    async (id) => {
+      if (!acctKey || !id) return;
+      if (IS_DEMO_MODE) {
+        setNotifStore((prev) => {
+          if (prev.ownerKey !== acctKey) return prev;
+          const nextList = prev.entries.map((n) =>
+            String(n.id) === String(id) ? { ...n, read: true } : n
+          );
+          writePersistedNotifications(user, nextList);
+          return { ownerKey: acctKey, entries: nextList };
+        });
+        return;
+      }
+
+      try {
+        await notificationsApi.markAsRead(user, id);
+        setNotifStore((prev) =>
+          prev.ownerKey === acctKey
+            ? {
+                ownerKey: acctKey,
+                entries: prev.entries.map((n) =>
+                  String(n.id) === String(id) ? { ...n, read: true } : n
+                )
+              }
+            : prev
+        );
+      } catch {
+        // ignore transient error
+      }
     },
     [acctKey, user]
   );
 
   const handleClearNotifications = useCallback(() => {
-    if (!acctKey) return;
+    if (!IS_DEMO_MODE || !acctKey) return;
     setNotifStore({ ownerKey: acctKey, entries: [] });
     writePersistedNotifications(user, []);
   }, [acctKey, user]);
 
-  // Reconcile persisted cart entries once live listings finish loading (never wipe during load)
+  // Reconcile persisted cart entries against resolved live listings
   useEffect(() => {
     if (!acctKey || listingsStatus !== 'succeeded' || cartStore.ownerKey !== acctKey) {
       return;
@@ -168,31 +324,39 @@ export function CartProvider({ children }) {
     const updatedEntries = [];
 
     for (const entry of cartStore.entries) {
-      const live = allListings.find((l) => String(l.id) === String(entry.listingId));
-      // Remove if missing/deleted, inaccessible, pending/rejected, or owned by current user
+      const idStr = String(entry.listingId);
+      const catalogMatch = allListings.find((l) => String(l.id) === idStr);
+      const remoteMatch = remoteCartState.byId[idStr];
+
+      if (!catalogMatch && !IS_DEMO_MODE) {
+        // Still waiting for remote lookup OR transient error -> keep entry safely
+        if (!remoteMatch || remoteMatch.state === 'error') {
+          updatedEntries.push(entry);
+          continue;
+        }
+      }
+
+      const live = catalogMatch || remoteMatch?.listing || null;
+      const isConfirmedMissing = IS_DEMO_MODE ? !live : (Boolean(remoteMatch?.state === 'missing') && !live);
+
       if (
-        !live ||
-        !canViewListingDetails(live, user).allowed ||
-        live.status === 'pending' ||
-        live.status === 'rejected' ||
-        isUserListingOwner(live, user)
+        isConfirmedMissing ||
+        (live &&
+          (!canViewListingDetails(live, user).allowed ||
+            live.status === 'pending' ||
+            live.status === 'rejected' ||
+            isUserListingOwner(live, user)))
       ) {
         changed = true;
-        if (live?.title) {
-          prunedTitles.push(live.title);
-        } else if (entry.addedTitle) {
-          prunedTitles.push(entry.addedTitle);
-        } else {
-          prunedTitles.push('an unavailable listing');
-        }
+        prunedTitles.push(live?.title || entry.addedTitle || 'an unavailable listing');
         continue;
       }
 
-      const livePrice = Number(live.price) || 0;
-      if (entry.addedPrice !== null && livePrice !== entry.addedPrice) {
+      const livePrice = Number(live?.price) || 0;
+      if (live && entry.addedPrice !== null && livePrice !== entry.addedPrice) {
         changed = true;
         priceChangedMsgs.push(`Updated price for "${live.title}" to ₹${livePrice.toLocaleString('en-IN')}.`);
-        updatedEntries.push({ ...entry, addedPrice: livePrice });
+        updatedEntries.push({ ...entry, addedPrice: livePrice, addedTitle: live.title });
       } else {
         updatedEntries.push(entry);
       }
@@ -218,24 +382,28 @@ export function CartProvider({ children }) {
       }, 0);
       return () => clearTimeout(timer);
     }
-  }, [acctKey, listingsStatus, allListings, cartStore, user, setAdminAlert]);
+  }, [acctKey, listingsStatus, allListings, remoteCartState.byId, cartStore, user, setAdminAlert]);
 
-  // Build resolved live cart items from persisted listing IDs & live Redux listings
   const cartItems = useMemo(() => {
     if (!acctKey) return [];
     return cartStore.entries.map((entry) => {
-      const live = allListings.find((l) => String(l.id) === String(entry.listingId));
+      const idStr = String(entry.listingId);
+      const catalogMatch = allListings.find((l) => String(l.id) === idStr);
+      const remoteMatch = remoteCartState.byId[idStr];
+      const live = catalogMatch || remoteMatch?.listing || null;
+
       if (!live) {
+        const confirmedUnavailable = remoteMatch?.state === 'missing' || (IS_DEMO_MODE && listingsStatus === 'succeeded');
         return {
           id: entry.listingId,
-          listingId: entry.listingId,
-          title: listingsStatus === 'succeeded' ? 'Unavailable listing' : 'Loading listing...',
+          listingId: idStr,
+          title: confirmedUnavailable ? (entry.addedTitle || 'Unavailable listing') : (entry.addedTitle || 'Loading listing...'),
           price: entry.addedPrice ?? 0,
           seller: 'Campus Member',
           meetupSpot: '',
           image: null,
           icon: 'shopping_bag',
-          status: listingsStatus === 'succeeded' ? 'unavailable' : 'loading',
+          status: confirmedUnavailable ? 'unavailable' : 'loading',
           isAvailable: false
         };
       }
@@ -263,7 +431,7 @@ export function CartProvider({ children }) {
         listingObj: live
       };
     });
-  }, [acctKey, cartStore.entries, allListings, listingsStatus, user]);
+  }, [acctKey, cartStore.entries, allListings, remoteCartState.byId, listingsStatus, user]);
 
   const eligibleCartItems = useMemo(
     () => cartItems.filter((item) => item.isAvailable),
@@ -277,13 +445,6 @@ export function CartProvider({ children }) {
 
   const handleAddToCart = useCallback(
     (product) => {
-      if (!IS_DEMO_MODE && user) {
-        setAdminAlert({
-          type: 'info',
-          text: 'Campus Cart persistence requires M4 backend integration. Switch to Demo Mode (--mode demo) to test interactive cart flows.'
-        });
-        return { added: false, backendBoundary: true };
-      }
       if (!acctKey) {
         setAdminAlert({
           type: 'danger',
@@ -404,9 +565,10 @@ export function CartProvider({ children }) {
       openMeetupReview,
       closeMeetupReview,
       addNotification,
+      refreshNotifications,
       handleMarkAllNotificationsRead,
       handleMarkNotificationRead,
-      handleClearNotifications
+      handleClearNotifications: IS_DEMO_MODE ? handleClearNotifications : undefined
     }),
     [
       cartItems,
@@ -423,6 +585,7 @@ export function CartProvider({ children }) {
       openMeetupReview,
       closeMeetupReview,
       addNotification,
+      refreshNotifications,
       handleMarkAllNotificationsRead,
       handleMarkNotificationRead,
       handleClearNotifications

@@ -1,7 +1,7 @@
-# UniMart — M4.1 & M4.2 Marketplace Database, Photo Storage, Moderation & Listing APIs
+# UniMart — M4.1, M4.2 & M4.3 Full Marketplace, Moderation, Wishlist & Frontend Integration
 
-This document covers the **M4.1 persistent marketplace foundation** and **M4.2 server-authoritative moderation & lifecycle backend** (`Java 21`, `com.sun.net.httpserver.HttpServer`, `JDBC`, `MySQL 8.0`).
-Frontend React marketplace/admin integration (`M4.3`) remains intentionally decoupled so Demo Mode (`--mode demo`) and Backend Mode mutation boundaries stay intact.
+This document covers the **M4.1 persistent marketplace foundation**, **M4.2 server-authoritative moderation & lifecycle backend**, and **M4.3 React + Redux + Context frontend integration** (`Java 21`, `com.sun.net.httpserver.HttpServer`, `JDBC`, `MySQL 8.0` schema `V005`).
+Peer-to-peer chat (`ChatContext`) remains disabled in Backend Mode (`M5–M6`), while **Demo Mode** (`--mode demo`) remains completely isolated cleanly in `localStorage`.
 
 ---
 
@@ -29,20 +29,20 @@ Frontend React marketplace/admin integration (`M4.3`) remains intentionally deco
 
 ### Validation Policy & M4.2 Whole-Rupee Alignment
 - **Prices**: Aligned with the frontend UI rule, backend `ListingValidator.parseMoney` enforces whole-rupee numeric values (`scale() <= 0`, accepting `500` and `"500.00"`, rejecting fractional paise like `500.50` or `99.999`) in the range `₹1..₹1,00,000` (sell) and `> sell..₹2,00,000` (optional MRP) across creation, live price updates, resubmission, pending-edit validation, and approval.
-- **Titles**: `ListingValidator.validateTitle` enforces `2..80` chars with `>= 2` alphanumeric chars and `>= 1` letter (`"PS5"`, `"M2"`, `"3M"` valid). Demo `src/hooks/useListingForm.js` still enforces `>= 5 chars / >= 3 letters` and will align in `M4.3`.
+- **Titles**: `ListingValidator.validateTitle` and `src/hooks/useListingForm.js` enforce `2..80` chars with `>= 2` alphanumeric chars and `>= 1` letter (`"PS5"`, `"M2"`, `"3M"`, `"TI-84"` valid in both UI and backend).
 
 ---
 
-## 2. Database Migrations (`V003` + `V004`)
+## 2. Database Migrations (`V003` + `V004` + `V005`)
 
-Upgrade existing `V003` databases using privileged schema credentials (preserving `V001`–`V003` unchanged):
+Upgrade existing `V004` databases using privileged schema credentials (preserving `V001`–`V004` unchanged):
 
 ```powershell
-Get-Content database/migrations/V004__moderation.sql | mysql -h 127.0.0.1 -P 3306 -u root -p unimart
-Get-Content database/migrations/V004__moderation.sql | mysql -h 127.0.0.1 -P 3306 -u root -p unimart_test
+Get-Content database/migrations/V005__wishlist.sql | mysql -h 127.0.0.1 -P 3306 -u root -p unimart
+Get-Content database/migrations/V005__wishlist.sql | mysql -h 127.0.0.1 -P 3306 -u root -p unimart_test
 ```
 
-- **`DatabaseManager.checkReadiness()`**: Validates `V001`–`V004` in `schema_migrations` plus `DatabaseMetaData` columns for `users`, `sessions`, `auth_challenges`, `listings`, `listing_photos`, `listing_pending_edits`, `listing_pending_edit_photos`, and `notifications`.
+- **`DatabaseManager.checkReadiness()`**: Validates `V001`–`V005` in `schema_migrations` plus `DatabaseMetaData` columns for `users`, `sessions`, `auth_challenges`, `listings`, `listing_photos`, `listing_pending_edits`, `listing_pending_edit_photos`, `notifications`, and `wishlist`.
 - **Proposal Uniqueness & Referential Integrity**: `listing_pending_edits` uses generated virtual column `active_listing_id` (`CASE WHEN review_status = 'pending' THEN listing_id ELSE NULL END`) with `UNIQUE KEY uq_pending_edits_active_listing` so at most one active proposal exists per listing while retaining audit history (`approved`, `rejected`, `invalidated`).
 - **Deterministic Lock Ordering**: Multi-row transactions in `ModerationDao` and `ListingDao` always lock `listings ... FOR UPDATE` first before locking `listing_pending_edits ... FOR UPDATE`.
 
@@ -89,15 +89,18 @@ Route precedence ensures exact paths (`/api/listings/mine`) always resolve befor
 | `POST /api/admin/listings/{id}/remove` | Verified Admin + CSRF + `expectedListingVersion` + `reason` (`5..500`) | Admin soft-removal (`deleted_at`, `removal_reason`), invalidates pending edits, inserts `listing_removed` notification atomically. |
 | `POST /api/admin/listings/{id}/pending-edit/approve` | Verified Admin + CSRF + `expectedListingVersion` + `expectedProposalVersion` | Applies allowlisted fields + promotes staged photos while preserving live `price`/`origPrice` and `sold` status, bumps `version`, inserts `pending_edit_approved` notification atomically. |
 | `POST /api/admin/listings/{id}/pending-edit/reject` | Verified Admin + CSRF + `expectedListingVersion` + `expectedProposalVersion` + `reason` | Marks proposal `rejected`, bumps listing `version`, keeps live listing untouched, deletes staged `pending/` files, inserts `pending_edit_rejected` notification atomically. |
-| `GET /api/notifications`, `POST /api/notifications/{id}/read` | Verified User (`401`) + CSRF on POST | Returns caller's paginated notifications + `unreadCount`; marks read only when `recipient_user_id == actor.id()` (`404` otherwise). |
+| `GET /api/notifications`, `POST /api/notifications/{id}/read`, `POST /api/notifications/read-all` | Verified User (`401`) + CSRF on POST | Returns caller's paginated notifications + `unreadCount`; marks individual or all unread notifications read for `recipient_user_id == actor.id()`. |
+| `GET /api/wishlist`, `PUT /api/wishlist/{id}`, `DELETE /api/wishlist/{id}` | Verified User (`401`) + CSRF on PUT/DELETE + RateLimiter | Idempotent persistent wishlist; masks non-public/soft-deleted saved entries as `{ id, listingId, unavailable: true }` without exposing private details. |
 
 ---
 
-## 5. M4.3 React Integration Prerequisites & Viva Notes
+## 5. M4.3 Frontend Architecture & M5 Handoff
 
-- **M4.3 Frontend Wiring Checklist**:
-  1. Wire `listingsApi.js` & `listingsSlice.js` in Backend Mode to `GET /api/listings`, `/api/listings/mine`, `/api/listings/{id}`, `POST /api/listings`, `PATCH /api/listings/{id}`, `/sold`, `/relist`, `/resubmit`, and `/pending-edit` passing integer `version` / `proposalVersion` tokens and handling HTTP `409` refresh prompts.
-  2. Wire `AdminPage.jsx` (`AdminSummaryStrip`, inspector, diff viewer, confirm/reason modals) to `/api/admin/summary`, `/api/admin/listings`, `/approve`, `/reject`, `/remove`, `/pending-edit/approve`, and `/pending-edit/reject` with mandatory rejection/removal reasons.
+- **Backend vs Demo Mode (`src/lib/demoMode.js`)**:
+  - `src/api/httpClient.js` standardizes same-origin credentials, `X-Requested-With: UniMart` CSRF headers, `AbortController` propagation, GET-only retries, and HTTP `409` conflict metadata.
+  - `src/api/listingMapper.js` normalizes `BIGINT` listing/seller IDs safely as strings across Redux, wishlist, cart, and permissions helpers (`isUserListingOwner`, `canManageListing`).
+  - `src/api/listingsApi.js`, `src/api/wishlistApi.js`, `src/api/notificationsApi.js`, `Dashboard.jsx`, `ListingDetailsPage.jsx`, `SavedPage.jsx`, `AdminPage.jsx`, `AdminConfirmModal.jsx`, and `CartContext.jsx` connect directly to Java/MySQL endpoints in Backend Mode with zero silent demo fallback, while preserving `listingsDemoApi.js` for Demo Mode (`--mode demo`).
+  - **M5 Messaging Scope Boundary**: Real-time/persistent buyer-seller chat (`ChatContext.jsx`) stays explicitly disabled in Backend Mode and surfaces the M5–M6 roadmap message until WebSocket/polling chat tables arrive in M5.
   3. Wire `NotificationContext` / Navbar bell to `/api/notifications` and `/api/notifications/{id}/read`.
   4. Align `useListingForm.js` title validation (`>= 2` chars, allowing `PS5`, `M2`, `3M`) and enforce `role === 'admin'` moderation separation in sell UI.
 - **Viva Reference Key Classes**: `ListingLifecyclePolicy` (explicit transition rules), `ModerationDao` + `NotificationDao` (single-connection ACID moderation + `FOR UPDATE` locking + atomic notifications), `PhotoStorageService` (`ImageReader` pre-decode pixel guard + RIFF WebP chunk validation + `pending/` -> `listings/` promotion & rollback), `AdminModerationHandlers`, and `NotificationHandlers`.

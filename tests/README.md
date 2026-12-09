@@ -60,7 +60,22 @@ node tests/m3-auth-backend.mjs --chrome
 node tests/m3-auth-backend.mjs --edge
 ```
 
-### 4. Phase 8.1 External QA Verification Suite (`tests/external-qa-suite.mjs`)
+### 4. M4.3 Genuine Marketplace & Admin Multi-User E2E Suite (`tests/m43-marketplace-backend.mjs`)
+
+Runs full multi-user campus marketplace workflows against the ordinary production bundle (`npm run build`), `vite preview`, isolated Java `HttpServer` (`unimart_test`), `@TempDir` local upload storage, and MySQL `V005`:
+
+- Two genuine Chitkara student accounts (Seller + Buyer) and a DB-provisioned Admin.
+- Real compressed JPEG canvas upload (`compressImage`), short title (`PS5`) creation, public/guest non-disclosure of pending listings.
+- Mandatory admin moderation reason enforcement, rejection notification -> seller edit & resubmission -> admin approval -> buyer live search, `naturalWidth > 0` photo rendering, persistent MySQL wishlist across reloads, and Campus Cart meetup reconciliation.
+- Combined live whole-rupee price update + non-price proposal staging -> HTTP `409` stale-version guard -> proposal approval preserving live price -> sold/relist -> admin removal & masked unavailable wishlist entry -> bulk `Mark all read` notifications -> responsive & `axe-core` WCAG 2.1 AA light/dark verification.
+
+```powershell
+# Compile Java backend + test classes, build Backend Mode bundle, then run on Chrome & Edge
+node tests/m43-marketplace-backend.mjs --chrome
+node tests/m43-marketplace-backend.mjs --edge
+```
+
+### 5. Phase 8.1 External QA Verification Suite (`tests/external-qa-suite.mjs`)
 
 Verifies Phase 8.1 UI/marketplace/accessibility fixes (`docs/EXTERNAL_QA_MATRIX.md`). *(Note: After M3 replaced simulated `localStorage` auth on ordinary builds, non-demo checks validate locked demo shortcuts while full marketplace/moderation assertions use demo-mode accounts or `m3-auth-backend.mjs`.)*
 

@@ -2,7 +2,7 @@
 
 A peer-to-peer campus marketplace web application built for **Chitkara University** students and campus administrators. UniMart supports browsing pre-owned textbooks, lab tools, electronics, dorm essentials, and student-made crafts, paired with an admin moderation workflow (`Pending` -> `Approved` / `Rejected`, staged live-edit diffs, and `Sold` lifecycle reconciliation).
 
-> **Full-Stack M3 Status:** UniMart now connects genuine Java (`HttpServer`) + MySQL 8.0 (`JDBC`) authentication in standard builds (`npm run build` / `npm run dev`), while preserving an isolated `localStorage` **Demo Mode** (`npx vite build --mode demo` / `VITE_DEMO_MODE=true`). Marketplace listings, moderation queues, cart, and peer chat remain on browser-local persistence ahead of **M4–M6**.
+> **Full-Stack M4.3 Status:** UniMart now connects the React 19 marketplace (`Dashboard`, `ListingDetailsPage`, `SavedPage`, `SellListingModal`, `AdminPage`, `CartContext`, persistent wishlist, and seller notifications) directly to the Java 21 (`HttpServer`) + MySQL 8.0 (`JDBC`, schema `V005`) backend in standard builds (`npm run build` / `npm run dev`), while preserving an isolated `localStorage` **Demo Mode** (`npx vite build --mode demo` / `VITE_DEMO_MODE=true`). Peer-to-peer chat (`ChatContext`) remains disabled in Backend Mode ahead of **M5–M6**.
 
 ---
 
@@ -20,8 +20,8 @@ A peer-to-peer campus marketplace web application built for **Chitkara Universit
   - **Demo Mode (`VITE_DEMO_MODE=true` / `npx vite build --mode demo`)**: Enables offline quick-fill buttons (`Admin`, `Satkar Singh`, `Priya K.`), simulated OTP preview, `?as=admin|satkar|priya|guest|<id>` switcher, and Admin `Reset demo data`.
   - Deferred auth intent persistence (`pendingAuthIntent.js` with 15-minute TTL and sanitized internal return URLs).
 - **Buyer Workflows (`/saved`, Cart Popover, Meetup Plan, Chat)**:
-  - Account-isolated Wishlist (`/saved` backed by `wishlistSlice.js`), Shopping Cart with seller grouping, Campus Meetup Review modal (`MeetupReviewModal.jsx`), and editable seller inquiry drafts (`ChatContext` + `ChatModal`).
-  - Account-isolated notification feed and automatic buyer reconciliation banners when saved/cart items change price, title, or are marked `Sold` or deleted.
+  - Persistent MySQL wishlist (`/api/wishlist` in Backend Mode, account-isolated `localStorage` in Demo Mode), Shopping Cart with account-scoped local persistence & live backend reconciliation (`Sold`, removed, and price changes), Campus Meetup Review modal (`MeetupReviewModal.jsx`), and Demo-only local seller inquiry drafts (`ChatContext` displays the explicit M5–M6 notice in Backend Mode).
+  - Persistent MySQL seller moderation notifications (`/api/notifications`, unread badge, `Mark all read`) and automatic buyer reconciliation banners.
 - **Seller Workflows (`SellListingModal`)**:
   - Two-step listing submission modal (`Step1Details`, `Step2Photos`) with sample campus images, client-side image compression (`imageCompressor.js`, up to 4 photos), duplicate-submit guards, and staged `pendingEdit` submissions for already-approved listings.
 - **Admin Review Center (`/admin`)**:
@@ -94,7 +94,8 @@ npm run preview
 
 ## Verification & Documentation
 
-- **Regression Tests**: See [tests/README.md](file:///c:/Users/thesa/Desktop/UNIMART/UniMart/tests/README.md) (`node tests/regression.mjs --preview` and `node tests/phase8-suite.mjs --preview`).
+- **Verification & Regression Suites**:
+  - Live backend JUnit verification, Chrome & Edge `m3-auth-backend.mjs`, Chrome & Edge `m43-marketplace-backend.mjs` (full multi-user E2E), plus Demo Mode `regression.mjs` and `phase8-suite.mjs`. See [tests/README.md](file:///c:/Users/thesa/Desktop/UNIMART/UniMart/tests/README.md).
 - **Frontend Architecture & Integration Boundaries**: See [docs/FRONTEND_ARCHITECTURE.md](file:///c:/Users/thesa/Desktop/UNIMART/UniMart/docs/FRONTEND_ARCHITECTURE.md).
 - **Project Evaluation / Viva Prep**: See [docs/VIVA_GUIDE.md](file:///c:/Users/thesa/Desktop/UNIMART/UniMart/docs/VIVA_GUIDE.md).
 - **5–8 Minute Demo Playbook**: See [docs/DEMO_GUIDE.md](file:///c:/Users/thesa/Desktop/UNIMART/UniMart/docs/DEMO_GUIDE.md).

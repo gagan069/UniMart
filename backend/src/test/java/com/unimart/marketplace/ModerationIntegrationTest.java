@@ -103,7 +103,7 @@ class ModerationIntegrationTest {
     );
     dbManager = new DatabaseManager(testConfig);
     DatabaseReadiness readiness = dbManager.checkReadiness();
-    assertTrue(readiness.ready(), "Expected V004 moderation schema in " + testDb + ": " + readiness.message());
+    assertTrue(readiness.ready(), "Expected V005 wishlist schema in " + testDb + ": " + readiness.message());
   }
 
   @BeforeEach
@@ -559,6 +559,7 @@ class ModerationIntegrationTest {
       throw new IllegalStateException("Refusing cleanup against non-test DB: " + testConfig.dbName());
     }
     try (Connection conn = dbManager.openConnection();
+         PreparedStatement sw = conn.prepareStatement("DELETE FROM wishlist");
          PreparedStatement sn = conn.prepareStatement("DELETE FROM notifications");
          PreparedStatement spep = conn.prepareStatement("DELETE FROM listing_pending_edit_photos");
          PreparedStatement spe = conn.prepareStatement("DELETE FROM listing_pending_edits");
@@ -567,6 +568,7 @@ class ModerationIntegrationTest {
          PreparedStatement sa = conn.prepareStatement("DELETE FROM auth_challenges");
          PreparedStatement ss = conn.prepareStatement("DELETE FROM sessions");
          PreparedStatement su = conn.prepareStatement("DELETE FROM users")) {
+      sw.executeUpdate();
       sn.executeUpdate();
       spep.executeUpdate();
       spe.executeUpdate();

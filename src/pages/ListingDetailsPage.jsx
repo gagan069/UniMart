@@ -8,6 +8,8 @@ import { useCart } from '../context/cartContextState.js';
 import { canManageListing, isAdmin as checkIsAdmin } from '../lib/permissions.js';
 import { IS_DEMO_MODE } from '../lib/demoMode.js';
 import { categories } from '../lib/categories.js';
+import { listingsApi } from '../api/listingsApi.js';
+import { isAbortError } from '../api/httpClient.js';
 import {
   CATEGORY_THEME_MAP,
   resolveCategoryId,
@@ -23,7 +25,10 @@ import {
 import {
   fetchListings,
   updateListing as updateListingAction,
-  deleteListing as deleteListingAction
+  deleteListing as deleteListingAction,
+  upsertListing,
+  getActionErrorMessage,
+  isConflictPayload
 } from '../store/slices/listingsSlice.js';
 import { toggleWishlistItem } from '../store/slices/wishlistSlice.js';
 import {
@@ -89,20 +94,42 @@ export default function ListingDetailsPage() {
     setHasLoadedChat(true);
   }
 
-  const item = useSelector(selectListingById(id));
+  const reduxItem = useSelector(selectListingById(id));
   const rawListings = useSelector(selectAllListings);
   const visibleListings = useSelector(selectVisibleListings(user));
-  const listingsStatus = useSelector(selectListingsStatus);
-  const listingsError = useSelector(selectListingsError);
+  const reduxListingsStatus = useSelector(selectListingsStatus);
+  const reduxListingsError = useSelector(selectListingsError);
   const wishlistIds = useSelector(selectWishlistItems);
   const wishlistStatus = useSelector(selectWishlistStatus);
 
+  const [detailState, setDetailState] = useState({
+    item: null,
+    status: IS_DEMO_MODE ? 'succeeded' : 'loading',
+    error: null,
+    errorCode: null,
+    relatedPool: []
+  });
+  const [detailRefreshNonce, setDetailRefreshNonce] = useState(0);
+  const triggerDetailRefresh = useCallback(() => {
+    setDetailRefreshNonce((n) => n + 1);
+  }, []);
+
+  const item = IS_DEMO_MODE ? reduxItem : (detailState.item || reduxItem);
+  const listingsStatus = IS_DEMO_MODE ? reduxListingsStatus : detailState.status;
+  const listingsError = IS_DEMO_MODE ? reduxListingsError : detailState.error;
+
   const listingForm = useListingForm({
     user,
-    productList: rawListings,
+    productList: item ? [item, ...rawListings.filter((r) => String(r.id) !== String(item.id))] : rawListings,
     dispatch,
     setAdminAlert,
-    onNotify: addNotification
+    onNotify: addNotification,
+    onMutationSuccess: (updatedItem) => {
+      if (updatedItem) {
+        setDetailState((prev) => ({ ...prev, item: updatedItem, status: 'succeeded', error: null }));
+      }
+      triggerDetailRefresh();
+    }
   });
 
   // Scroll to top when opening or switching listing details
@@ -115,13 +142,81 @@ export default function ListingDetailsPage() {
   const currentAuthKey = `${userId || 'guest'}:${userRole || 'none'}`;
   const prevAuthKeyRef = useRef(currentAuthKey);
 
-  // Ensure listings are loaded on direct URL entry, refresh, or account change
+  // Load Demo Mode listings or direct Backend Mode listing details + category related items
   useEffect(() => {
-    if (listingsStatus === 'idle' || prevAuthKeyRef.current !== currentAuthKey) {
-      prevAuthKeyRef.current = currentAuthKey;
-      dispatch(fetchListings({ currentUser: user }));
+    if (IS_DEMO_MODE) {
+      if (reduxListingsStatus === 'idle' || prevAuthKeyRef.current !== currentAuthKey) {
+        prevAuthKeyRef.current = currentAuthKey;
+        dispatch(fetchListings({ currentUser: user }));
+      }
+      return undefined;
     }
-  }, [dispatch, listingsStatus, currentAuthKey, user]);
+
+    prevAuthKeyRef.current = currentAuthKey;
+    const controller = new AbortController();
+    let settled = false;
+
+    Promise.resolve().then(() => {
+      if (!settled && !controller.signal.aborted) {
+        setDetailState((prev) => ({
+          ...prev,
+          status: 'loading',
+          error: null,
+          errorCode: null
+        }));
+      }
+    });
+
+    listingsApi
+      .getListingById(id, user, { signal: controller.signal })
+      .then((res) => {
+        settled = true;
+        if (controller.signal.aborted) return;
+        const fetched = res.data;
+        dispatch(upsertListing(fetched));
+        setDetailState((prev) => ({
+          ...prev,
+          item: fetched,
+          status: 'succeeded',
+          error: null,
+          errorCode: null
+        }));
+
+        if (fetched?.category_id) {
+          listingsApi
+            .getPublicListings({ category: fetched.category_id, pageSize: 12 }, { signal: controller.signal })
+            .then((relRes) => {
+              if (!controller.signal.aborted) {
+                setDetailState((prev) => ({ ...prev, relatedPool: relRes.items || [] }));
+              }
+            })
+            .catch(() => {});
+        }
+      })
+      .catch((err) => {
+        settled = true;
+        if (isAbortError(err) || controller.signal.aborted) return;
+        if (err?.status === 404 || err?.status === 403) {
+          setDetailState({
+            item: null,
+            status: 'succeeded',
+            error: null,
+            errorCode: err.status === 403 ? 'restricted' : 'not_found',
+            relatedPool: []
+          });
+        } else {
+          setDetailState((prev) => ({
+            ...prev,
+            item: null,
+            status: 'failed',
+            error: err.message || 'Unable to load listing details.',
+            errorCode: null
+          }));
+        }
+      });
+
+    return () => controller.abort();
+  }, [dispatch, id, reduxListingsStatus, currentAuthKey, user, detailRefreshNonce]);
 
   const backTarget = sanitizeInternalPath(
     location.state?.from || peekPendingAuthIntent()?.returnFrom,
@@ -155,15 +250,8 @@ export default function ListingDetailsPage() {
       redirectGuestToLogin({ type: 'open_sell' });
       return false;
     }
-    if (!IS_DEMO_MODE) {
-      setAdminAlert({
-        type: 'info',
-        text: 'Listing creation requires M4 MySQL backend persistence. Switch to Demo Mode (--mode demo) to preview selling workflows.'
-      });
-      return false;
-    }
     return listingForm.openSellModal();
-  }, [user, redirectGuestToLogin, listingForm, setAdminAlert]);
+  }, [user, redirectGuestToLogin, listingForm]);
 
   const handleGoToLogin = () => {
     if (closeChat) closeChat();
@@ -338,11 +426,19 @@ export default function ListingDetailsPage() {
     const res = await dispatch(
       updateListingAction({
         id: item.id,
-        updates: { status: nextStatus },
+        updates: {
+          status: nextStatus,
+          expectedListingVersion: item.version,
+          existingListing: item
+        },
         currentUser: user
       })
     );
     if (updateListingAction.fulfilled.match(res)) {
+      if (res.payload?.data) {
+        setDetailState((prev) => ({ ...prev, item: res.payload.data }));
+      }
+      triggerDetailRefresh();
       addNotification?.({
         eventKey: `status_${item.id}_${nextStatus}_${Date.now()}`,
         title: nextStatus === 'sold' ? 'Listing Marked as Sold' : 'Listing Relisted',
@@ -359,9 +455,12 @@ export default function ListingDetailsPage() {
         text: nextStatus === 'sold' ? `"${item.title}" marked as Sold.` : `"${item.title}" marked as Available.`
       });
     } else {
+      if (isConflictPayload(res.payload)) {
+        triggerDetailRefresh();
+      }
       setAdminAlert({
         type: 'danger',
-        text: res.payload || 'Unable to update listing status.'
+        text: getActionErrorMessage(res.payload, 'Unable to update listing status.')
       });
     }
   };
@@ -370,7 +469,7 @@ export default function ListingDetailsPage() {
     if (!item || !canManageListing(user, item)) return;
     const confirmed = window.confirm(`Delete '${item.title}'? This can't be undone.`);
     if (!confirmed) return;
-    const res = await dispatch(deleteListingAction({ id: item.id, currentUser: user }));
+    const res = await dispatch(deleteListingAction({ id: item.id, currentUser: user, version: item.version }));
     if (deleteListingAction.fulfilled.match(res)) {
       addNotification?.({
         eventKey: `delete_${item.id}_${Date.now()}`,
@@ -384,17 +483,20 @@ export default function ListingDetailsPage() {
       });
       navigate(backTarget);
     } else {
+      if (isConflictPayload(res.payload)) {
+        triggerDetailRefresh();
+      }
       setAdminAlert({
         type: 'danger',
-        text: res.payload || 'Failed to delete listing. Please try again.'
+        text: getActionErrorMessage(res.payload, 'Failed to delete listing. Please try again.')
       });
     }
   };
 
-  const relatedListings = useMemo(
-    () => getRelatedListings(item, visibleListings, 4),
-    [item, visibleListings]
-  );
+  const relatedListings = useMemo(() => {
+    const pool = !IS_DEMO_MODE && detailState.relatedPool.length > 0 ? detailState.relatedPool : visibleListings;
+    return getRelatedListings(item, pool, 4);
+  }, [item, detailState.relatedPool, visibleListings]);
 
   const selectedCategoryObj = categories.find((c) => c.id === listingForm.formData.category_id);
   const isBooksCategory = selectedCategoryObj?.name === 'Books & Notes' || selectedCategoryObj?.id === 'books-notes';
@@ -527,7 +629,7 @@ export default function ListingDetailsPage() {
                 <button
                   type="button"
                   className="btn btn-dark rounded-pill px-4 py-2 fw-semibold btn-sm d-inline-flex align-items-center gap-2"
-                  onClick={() => dispatch(fetchListings({ currentUser: user }))}
+                  onClick={() => (IS_DEMO_MODE ? dispatch(fetchListings({ currentUser: user })) : triggerDetailRefresh())}
                 >
                   <span className="material-symbols-outlined" style={{ fontSize: '18px' }}>refresh</span>
                   <span>Try Again</span>
@@ -600,7 +702,10 @@ export default function ListingDetailsPage() {
                     {item.status === 'rejected' && (
                       <div className="unimart-detail-status-banner banner-rejected mb-3" role="status">
                         <span className="material-symbols-outlined" style={{ fontSize: '18px' }}>cancel</span>
-                        <span>This listing was rejected during review.</span>
+                        <span>
+                          This listing was rejected during review
+                          {item.rejection_reason ? `: ${item.rejection_reason}` : '.'}
+                        </span>
                       </div>
                     )}
                     {isOwner && item.hasPendingEdit && (
@@ -684,7 +789,7 @@ export default function ListingDetailsPage() {
                             onClick={(e) => listingForm.handleEditListingClick(e, item)}
                           >
                             <span className="material-symbols-outlined" style={{ fontSize: '18px' }}>edit</span>
-                            <span>Edit Listing</span>
+                            <span>{item.status === 'rejected' ? 'Edit & Resubmit' : 'Edit Listing'}</span>
                           </button>
                           <button
                             type="button"
@@ -878,12 +983,12 @@ export default function ListingDetailsPage() {
         </Suspense>
       )}
 
-      {hasLoadedChat && (
+      {IS_DEMO_MODE && hasLoadedChat && (
         <Suspense fallback={null}>
           <ChatModal />
         </Suspense>
       )}
-      {!listingForm.isSellModalOpen && <FloatingChatButton />}
+      {IS_DEMO_MODE && !listingForm.isSellModalOpen && <FloatingChatButton />}
     </div>
   );
 }

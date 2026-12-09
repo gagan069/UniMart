@@ -8,10 +8,15 @@ import { useCart } from './context/cartContextState.js';
 import { canManageListing } from './lib/permissions.js';
 import { IS_DEMO_MODE } from './lib/demoMode.js';
 import { categories } from './lib/categories.js';
+import { listingsApi } from './api/listingsApi.js';
+import { isAbortError } from './api/httpClient.js';
 import {
   fetchListings,
   updateListing as updateListingAction,
-  deleteListing as deleteListingAction
+  deleteListing as deleteListingAction,
+  setListingsSnapshot,
+  getActionErrorMessage,
+  isConflictPayload
 } from './store/slices/listingsSlice.js';
 import {
   selectAllListings,
@@ -28,6 +33,8 @@ import { useListingForm } from './hooks/useListingForm.js';
 import ToastAlert from './components/ToastAlert.jsx';
 
 import {
+  CONDITION_OPTIONS,
+  MEETUP_OPTIONS,
   resolveCategoryId,
   isUserListingOwner,
   formatListingPrice,
@@ -207,12 +214,40 @@ export default function Dashboard({ onGoToLogin }) {
     }
   }, []);
 
+  // Debounced search term sent to Backend Mode server queries
+  const [debouncedBackendSearch, setDebouncedBackendSearch] = useState(() => browseState.q.trim());
+  useEffect(() => {
+    if (IS_DEMO_MODE) return undefined;
+    const trimmed = searchQuery.trim();
+    const timer = setTimeout(() => {
+      setDebouncedBackendSearch(trimmed);
+    }, trimmed === '' ? 0 : 250);
+    return () => clearTimeout(timer);
+  }, [searchQuery]);
+
+  const [refreshNonce, setRefreshNonce] = useState(0);
+  const triggerBackendRefresh = useCallback(() => {
+    setRefreshNonce((n) => n + 1);
+  }, []);
+
+  const [backendPublicState, setBackendPublicState] = useState({
+    items: [],
+    pagination: { page: 1, pageSize: 25, total: 0, totalPages: 1 },
+    status: 'idle',
+    error: null
+  });
+  const [backendMineState, setBackendMineState] = useState({
+    items: [],
+    status: 'idle',
+    error: null
+  });
+
   // Listings & wishlist from Redux store using centralized memoized selectors
   const visibleListings = useSelector(selectVisibleListings(user));
-  const myListings = useSelector(selectMyListings(user?.id));
+  const myListingsRedux = useSelector(selectMyListings(user?.id));
   const rawListings = useSelector(selectAllListings);
-  const listingsStatus = useSelector(selectListingsStatus);
-  const listingsError = useSelector(selectListingsError);
+  const reduxListingsStatus = useSelector(selectListingsStatus);
+  const reduxListingsError = useSelector(selectListingsError);
   const wishlistIds = useSelector(selectWishlistItems);
   const wishlistStatus = useSelector(selectWishlistStatus);
 
@@ -222,7 +257,8 @@ export default function Dashboard({ onGoToLogin }) {
     productList: rawListings,
     dispatch,
     setAdminAlert,
-    onNotify: addNotification
+    onNotify: addNotification,
+    onMutationSuccess: triggerBackendRefresh
   });
 
   const redirectGuestToLogin = useCallback(
@@ -239,15 +275,8 @@ export default function Dashboard({ onGoToLogin }) {
       redirectGuestToLogin({ type: 'open_sell' }, '/');
       return false;
     }
-    if (!IS_DEMO_MODE) {
-      setAdminAlert({
-        type: 'info',
-        text: 'Listing creation requires M4 MySQL backend persistence. Switch to Demo Mode (--mode demo) to preview selling workflows.'
-      });
-      return false;
-    }
     return listingForm.openSellModal();
-  }, [user, redirectGuestToLogin, listingForm, setAdminAlert]);
+  }, [user, redirectGuestToLogin, listingForm]);
 
   const handleGoToLogin = useCallback(() => {
     if (closeChat) closeChat();
@@ -269,6 +298,13 @@ export default function Dashboard({ onGoToLogin }) {
     [navigate, location.pathname, location.search]
   );
 
+  const listingsStatus = IS_DEMO_MODE
+    ? reduxListingsStatus
+    : (catalogTab === 'my' ? backendMineState.status : backendPublicState.status);
+  const listingsError = IS_DEMO_MODE
+    ? reduxListingsError
+    : (catalogTab === 'my' ? backendMineState.error : backendPublicState.error);
+
   // Restore browsing scroll position when returning from a product details page
   useEffect(() => {
     if (listingsStatus !== 'succeeded') return;
@@ -288,10 +324,163 @@ export default function Dashboard({ onGoToLogin }) {
     }
   }, [listingsStatus]);
 
-  // Fetch listings on mount and user change
+  // Fetch listings cleanly per mode (Demo Redux vs Backend server-driven queries)
   useEffect(() => {
-    dispatch(fetchListings({ currentUser: user }));
-  }, [dispatch, user]);
+    if (IS_DEMO_MODE) {
+      dispatch(fetchListings({ currentUser: user }));
+      return undefined;
+    }
+
+    const controller = new AbortController();
+    const requestKey = JSON.stringify([
+      debouncedBackendSearch,
+      selectedCategory,
+      selectedConditions,
+      minPrice,
+      maxPrice,
+      meetupSpot,
+      sortBy,
+      currentPage,
+      refreshNonce
+    ]);
+    let settled = false;
+
+    const singleCondition = selectedConditions.length === 1 ? selectedConditions[0] : '';
+    const requestPageSize = selectedConditions.length > 1 ? 50 : 25;
+
+    Promise.resolve().then(() => {
+      if (!settled && !controller.signal.aborted) {
+        setBackendPublicState((prev) => ({ ...prev, status: 'loading', error: null, requestKey }));
+      }
+    });
+
+    listingsApi
+      .getPublicListings(
+        {
+          q: debouncedBackendSearch,
+          category: selectedCategory,
+          condition: singleCondition,
+          minPrice,
+          maxPrice,
+          meetupSpot,
+          sort: sortBy,
+          page: selectedConditions.length > 1 ? 1 : currentPage,
+          pageSize: requestPageSize
+        },
+        { signal: controller.signal }
+      )
+      .then((res) => {
+        settled = true;
+        if (controller.signal.aborted) return;
+        setBackendPublicState({
+          items: res.items,
+          pagination: res.pagination,
+          status: 'succeeded',
+          error: null
+        });
+      })
+      .catch((err) => {
+        settled = true;
+        if (isAbortError(err) || controller.signal.aborted) return;
+        setBackendPublicState((prev) => ({
+          ...prev,
+          status: 'failed',
+          error: err.message || 'Unable to load marketplace listings.'
+        }));
+      });
+
+    return () => controller.abort();
+  }, [
+    dispatch,
+    user,
+    debouncedBackendSearch,
+    selectedCategory,
+    selectedConditions,
+    minPrice,
+    maxPrice,
+    meetupSpot,
+    sortBy,
+    currentPage,
+    refreshNonce
+  ]);
+
+  // Fetch authenticated seller's own catalog in Backend Mode
+  useEffect(() => {
+    if (IS_DEMO_MODE) return undefined;
+    const controller = new AbortController();
+    let settled = false;
+
+    if (!user?.id) {
+      Promise.resolve().then(() => {
+        if (!controller.signal.aborted) {
+          setBackendMineState({ items: [], status: 'succeeded', error: null });
+        }
+      });
+      return () => controller.abort();
+    }
+
+    Promise.resolve().then(() => {
+      if (!settled && !controller.signal.aborted) {
+        setBackendMineState((prev) => ({ ...prev, status: 'loading', error: null }));
+      }
+    });
+
+    listingsApi
+      .getMyListings({ signal: controller.signal })
+      .then((res) => {
+        settled = true;
+        if (controller.signal.aborted) return;
+        setBackendMineState({ items: res.items, status: 'succeeded', error: null });
+      })
+      .catch((err) => {
+        settled = true;
+        if (isAbortError(err) || controller.signal.aborted) return;
+        setBackendMineState((prev) => ({
+          ...prev,
+          status: 'failed',
+          error: err.message || 'Unable to load your listings.'
+        }));
+      });
+
+    return () => controller.abort();
+  }, [user?.id, refreshNonce]);
+
+  // Keep Redux listings store synchronized with resolved Backend Mode items for Navbar/Cart/Selectors
+  useEffect(() => {
+    if (IS_DEMO_MODE) return;
+    if (backendPublicState.status !== 'succeeded' && backendMineState.status !== 'succeeded') return;
+    const mergedMap = new Map();
+    for (const item of backendPublicState.items) {
+      if (item?.id != null) mergedMap.set(String(item.id), item);
+    }
+    for (const item of backendMineState.items) {
+      if (item?.id != null) mergedMap.set(String(item.id), item);
+    }
+    dispatch(setListingsSnapshot([...mergedMap.values()]));
+  }, [dispatch, backendPublicState.items, backendPublicState.status, backendMineState.items, backendMineState.status]);
+
+  // Modest background freshness when tab is active and no modal is open (Backend Mode)
+  useEffect(() => {
+    if (IS_DEMO_MODE) return undefined;
+    const refreshIfActive = () => {
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+      if (listingForm.isSellModalOpen) return;
+      triggerBackendRefresh();
+    };
+    const intervalId = setInterval(refreshIfActive, 25000);
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') refreshIfActive();
+    };
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', handleVisibility);
+    }
+    return () => {
+      clearInterval(intervalId);
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', handleVisibility);
+      }
+    };
+  }, [listingForm.isSellModalOpen, triggerBackendRefresh]);
 
   // Replay deferred guest action once after authentication and catalog/wishlist hydration
   useEffect(() => {
@@ -308,46 +497,69 @@ export default function Dashboard({ onGoToLogin }) {
     }
     if (!listingId) return;
 
-    const target = rawListings.find((l) => String(l.id) === String(listingId));
-    if (!target) {
-      setAdminAlert({
-        type: 'warning',
-        text: 'That listing is no longer available.'
-      });
-      return;
-    }
-
-    if (type === 'save') {
-      if (wishlistIds.includes(String(target.id))) {
-        setAdminAlert({
-          type: 'info',
-          text: `"${target.title}" is already in your Saved Items.`
-        });
-      } else {
-        dispatch(toggleWishlistItem({ userId: user.id, listingId: target.id }));
-        setAdminAlert({
-          type: 'success',
-          text: `Saved "${target.title}" to your wishlist.`
-        });
+    let cancelled = false;
+    const executeReplay = async () => {
+      let target = rawListings.find((l) => String(l.id) === String(listingId));
+      if (!target && !IS_DEMO_MODE) {
+        try {
+          const fetched = await listingsApi.getListingById(listingId, user);
+          target = fetched.data;
+        } catch {
+          target = null;
+        }
       }
-      return;
-    }
+      if (cancelled) return;
 
-    if (type === 'add_to_cart') {
-      handleAddToCart(target);
-      return;
-    }
-
-    if (type === 'open_chat') {
-      if (isUserListingOwner(target, user)) {
+      if (!target) {
         setAdminAlert({
-          type: 'info',
-          text: 'This is your own listing! You can manage it under "My Listings".'
+          type: 'warning',
+          text: 'That listing is no longer available.'
         });
-      } else {
-        openChatWithItem(target);
+        return;
       }
-    }
+
+      if (type === 'save') {
+        if (wishlistIds.includes(String(target.id))) {
+          setAdminAlert({
+            type: 'info',
+            text: `"${target.title}" is already in your Saved Items.`
+          });
+        } else {
+          dispatch(toggleWishlistItem({ userId: user.id, listingId: target.id }));
+          setAdminAlert({
+            type: 'success',
+            text: `Saved "${target.title}" to your wishlist.`
+          });
+        }
+        return;
+      }
+
+      if (type === 'add_to_cart') {
+        handleAddToCart(target);
+        return;
+      }
+
+      if (type === 'open_chat') {
+        if (!IS_DEMO_MODE) {
+          setAdminAlert({
+            type: 'info',
+            text: 'Persistent cross-user messaging is scheduled for M5–M6.'
+          });
+        } else if (isUserListingOwner(target, user)) {
+          setAdminAlert({
+            type: 'info',
+            text: 'This is your own listing! You can manage it under "My Listings".'
+          });
+        } else {
+          openChatWithItem(target);
+        }
+      }
+    };
+
+    executeReplay();
+    return () => {
+      cancelled = true;
+    };
   }, [
     user,
     listingsStatus,
@@ -389,10 +601,18 @@ export default function Dashboard({ onGoToLogin }) {
     }));
   }, []);
 
+  const myListings = useMemo(
+    () => (IS_DEMO_MODE ? myListingsRedux : backendMineState.items),
+    [myListingsRedux, backendMineState.items]
+  );
+
   // Active pool of products scoped by catalog tab ('all' vs 'my')
   const activeScopedProducts = useMemo(
-    () => (catalogTab === 'my' && user ? myListings : visibleListings),
-    [catalogTab, user, myListings, visibleListings]
+    () =>
+      IS_DEMO_MODE
+        ? (catalogTab === 'my' && user ? myListings : visibleListings)
+        : (catalogTab === 'my' && user ? myListings : backendPublicState.items),
+    [catalogTab, user, myListings, visibleListings, backendPublicState.items]
   );
   const myListingsCount = myListings.length;
 
@@ -421,26 +641,67 @@ export default function Dashboard({ onGoToLogin }) {
     return { pendingCount: pending, categoryCounts: counts };
   }, [activeScopedProducts]);
 
-  const availableConditions = useMemo(
-    () => getAvailableConditions(activeScopedProducts),
-    [activeScopedProducts]
-  );
+  const availableConditions = useMemo(() => {
+    if (IS_DEMO_MODE || catalogTab === 'my') {
+      return getAvailableConditions(activeScopedProducts);
+    }
+    const merged = new Set(CONDITION_OPTIONS.map((c) => c.value));
+    getAvailableConditions(activeScopedProducts).forEach((c) => merged.add(c));
+    return [...merged];
+  }, [activeScopedProducts, catalogTab]);
 
-  const availableMeetupSpots = useMemo(
-    () => getAvailableMeetupSpots(activeScopedProducts),
-    [activeScopedProducts]
-  );
+  const availableMeetupSpots = useMemo(() => {
+    if (IS_DEMO_MODE || catalogTab === 'my') {
+      return getAvailableMeetupSpots(activeScopedProducts);
+    }
+    const merged = new Set(MEETUP_OPTIONS.filter((m) => m !== 'Other'));
+    getAvailableMeetupSpots(activeScopedProducts).forEach((m) => merged.add(m));
+    return [...merged];
+  }, [activeScopedProducts, catalogTab]);
 
   const getCategoryCount = useCallback(
     (key) => {
-      if (key === 'All') return `${activeScopedProducts.length} items`;
+      if (key === 'All') {
+        const total =
+          !IS_DEMO_MODE && catalogTab === 'all' && !searchQuery.trim() && selectedCategory === 'All' && !minPrice && !maxPrice && selectedConditions.length === 0 && !meetupSpot
+            ? backendPublicState.pagination.total
+            : activeScopedProducts.length;
+        return `${total} items`;
+      }
       if (key === 'Pending') return `${pendingCount} items`;
       return `${categoryCounts.get(key) || 0} items`;
     },
-    [activeScopedProducts.length, pendingCount, categoryCounts]
+    [
+      activeScopedProducts.length,
+      pendingCount,
+      categoryCounts,
+      catalogTab,
+      searchQuery,
+      selectedCategory,
+      minPrice,
+      maxPrice,
+      selectedConditions.length,
+      meetupSpot,
+      backendPublicState.pagination.total
+    ]
   );
 
+  const canComputeExactSpotlight =
+    IS_DEMO_MODE ||
+    (catalogTab === 'all' &&
+      !debouncedBackendSearch &&
+      selectedCategory === 'All' &&
+      !minPrice &&
+      !maxPrice &&
+      selectedConditions.length === 0 &&
+      !meetupSpot &&
+      currentPage === 1 &&
+      (backendPublicState.pagination?.totalPages || 1) <= 1);
+
   const spotlightPrices = useMemo(() => {
+    if (!canComputeExactSpotlight) {
+      return { books: null, art: null, lab: null };
+    }
     const getMinForCat = (catId) => {
       const prices = activeScopedProducts
         .filter((item) => item.status !== 'sold' && resolveCategoryId(item) === catId && hasValidListingPrice(item.price))
@@ -453,10 +714,16 @@ export default function Dashboard({ onGoToLogin }) {
       art: getMinForCat('handmade-art'),
       lab: getMinForCat('lab-engineering-gear')
     };
-  }, [activeScopedProducts]);
+  }, [activeScopedProducts, canComputeExactSpotlight]);
 
   // Dynamic filtering & deterministic sorting over complete visible pool before pagination
   const filteredProducts = useMemo(() => {
+    if (!IS_DEMO_MODE && catalogTab === 'all') {
+      if (selectedConditions.length > 1) {
+        return backendPublicState.items.filter((item) => selectedConditions.includes(item.condition));
+      }
+      return backendPublicState.items;
+    }
     const filtered = filterListings(activeScopedProducts, {
       category: selectedCategory,
       searchQuery,
@@ -467,6 +734,8 @@ export default function Dashboard({ onGoToLogin }) {
     });
     return sortListings(filtered, sortBy);
   }, [
+    catalogTab,
+    backendPublicState.items,
     activeScopedProducts,
     selectedCategory,
     searchQuery,
@@ -485,8 +754,9 @@ export default function Dashboard({ onGoToLogin }) {
       const confirmed = window.confirm(`Delete '${item.title}'? This can't be undone.`);
       if (!confirmed) return;
 
-      const res = await dispatch(deleteListingAction({ id: item.id, currentUser: user }));
+      const res = await dispatch(deleteListingAction({ id: item.id, currentUser: user, version: item.version }));
       if (deleteListingAction.fulfilled.match(res)) {
+        triggerBackendRefresh();
         addNotification?.({
           eventKey: `delete_${item.id}_${Date.now()}`,
           title: 'Listing Removed',
@@ -498,13 +768,16 @@ export default function Dashboard({ onGoToLogin }) {
           text: 'Listing deleted'
         });
       } else {
+        if (isConflictPayload(res.payload)) {
+          triggerBackendRefresh();
+        }
         setAdminAlert({
           type: 'danger',
-          text: res.payload || 'Failed to delete listing. Please try again.'
+          text: getActionErrorMessage(res.payload, 'Failed to delete listing. Please try again.')
         });
       }
     },
-    [user, dispatch, addNotification, setAdminAlert]
+    [user, dispatch, triggerBackendRefresh, addNotification, setAdminAlert]
   );
 
   const handleToggleSoldClick = useCallback(
@@ -515,11 +788,16 @@ export default function Dashboard({ onGoToLogin }) {
       const res = await dispatch(
         updateListingAction({
           id: item.id,
-          updates: { status: nextStatus },
+          updates: {
+            status: nextStatus,
+            expectedListingVersion: item.version,
+            existingListing: item
+          },
           currentUser: user
         })
       );
       if (updateListingAction.fulfilled.match(res)) {
+        triggerBackendRefresh();
         addNotification?.({
           eventKey: `status_${item.id}_${nextStatus}_${Date.now()}`,
           title: nextStatus === 'sold' ? 'Listing Marked as Sold' : 'Listing Relisted',
@@ -536,13 +814,16 @@ export default function Dashboard({ onGoToLogin }) {
           text: nextStatus === 'sold' ? `"${item.title}" marked as Sold.` : `"${item.title}" marked as Available.`
         });
       } else {
+        if (isConflictPayload(res.payload)) {
+          triggerBackendRefresh();
+        }
         setAdminAlert({
           type: 'danger',
-          text: res.payload || 'Unable to update listing status.'
+          text: getActionErrorMessage(res.payload, 'Unable to update listing status.')
         });
       }
     },
-    [user, dispatch, addNotification, setAdminAlert]
+    [user, dispatch, triggerBackendRefresh, addNotification, setAdminAlert]
   );
 
   const handleWishlistClick = useCallback(
@@ -744,10 +1025,10 @@ export default function Dashboard({ onGoToLogin }) {
         {/* Catalog & Product Grid */}
         <ListingGrid
           filteredProducts={filteredProducts}
-          totalAvailableCount={activeScopedProducts.length}
+          totalAvailableCount={!IS_DEMO_MODE && catalogTab === 'all' ? backendPublicState.pagination.total : activeScopedProducts.length}
           listingsStatus={listingsStatus}
           listingsError={listingsError}
-          onRetryLoad={() => dispatch(fetchListings({ currentUser: user }))}
+          onRetryLoad={() => (IS_DEMO_MODE ? dispatch(fetchListings({ currentUser: user })) : triggerBackendRefresh())}
           catalogTab={catalogTab}
           setCatalogTab={setCatalogTab}
           myListingsCount={myListingsCount}
@@ -775,6 +1056,7 @@ export default function Dashboard({ onGoToLogin }) {
           onClearMeetupSpot={() => updateBrowseState({ meetupSpot: '' }, { resetPage: true })}
           currentPage={currentPage}
           onPageChange={handlePageChange}
+          serverPagination={!IS_DEMO_MODE && catalogTab === 'all' && selectedConditions.length <= 1 ? backendPublicState.pagination : null}
           categories={categories}
           user={user}
           handleGoToLogin={handleGoToLogin}
@@ -891,14 +1173,14 @@ export default function Dashboard({ onGoToLogin }) {
 
       <CampusInfoModal topic={infoTopic} onClose={() => setInfoTopic(null)} />
 
-      {/* Real-time Campus Marketplace Chat */}
-      {hasLoadedChat && (
+      {/* Real-time Campus Marketplace Chat (Demo Mode only until M5) */}
+      {IS_DEMO_MODE && hasLoadedChat && (
         <Suspense fallback={null}>
           <ChatModal />
         </Suspense>
       )}
       {/* Hide FloatingChatButton while Sell modal is open so it doesn't obstruct or show above backdrop */}
-      {!listingForm.isSellModalOpen && <FloatingChatButton />}
+      {IS_DEMO_MODE && !listingForm.isSellModalOpen && <FloatingChatButton />}
     </div>
   );
 }

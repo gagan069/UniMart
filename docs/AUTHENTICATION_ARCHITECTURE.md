@@ -49,7 +49,7 @@ This document explains UniMart's genuine Java + MySQL authentication architectur
 | **Authentication Source** | Java `/api/auth/*` + MySQL `users` & `sessions` | Simulated `mockUsers.js` + `localStorage` |
 | **`?as=` & Demo Quick-Fill** | Disabled (`404`/ignored) | Enabled (`?as=admin\|satkar\|priya`) |
 | **Session Storage in Browser** | Zero tokens/roles in `localStorage` (`HttpOnly` cookie only) | Simulated `unimart_active_session_user_v1` |
-| **Listing & Moderation Writes** | **Restricted (`M4–M5` boundary enforced in API & UI)** — prevents unbacked browser-local writes presenting as DB success | Full local `localStorage` Sell, Edit, Approve/Reject, Cart, Wishlist & Chat flows |
+| **Listing & Moderation Writes** | Live on Java/MySQL (`V005`) across `/api/listings/*`, `/api/admin/*`, `/api/wishlist/*`, `/api/notifications/*` (cross-user Chat stays disabled until M5–M6) | Full local `localStorage` Sell, Edit, Approve/Reject, Cart, Wishlist & Chat flows |
 | **SMTP & Google OAuth** | Honest unconfigured `503`/`501` until server env configured | Simulated demo OTP preview & client Google demo flow |
 
 ---
@@ -89,8 +89,8 @@ Locally provisioned accounts are tagged clearly in CLI output as local developme
 
 ---
 
-## 5. Remaining Limitations Ahead of M4–M6
+## 5. Remaining Limitations Ahead of M5–M6
 
 - **SMTP & Google OAuth**: Remain explicitly configuration-blocked (`503` / `501`) until server credentials are provided.
 - **In-Memory Rate Limiter**: `RateLimiter` is bounded in-memory per JVM process (appropriate for single-instance college deployment; resets on server restart).
-- **Marketplace & Messaging Persistence**: Listings, moderation, wishlist, cart, and peer chat persistence remain deferred to **M4** and **M5–M6**; Backend Mode blocks simulated catalog/wishlist/cart/chat writes cleanly rather than pretending they persist to MySQL.
+- **Messaging Persistence (`M5–M6`)**: Marketplace listings, moderation, wishlist, and cart reconciliation are now integrated in **M4.3** (`V005`), while cross-user peer chat (`ChatContext.jsx`) stays explicitly disabled in Backend Mode until **M5–M6**.

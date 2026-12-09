@@ -101,7 +101,7 @@ class AuthIntegrationTest {
     );
     dbManager = new DatabaseManager(testConfig);
     DatabaseReadiness readiness = dbManager.checkReadiness();
-    assertTrue(readiness.ready(), "Expected V004 schema in " + testDb + ": " + readiness.message());
+    assertTrue(readiness.ready(), "Expected V005 schema in " + testDb + ": " + readiness.message());
   }
 
   @BeforeEach
@@ -137,7 +137,8 @@ class AuthIntegrationTest {
       throw new IllegalStateException("Test cleanup blocked for non-test database: " + testConfig.dbName());
     }
     try (Connection conn = dbManager.openConnection()) {
-      try (PreparedStatement sn = conn.prepareStatement("DELETE FROM notifications");
+      try (PreparedStatement sw = conn.prepareStatement("DELETE FROM wishlist");
+           PreparedStatement sn = conn.prepareStatement("DELETE FROM notifications");
            PreparedStatement spep = conn.prepareStatement("DELETE FROM listing_pending_edit_photos");
            PreparedStatement spe = conn.prepareStatement("DELETE FROM listing_pending_edits");
            PreparedStatement s0 = conn.prepareStatement("DELETE FROM listing_photos");
@@ -145,6 +146,7 @@ class AuthIntegrationTest {
            PreparedStatement s1 = conn.prepareStatement("DELETE FROM auth_challenges");
            PreparedStatement s2 = conn.prepareStatement("DELETE FROM sessions");
            PreparedStatement s3 = conn.prepareStatement("DELETE FROM users")) {
+        sw.executeUpdate();
         sn.executeUpdate();
         spep.executeUpdate();
         spe.executeUpdate();

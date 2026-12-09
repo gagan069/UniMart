@@ -330,10 +330,10 @@ const Navbar = memo(function Navbar({
               className={`unimart-icon-action-btn ${isNotificationsOpen ? 'active' : ''}`}
               onClick={toggleNotifications}
               title="Campus alerts & notifications"
-              aria-label="Campus alerts"
+              aria-label={unreadCount > 0 ? `Campus alerts ${unreadCount} unread` : 'Campus alerts'}
               aria-expanded={isNotificationsOpen}
             >
-              <span className="material-symbols-outlined" style={{ fontSize: '21px' }}>notifications</span>
+              <span className="material-symbols-outlined" aria-hidden="true" style={{ fontSize: '21px' }}>notifications</span>
               {unreadCount > 0 && (
                 <span className="unimart-badge-count">{unreadCount}</span>
               )}
@@ -360,7 +360,7 @@ const Navbar = memo(function Navbar({
                     ) : notifications.length > 0 ? (
                       <span className="small text-muted">All read</span>
                     ) : null}
-                    {notifications.length > 0 && (
+                    {handleClearNotifications && notifications.length > 0 && (
                       <button
                         type="button"
                         className="btn btn-sm btn-link p-0 text-decoration-none small text-muted fw-semibold"
@@ -455,10 +455,10 @@ const Navbar = memo(function Navbar({
               className={`unimart-icon-action-btn ${isCartOpen ? 'active' : ''}`}
               onClick={toggleCart}
               title="Your Campus Cart"
-              aria-label="Shopping Cart"
+              aria-label={totalCartCount > 0 ? `Shopping Cart ${totalCartCount}` : 'Shopping Cart'}
               aria-expanded={isCartOpen}
             >
-              <span className="material-symbols-outlined" style={{ fontSize: '21px' }}>shopping_cart</span>
+              <span className="material-symbols-outlined" aria-hidden="true" style={{ fontSize: '21px' }}>shopping_cart</span>
               {totalCartCount > 0 && (
                 <span className="unimart-badge-count">{totalCartCount}</span>
               )}

@@ -55,7 +55,7 @@ public final class IsolatedAuthBrowserServer {
             "APP_PORT", String.valueOf(port),
             "AUTH_CHALLENGE_SECRET", testChallengeSecret,
             "AUTH_ALLOWED_ORIGINS",
-            "http://127.0.0.1:4173,http://localhost:4173,http://127.0.0.1:4179,http://localhost:4179,http://127.0.0.1:5173,http://localhost:5173,http://127.0.0.1:" + port
+            "http://127.0.0.1:4173,http://localhost:4173,http://127.0.0.1:4179,http://localhost:4179,http://127.0.0.1:4181,http://localhost:4181,http://127.0.0.1:5173,http://localhost:5173,http://127.0.0.1:" + port
         ),
         null,
         testConfig
@@ -67,6 +67,7 @@ public final class IsolatedAuthBrowserServer {
     }
 
     try (Connection conn = dbManager.openConnection();
+         PreparedStatement sw = conn.prepareStatement("DELETE FROM wishlist");
          PreparedStatement sn = conn.prepareStatement("DELETE FROM notifications");
          PreparedStatement spep = conn.prepareStatement("DELETE FROM listing_pending_edit_photos");
          PreparedStatement spe = conn.prepareStatement("DELETE FROM listing_pending_edits");
@@ -75,6 +76,7 @@ public final class IsolatedAuthBrowserServer {
          PreparedStatement s1 = conn.prepareStatement("DELETE FROM auth_challenges");
          PreparedStatement s2 = conn.prepareStatement("DELETE FROM sessions");
          PreparedStatement s3 = conn.prepareStatement("DELETE FROM users")) {
+      sw.executeUpdate();
       sn.executeUpdate();
       spep.executeUpdate();
       spe.executeUpdate();

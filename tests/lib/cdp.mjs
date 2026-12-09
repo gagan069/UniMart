@@ -161,7 +161,35 @@ export class CdpClient {
 
   async navigate(url, settleMs = 600) {
     await this.send('Page.navigate', { url });
-    await wait(settleMs);
+    const deadline = Date.now() + 10000;
+    while (Date.now() < deadline) {
+      const ready = await this.evalExpr(`document.readyState === 'complete' && Boolean(document.body)`).catch(() => false);
+      if (ready) break;
+      await wait(100);
+    }
+    if (settleMs > 0) await wait(settleMs);
+  }
+
+  async waitForCondition(expr, timeoutMs = 8000, intervalMs = 100) {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      try {
+        const val = await this.evalExpr(expr);
+        if (val) return val;
+      } catch {
+        // Retry until page settles
+      }
+      await wait(intervalMs);
+    }
+    return false;
+  }
+
+  async waitForAuthSettled(timeoutMs = 8000) {
+    return this.waitForCondition(
+      `document.readyState === 'complete' && Boolean(document.body) && !/Loading UNIMART/i.test(document.body.innerText || '')`,
+      timeoutMs,
+      100
+    );
   }
 
   async screenshot(filePath) {

@@ -57,9 +57,8 @@ export const resolveCategoryId = (item) => {
 export const isUserListingOwner = (item, currentUser) => {
   if (!currentUser || !item) return false;
   if (!IS_DEMO_MODE) {
-    // Genuine backend users must never inherit seeded demo listings or match by display name.
-    if (item.seller_id && currentUser.id !== undefined && currentUser.id !== null) {
-      return String(item.seller_id) === `backend_${String(currentUser.id)}`;
+    if (item.seller_id !== undefined && item.seller_id !== null && currentUser.id !== undefined && currentUser.id !== null) {
+      return String(item.seller_id) === String(currentUser.id);
     }
     return false;
   }

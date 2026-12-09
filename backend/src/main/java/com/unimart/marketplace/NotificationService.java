@@ -42,4 +42,14 @@ public class NotificationService {
       throw ApiException.serviceUnavailable("DATABASE_UNAVAILABLE", "Notifications are temporarily unavailable.");
     }
   }
+
+  public int markAllAsRead(AuthUser actor) {
+    Objects.requireNonNull(actor, "Authenticated user is required");
+    try {
+      return notificationDao.markAllAsRead(actor.id());
+    } catch (SQLException ex) {
+      System.err.println("[NOTIFICATIONS] Mark all read failed: SQLState=" + ex.getSQLState());
+      throw ApiException.serviceUnavailable("DATABASE_UNAVAILABLE", "Notifications are temporarily unavailable.");
+    }
+  }
 }

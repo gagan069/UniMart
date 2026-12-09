@@ -1,5 +1,6 @@
 import { categories } from './categories.js';
 import { formatListingPrice } from './constants.js';
+import { IS_DEMO_MODE } from './demoMode.js';
 import { SEEDED_USERS } from './mockUsers.js';
 
 export function resolveListingSellerMeta(item) {
@@ -12,28 +13,30 @@ export function resolveListingSellerMeta(item) {
     };
   }
 
-  const sellerUser = SEEDED_USERS.find(
-    (u) =>
-      u.id === item.seller_id ||
-      u.email === item.seller_email ||
-      u.name === item.seller_name ||
-      u.name === item.seller
-  );
+  const sellerUser = IS_DEMO_MODE
+    ? SEEDED_USERS.find(
+        (u) =>
+          u.id === item.seller_id ||
+          u.email === item.seller_email ||
+          u.name === item.seller_name ||
+          u.name === item.seller
+      )
+    : null;
 
   const name = item.seller_name || sellerUser?.name || item.seller || 'Campus Student';
   const department =
     item.seller_department ||
     sellerUser?.department ||
-    (item.seller_id === 'student_a' ? 'Computer Science & Engineering' : 'Chitkara University');
+    (IS_DEMO_MODE && item.seller_id === 'student_a' ? 'Computer Science & Engineering' : 'Chitkara University');
   const studentId =
     item.seller_student_id ||
     sellerUser?.studentId ||
     sellerUser?.student_id ||
-    (item.seller_id === 'student_a' ? '2110990696' : item.seller_id || 'N/A');
+    (IS_DEMO_MODE && item.seller_id === 'student_a' ? '2110990696' : item.seller_id || 'N/A');
   const email =
     item.seller_email ||
     sellerUser?.email ||
-    (item.seller_id === 'student_a' ? 'satkar0696.becse25@chitkara.edu.in' : '');
+    (IS_DEMO_MODE && item.seller_id === 'student_a' ? 'satkar0696.becse25@chitkara.edu.in' : '');
 
   return { name, department, studentId, email };
 }

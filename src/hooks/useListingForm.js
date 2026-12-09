@@ -1,14 +1,12 @@
 import { useState, useRef, useEffect, useCallback } from 'react';
 import { categories } from '../lib/categories.js';
+import { CATEGORY_THEME_MAP, MEETUP_OPTIONS, resolveCategoryId } from '../lib/constants.js';
 import { canManageListing } from '../lib/permissions.js';
-import {
-  CATEGORY_THEME_MAP,
-  MEETUP_OPTIONS,
-  resolveCategoryId
-} from '../lib/constants.js';
+import { IS_DEMO_MODE } from '../lib/demoMode.js';
 import {
   createListing,
-  updateListing as updateListingAction
+  updateListing as updateListingAction,
+  getActionErrorMessage
 } from '../store/slices/listingsSlice.js';
 import imgCalcBook from '../assets/products/calculus.jpg';
 
@@ -26,7 +24,7 @@ const INITIAL_FORM_DATA = {
   photos: []
 };
 
-export function useListingForm({ user, productList = [], dispatch, setAdminAlert, onNotify }) {
+export function useListingForm({ user, productList = [], dispatch, setAdminAlert, onNotify, onMutationSuccess }) {
   const [isSellModalOpen, setIsSellModalOpen] = useState(false);
   const [currentStep, setCurrentStep] = useState(1);
   const [isEditing, setIsEditing] = useState(false);
@@ -42,6 +40,7 @@ export function useListingForm({ user, productList = [], dispatch, setAdminAlert
   const conditionDropdownRef = useRef(null);
   const isSubmittingRef = useRef(false);
   const autoCloseTimerRef = useRef(null);
+  const editingItemRef = useRef(null);
 
   const [formData, setFormData] = useState({
     ...INITIAL_FORM_DATA,
@@ -134,12 +133,13 @@ export function useListingForm({ user, productList = [], dispatch, setAdminAlert
     switch (field) {
       case 'title': {
         const trimmed = (value || '').trim();
+        const alnumCount = (trimmed.match(/[a-zA-Z0-9]/g) || []).length;
         if (!trimmed) {
           error = 'Item title is required.';
-        } else if (trimmed.length < 5) {
-          error = 'Title must be at least 5 characters.';
-        } else if (!/[a-zA-Z].*[a-zA-Z].*[a-zA-Z]/.test(trimmed)) {
-          error = 'Title must include at least 3 letters.';
+        } else if (trimmed.length < 2) {
+          error = 'Title must be at least 2 characters.';
+        } else if (alnumCount < 2 || !/[a-zA-Z]/.test(trimmed)) {
+          error = 'Title must include at least 2 letters/numbers and 1 letter.';
         } else if (trimmed.length > 80) {
           error = 'Title cannot exceed 80 characters.';
         }
@@ -412,6 +412,7 @@ export function useListingForm({ user, productList = [], dispatch, setAdminAlert
 
     setIsEditing(true);
     setEditingId(item.id);
+    editingItemRef.current = item;
     setIsPublishedSuccess(false);
     setSubmitError('');
 
@@ -503,7 +504,9 @@ export function useListingForm({ user, productList = [], dispatch, setAdminAlert
     const effectiveOrigPrice = parsedOrig && Number.isFinite(parsedOrig) && parsedOrig > newPrice ? parsedOrig : null;
 
     if (isEditing && editingId) {
-      const existingItem = productList.find((p) => String(p.id) === String(editingId));
+      const existingItem =
+        productList.find((p) => String(p.id) === String(editingId)) ||
+        editingItemRef.current;
       const oldPrice = Number(existingItem?.price);
       const isPriceChanged = newPrice !== oldPrice;
       const oldOrig = existingItem?.origPrice && Number(existingItem.origPrice) > oldPrice ? Number(existingItem.origPrice) : null;
@@ -523,6 +526,11 @@ export function useListingForm({ user, productList = [], dispatch, setAdminAlert
       const isPhotosChanged =
         oldPhotos.length !== newPhotos.length ||
         oldPhotos.some((p, i) => p !== newPhotos[i]);
+
+      if (!IS_DEMO_MODE && existingItem?.status === 'pending' && isPhotosChanged) {
+        setSubmitError('Photos cannot be modified while a brand-new listing is awaiting initial admin review. Keep current photos to save detail or price updates.');
+        return;
+      }
 
       const isContentChanged =
         isTitleChanged ||
@@ -549,6 +557,8 @@ export function useListingForm({ user, productList = [], dispatch, setAdminAlert
           updateListingAction({
             id: editingId,
             updates: {
+              expectedListingVersion: existingItem?.version,
+              existingListing: existingItem,
               title: cleanedTitle,
               category: categoryName,
               category_id: formData.category_id,
@@ -574,6 +584,10 @@ export function useListingForm({ user, productList = [], dispatch, setAdminAlert
         if (updateListingAction.fulfilled.match(actionResult)) {
           const payload = actionResult.payload;
           const editType = payload?.editType;
+          if (payload?.data) {
+            editingItemRef.current = payload.data;
+          }
+          onMutationSuccess?.(payload?.data || null);
 
           if (editType === 'no_change') {
             closeSellModal();
@@ -654,7 +668,7 @@ export function useListingForm({ user, productList = [], dispatch, setAdminAlert
             if (setAdminAlert) setAdminAlert(null);
           }, 2500);
         } else {
-          const errMsg = actionResult.payload || actionResult.error?.message || 'Unable to save listing changes. Please try again.';
+          const errMsg = getActionErrorMessage(actionResult.payload, actionResult.error?.message || 'Unable to save listing changes. Please try again.');
           setSubmitError(errMsg);
           if (setAdminAlert) {
             setAdminAlert({ type: 'danger', text: errMsg });
@@ -700,6 +714,7 @@ export function useListingForm({ user, productList = [], dispatch, setAdminAlert
       const actionResult = await dispatch(createListing({ data: newListing, currentUser: user }));
       if (createListing.fulfilled.match(actionResult)) {
         const createdItem = actionResult.payload;
+        onMutationSuccess?.(createdItem || null);
         onNotify?.({
           eventKey: `create_${createdItem?.id || Date.now()}`,
           title: 'Listing Submitted for Review',
@@ -714,7 +729,7 @@ export function useListingForm({ user, productList = [], dispatch, setAdminAlert
           closeSellModal();
         }, 2400);
       } else {
-        const errMsg = actionResult.payload || actionResult.error?.message || 'Unable to submit listing. Please try again.';
+        const errMsg = getActionErrorMessage(actionResult.payload, actionResult.error?.message || 'Unable to submit listing. Please try again.');
         setSubmitError(errMsg);
         if (setAdminAlert) {
           setAdminAlert({ type: 'danger', text: errMsg });

@@ -220,6 +220,7 @@ export function ChatProvider({ children }) {
 
   const openConversation = useCallback(
     (convId) => {
+      if (!IS_DEMO_MODE) return;
       setActiveConversationId(convId);
       markAsRead(convId);
       setIsOpen(true);
@@ -229,6 +230,7 @@ export function ChatProvider({ children }) {
   );
 
   const openInbox = useCallback(() => {
+    if (!IS_DEMO_MODE) return;
     setIsOpen(true);
     setIsMinimized(false);
   }, []);
@@ -239,6 +241,7 @@ export function ChatProvider({ children }) {
   }, []);
 
   const toggleChat = useCallback(() => {
+    if (!IS_DEMO_MODE) return;
     setIsOpen((prev) => !prev);
     setIsMinimized(false);
   }, []);

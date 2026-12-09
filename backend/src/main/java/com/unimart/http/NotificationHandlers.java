@@ -36,6 +36,7 @@ public class NotificationHandlers {
 
   public void registerRoutes(ApiRouter router) {
     router.register("GET", "/api/notifications", this::handleListNotifications);
+    router.register("POST", "/api/notifications/read-all", this::handleMarkAllAsRead);
     router.register("POST", "/api/notifications/{id}/read", this::handleMarkAsRead);
   }
 
@@ -76,6 +77,14 @@ public class NotificationHandlers {
     );
     NotificationRecord updated = notificationService.markAsRead(notificationId, session.user());
     JsonUtil.sendJson(exchange, 200, Map.of("notification", updated.toMap()));
+  }
+
+  private void handleMarkAllAsRead(HttpExchange exchange) throws IOException {
+    JsonUtil.applyNoStoreHeaders(exchange);
+    CsrfGuard.verifyActionMutation(exchange, authSettings);
+    AuthSession session = authGuard.requireVerified(exchange);
+    int updatedCount = notificationService.markAllAsRead(session.user());
+    JsonUtil.sendJson(exchange, 200, Map.of("updatedCount", updatedCount));
   }
 
   private static int parsePositiveOrDefault(String raw, int fallback, String fieldName) {

@@ -2289,8 +2289,8 @@
 
 /* ================= EMPTY STATE ================= */
 .unimart-empty-state {
-  background: #ffffff;
-  border: 1.5px dashed #cbd5e1;
+  background: var(--unimart-bg-surface, #ffffff);
+  border: 1.5px dashed var(--unimart-border-strong, #cbd5e1);
   border-radius: 24px;
   padding: 4.5rem 2rem;
   display: flex;
@@ -2480,7 +2480,7 @@
 }
 
 [data-theme="dark"] .unimart-chip-role {
-  color: #fb7185;
+  color: #fda4af;
 }
 
 [data-theme="dark"] .unimart-profile-dropdown {

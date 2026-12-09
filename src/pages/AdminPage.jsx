@@ -7,13 +7,18 @@ import {
   fetchListings,
   approveListing as approveListingAction,
   rejectListing as rejectListingAction,
-  deleteListing as deleteListingAction
+  deleteListing as deleteListingAction,
+  setListingsSnapshot,
+  getActionErrorMessage,
+  isConflictPayload
 } from '../store/slices/listingsSlice.js';
 import {
   selectAllListings,
   selectListingsStatus,
   selectListingsError
 } from '../store/selectors.js';
+import { listingsApi } from '../api/listingsApi.js';
+import { isAbortError } from '../api/httpClient.js';
 import { useToast } from '../hooks/useToast.js';
 import ToastAlert from '../components/ToastAlert.jsx';
 import ListingImage from '../components/ListingImage.jsx';
@@ -94,18 +99,19 @@ export default function AdminPage() {
   const { user, logout } = useAuth();
   const dispatch = useDispatch();
   const productList = useSelector(selectAllListings);
-  const listingsStatus = useSelector(selectListingsStatus);
-  const listingsError = useSelector(selectListingsError);
+  const reduxListingsStatus = useSelector(selectListingsStatus);
+  const reduxListingsError = useSelector(selectListingsError);
   const { theme, toggleTheme } = useTheme();
   const navigate = useNavigate();
 
   const isWideDesktop = useMediaQuery('(min-width: 1200px)');
   const isTableLayout = useMediaQuery('(min-width: 992px)');
 
-  const { toast, showToast, hideToast } = useToast(3500);
+  const { toast, showToast, hideToast } = useToast(4200);
 
   const [activeView, setActiveView] = useState('overview'); // 'overview' | 'pending' | 'catalog'
   const [searchQuery, setSearchQuery] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('All'); // 'All' | 'Approved' | 'Pending' | 'Rejected' | 'Sold'
   const [categoryFilter, setCategoryFilter] = useState('All');
   const [expandedDiffId, setExpandedDiffId] = useState(null);
@@ -116,6 +122,33 @@ export default function AdminPage() {
   const lastTriggerRef = useRef(null);
 
   const [adminPage, setAdminPage] = useState(1);
+  const [adminRefreshNonce, setAdminRefreshNonce] = useState(0);
+  const triggerAdminRefresh = useCallback(() => {
+    setAdminRefreshNonce((n) => n + 1);
+  }, []);
+
+  const [backendSummary, setBackendSummary] = useState(null);
+  const [backendPendingState, setBackendPendingState] = useState({
+    items: [],
+    pagination: { page: 1, pageSize: 50, total: 0, totalPages: 1 },
+    status: 'idle',
+    error: null
+  });
+  const [backendCatalogState, setBackendCatalogState] = useState({
+    items: [],
+    pagination: { page: 1, pageSize: ADMIN_PAGE_SIZE, total: 0, totalPages: 1 },
+    status: 'idle',
+    error: null
+  });
+
+  useEffect(() => {
+    if (IS_DEMO_MODE) return undefined;
+    const trimmed = searchQuery.trim();
+    const timer = setTimeout(() => {
+      setDebouncedSearch(trimmed);
+    }, trimmed === '' ? 0 : 250);
+    return () => clearTimeout(timer);
+  }, [searchQuery]);
 
   const [prevAdminFilterKey, setPrevAdminFilterKey] = useState(
     () => `${activeView}__${statusFilter}__${categoryFilter}__${searchQuery}`
@@ -135,8 +168,112 @@ export default function AdminPage() {
   });
 
   useEffect(() => {
-    dispatch(fetchListings({ currentUser: user }));
-  }, [dispatch, user]);
+    if (IS_DEMO_MODE) {
+      dispatch(fetchListings({ currentUser: user }));
+      return undefined;
+    }
+
+    const controller = new AbortController();
+    const mapAdminStatus = (sf) => {
+      switch (sf) {
+        case 'Approved':
+          return 'approved';
+        case 'Pending':
+          return 'pending_queue';
+        case 'Rejected':
+          return 'rejected';
+        case 'Sold':
+          return 'sold';
+        default:
+          return 'all';
+      }
+    };
+
+    let settled = false;
+    Promise.resolve().then(() => {
+      if (!settled && !controller.signal.aborted) {
+        setBackendPendingState((prev) => ({ ...prev, status: 'loading', error: null }));
+        setBackendCatalogState((prev) => ({ ...prev, status: 'loading', error: null }));
+      }
+    });
+
+    const summaryPromise = listingsApi.getAdminSummary({ signal: controller.signal });
+    const pendingPromise = listingsApi.getAdminListings(
+      {
+        status: 'pending_queue',
+        category: categoryFilter,
+        q: debouncedSearch,
+        page: 1,
+        pageSize: 50
+      },
+      { signal: controller.signal }
+    );
+    const catalogPromise = listingsApi.getAdminListings(
+      {
+        status: mapAdminStatus(statusFilter),
+        category: categoryFilter,
+        q: debouncedSearch,
+        page: adminPage,
+        pageSize: ADMIN_PAGE_SIZE
+      },
+      { signal: controller.signal }
+    );
+
+    Promise.all([summaryPromise, pendingPromise, catalogPromise])
+      .then(([sumRes, pendRes, catRes]) => {
+        settled = true;
+        if (controller.signal.aborted) return;
+        setBackendSummary(sumRes.summary || null);
+        setBackendPendingState({
+          items: pendRes.items,
+          pagination: pendRes.pagination,
+          status: 'succeeded',
+          error: null
+        });
+        setBackendCatalogState({
+          items: catRes.items,
+          pagination: catRes.pagination,
+          status: 'succeeded',
+          error: null
+        });
+
+        const merged = new Map();
+        catRes.items.forEach((item) => item?.id != null && merged.set(String(item.id), item));
+        pendRes.items.forEach((item) => item?.id != null && merged.set(String(item.id), item));
+        dispatch(setListingsSnapshot([...merged.values()]));
+      })
+      .catch((err) => {
+        settled = true;
+        if (isAbortError(err) || controller.signal.aborted) return;
+        const msg = err.message || 'Unable to load moderation catalog.';
+        setBackendPendingState((prev) => ({ ...prev, status: 'failed', error: msg }));
+        setBackendCatalogState((prev) => ({ ...prev, status: 'failed', error: msg }));
+      });
+
+    return () => controller.abort();
+  }, [dispatch, user, statusFilter, categoryFilter, debouncedSearch, adminPage, adminRefreshNonce]);
+
+  useEffect(() => {
+    if (IS_DEMO_MODE) return undefined;
+    const refreshIfIdle = () => {
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+      if (confirmModal.isOpen || previewModalItem || isModeratingRef.current) return;
+      triggerAdminRefresh();
+    };
+    const intervalId = setInterval(refreshIfIdle, 25000);
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') refreshIfIdle();
+    };
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', handleVisibility);
+    }
+    return () => {
+      clearInterval(intervalId);
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', handleVisibility);
+      }
+    };
+  }, [confirmModal.isOpen, previewModalItem, triggerAdminRefresh]);
 
   useEffect(() => {
     if (!selectedId || confirmModal.isOpen || previewModalItem || isMobileNavOpen) return;
@@ -152,16 +289,11 @@ export default function AdminPage() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [selectedId, confirmModal.isOpen, previewModalItem, isMobileNavOpen]);
 
-  // Derived moderation & catalog metrics from authoritative Redux list
-  const {
-    pendingQueue,
-    pendingNewCount,
-    pendingEditCount,
-    approvedCount,
-    rejectedCount,
-    soldCount,
-    totalMarketValue
-  } = useMemo(() => {
+  const listingsStatus = IS_DEMO_MODE ? reduxListingsStatus : backendCatalogState.status;
+  const listingsError = IS_DEMO_MODE ? reduxListingsError : backendCatalogState.error;
+
+  // Derived moderation & catalog metrics from authoritative Redux list (Demo) or /api/admin/summary (Backend)
+  const demoMetrics = useMemo(() => {
     const pending = [];
     let newCnt = 0;
     let editCnt = 0;
@@ -197,8 +329,16 @@ export default function AdminPage() {
     };
   }, [productList]);
 
-  const totalCount = productList.length;
-  const pendingCount = pendingQueue.length;
+  const pendingQueue = IS_DEMO_MODE ? demoMetrics.pendingQueue : backendPendingState.items;
+  const pendingNewCount = IS_DEMO_MODE ? demoMetrics.pendingNewCount : Number(backendSummary?.pendingListings || 0);
+  const pendingEditCount = IS_DEMO_MODE ? demoMetrics.pendingEditCount : Number(backendSummary?.pendingEditsCount || 0);
+  const approvedCount = IS_DEMO_MODE ? demoMetrics.approvedCount : Number(backendSummary?.approvedListings || 0);
+  const rejectedCount = IS_DEMO_MODE ? demoMetrics.rejectedCount : Number(backendSummary?.rejectedListings || 0);
+  const soldCount = IS_DEMO_MODE ? demoMetrics.soldCount : Number(backendSummary?.soldListings || 0);
+  const totalMarketValue = IS_DEMO_MODE ? demoMetrics.totalMarketValue : Number(backendSummary?.approvedListingsValue || 0);
+
+  const totalCount = IS_DEMO_MODE ? productList.length : Number(backendSummary?.totalListings || 0);
+  const pendingCount = IS_DEMO_MODE ? pendingQueue.length : Number(backendSummary?.needsReviewCount || 0);
 
   const matchesSearchAndCategory = useCallback(
     (item) => {
@@ -222,12 +362,13 @@ export default function AdminPage() {
     [categoryFilter, searchQuery]
   );
 
-  const visiblePendingQueue = useMemo(
-    () => pendingQueue.filter(matchesSearchAndCategory),
-    [pendingQueue, matchesSearchAndCategory]
-  );
+  const visiblePendingQueue = useMemo(() => {
+    if (!IS_DEMO_MODE) return backendPendingState.items;
+    return pendingQueue.filter(matchesSearchAndCategory);
+  }, [backendPendingState.items, pendingQueue, matchesSearchAndCategory]);
 
   const filteredListings = useMemo(() => {
+    if (!IS_DEMO_MODE) return backendCatalogState.items;
     return productList.filter((item) => {
       if (statusFilter === 'Approved' && item.status !== 'approved') return false;
       if (statusFilter === 'Pending' && !(item.status === 'pending' || item.hasPendingEdit)) return false;
@@ -235,7 +376,7 @@ export default function AdminPage() {
       if (statusFilter === 'Sold' && item.status !== 'sold') return false;
       return matchesSearchAndCategory(item);
     });
-  }, [productList, statusFilter, matchesSearchAndCategory]);
+  }, [backendCatalogState.items, productList, statusFilter, matchesSearchAndCategory]);
 
   // Ensure selected listing stays consistent with current view & filters (prevents stale selections)
   const selectedItem = useMemo(() => {
@@ -349,7 +490,7 @@ export default function AdminPage() {
     [requestReject]
   );
 
-  const handleModalConfirm = async (item) => {
+  const handleModalConfirm = async (item, moderationReason = null) => {
     if (isModeratingRef.current) return;
     const { type } = confirmModal;
     isModeratingRef.current = true;
@@ -363,13 +504,16 @@ export default function AdminPage() {
             id: item.id,
             currentUser: user,
             expectedUpdatedAt: item.updated_at,
-            expectedPendingEditCreatedAt: item.pendingEditCreatedAt ?? null
+            expectedPendingEditCreatedAt: item.pendingEditCreatedAt ?? null,
+            expectedListingVersion: item.version,
+            expectedProposalVersion: item.proposalVersion ?? item.pendingEdit?.proposalVersion ?? null,
+            hasPendingEdit: isEdit
           })
         );
         if (approveListingAction.fulfilled.match(resultAction)) {
           const updatedItem = resultAction.payload || item;
-          const stamp = item.pendingEditCreatedAt || item.updated_at || Date.now();
-          if (item.seller_id) {
+          if (IS_DEMO_MODE && item.seller_id) {
+            const stamp = item.pendingEditCreatedAt || item.updated_at || Date.now();
             appendNotificationForUserId(item.seller_id, {
               eventKey: `admin_approve_${item.id}_${isEdit ? 'edit' : 'new'}_${stamp}`,
               title: isEdit ? 'Listing Edits Approved' : 'Listing Approved',
@@ -380,6 +524,8 @@ export default function AdminPage() {
               listingId: String(item.id),
               linkTo: `/listing/${item.id}`
             });
+          } else {
+            triggerAdminRefresh();
           }
           showToast({
             type: 'success',
@@ -391,11 +537,18 @@ export default function AdminPage() {
           if (String(selectedId) === String(item.id)) setSelectedId(null);
           setConfirmModal({ isOpen: false, type: null, item: null });
         } else {
-          await dispatch(fetchListings({ currentUser: user }));
+          if (IS_DEMO_MODE) {
+            await dispatch(fetchListings({ currentUser: user }));
+          } else {
+            triggerAdminRefresh();
+          }
           setConfirmModal({ isOpen: false, type: null, item: null });
+          const isConflict = isConflictPayload(resultAction.payload);
           showToast({
             type: 'error',
-            text: resultAction.payload || 'Failed to approve listing. Please try again.'
+            text: isConflict
+              ? `Conflict: "${item.title}" changed since you opened it. Latest state refreshed — please review again.`
+              : getActionErrorMessage(resultAction.payload, 'Failed to approve listing. Please try again.')
           });
         }
       } else if (type === 'reject') {
@@ -405,12 +558,16 @@ export default function AdminPage() {
             id: item.id,
             currentUser: user,
             expectedUpdatedAt: item.updated_at,
-            expectedPendingEditCreatedAt: item.pendingEditCreatedAt ?? null
+            expectedPendingEditCreatedAt: item.pendingEditCreatedAt ?? null,
+            expectedListingVersion: item.version,
+            expectedProposalVersion: item.proposalVersion ?? item.pendingEdit?.proposalVersion ?? null,
+            hasPendingEdit: isEdit,
+            reason: moderationReason
           })
         );
         if (rejectListingAction.fulfilled.match(resultAction)) {
-          const stamp = item.pendingEditCreatedAt || item.updated_at || Date.now();
-          if (item.seller_id) {
+          if (IS_DEMO_MODE && item.seller_id) {
+            const stamp = item.pendingEditCreatedAt || item.updated_at || Date.now();
             appendNotificationForUserId(item.seller_id, {
               eventKey: `admin_reject_${item.id}_${isEdit ? 'edit' : 'new'}_${stamp}`,
               title: isEdit ? 'Listing Edits Rejected' : 'Listing Needs Updates',
@@ -421,6 +578,8 @@ export default function AdminPage() {
               listingId: String(item.id),
               linkTo: `/listing/${item.id}`
             });
+          } else {
+            triggerAdminRefresh();
           }
           showToast({
             type: 'warning',
@@ -432,14 +591,49 @@ export default function AdminPage() {
           if (String(selectedId) === String(item.id)) setSelectedId(null);
           setConfirmModal({ isOpen: false, type: null, item: null });
         } else {
-          await dispatch(fetchListings({ currentUser: user }));
+          if (IS_DEMO_MODE) {
+            await dispatch(fetchListings({ currentUser: user }));
+          } else {
+            triggerAdminRefresh();
+          }
           setConfirmModal({ isOpen: false, type: null, item: null });
+          const isConflict = isConflictPayload(resultAction.payload);
           showToast({
             type: 'error',
-            text: resultAction.payload || 'Failed to reject listing. Please try again.'
+            text: isConflict
+              ? `Conflict: "${item.title}" changed since you opened it. Latest state refreshed — please review again.`
+              : getActionErrorMessage(resultAction.payload, 'Failed to reject listing. Please try again.')
           });
         }
       } else if (type === 'remove') {
+        if (!IS_DEMO_MODE) {
+          try {
+            await listingsApi.removeListing(item.id, user, {
+              expectedListingVersion: item.version,
+              reason: moderationReason
+            });
+            triggerAdminRefresh();
+            showToast({
+              type: 'success',
+              text: `Listing "${item.title}" removed from campus catalog and seller notified.`
+            });
+            if (String(expandedDiffId) === String(item.id)) setExpandedDiffId(null);
+            if (String(selectedId) === String(item.id)) setSelectedId(null);
+            setConfirmModal({ isOpen: false, type: null, item: null });
+          } catch (err) {
+            triggerAdminRefresh();
+            setConfirmModal({ isOpen: false, type: null, item: null });
+            showToast({
+              type: 'error',
+              text:
+                err?.status === 409
+                  ? `Conflict: "${item.title}" changed concurrently. Latest catalog state refreshed.`
+                  : err?.message || 'Failed to remove listing. Please try again.'
+            });
+          }
+          return;
+        }
+
         const resultAction = await dispatch(deleteListingAction({ id: item.id, currentUser: user }));
         if (deleteListingAction.fulfilled.match(resultAction)) {
           if (item.seller_id && String(item.seller_id) !== String(user?.id)) {
@@ -461,7 +655,7 @@ export default function AdminPage() {
         } else {
           showToast({
             type: 'error',
-            text: resultAction.payload || 'Failed to delete listing. Please try again.'
+            text: getActionErrorMessage(resultAction.payload, 'Failed to delete listing. Please try again.')
           });
         }
       } else if (type === 'reset_data' && IS_DEMO_MODE) {
@@ -499,10 +693,16 @@ export default function AdminPage() {
   };
 
   // Pagination for catalog table
-  const adminTotalPages = Math.max(1, Math.ceil(filteredListings.length / ADMIN_PAGE_SIZE));
+  const catalogTotalItems = IS_DEMO_MODE
+    ? filteredListings.length
+    : Number(backendCatalogState.pagination?.total || filteredListings.length);
+  const adminTotalPages = Math.max(1, Math.ceil(catalogTotalItems / ADMIN_PAGE_SIZE));
   const activeAdminPage = Math.min(Math.max(1, adminPage), adminTotalPages);
-  const adminStartIndex = (activeAdminPage - 1) * ADMIN_PAGE_SIZE;
-  const paginatedListings = filteredListings.slice(adminStartIndex, adminStartIndex + ADMIN_PAGE_SIZE);
+  const paginatedListings = useMemo(() => {
+    if (!IS_DEMO_MODE) return filteredListings;
+    const startIdx = (activeAdminPage - 1) * ADMIN_PAGE_SIZE;
+    return filteredListings.slice(startIdx, startIdx + ADMIN_PAGE_SIZE);
+  }, [filteredListings, activeAdminPage]);
 
   const hasActiveFilters =
     categoryFilter !== 'All' || searchQuery.trim() !== '' || (activeView !== 'pending' && statusFilter !== 'All');
@@ -633,19 +833,6 @@ export default function AdminPage() {
           </div>
         </header>
 
-        {!IS_DEMO_MODE && (
-          <div
-            id="admin-backend-boundary-notice"
-            className="alert alert-info border rounded-3 py-2 px-3 mb-3 small d-flex align-items-center gap-2"
-            role="status"
-          >
-            <span className="material-symbols-outlined" style={{ fontSize: '18px' }}>verified_user</span>
-            <span>
-              Identity &amp; Admin RBAC are live on MySQL (M3). Catalog moderation writes are preview-only until M4 — database moderation is disabled in Backend Mode.
-            </span>
-          </div>
-        )}
-
         <ToastAlert toast={toast} onClose={hideToast} />
 
         {/* Main Workspace + Contextual Inspector Grid */}
@@ -689,7 +876,7 @@ export default function AdminPage() {
                 <button
                   type="button"
                   className="adm-btn adm-btn-primary"
-                  onClick={() => dispatch(fetchListings({ currentUser: user }))}
+                  onClick={() => (IS_DEMO_MODE ? dispatch(fetchListings({ currentUser: user })) : triggerAdminRefresh())}
                 >
                   Retry
                 </button>
@@ -1021,7 +1208,7 @@ export default function AdminPage() {
                 <div className="adm-panel-header adm-catalog-toolbar">
                   <div className="adm-panel-title-group">
                     <h2 id="all-listings-heading" className="adm-panel-title">Marketplace catalog</h2>
-                    <span className="adm-count-pill">{filteredListings.length}</span>
+                    <span className="adm-count-pill">{catalogTotalItems}</span>
                   </div>
 
                   <div className="adm-toolbar-controls">
@@ -1268,11 +1455,11 @@ export default function AdminPage() {
                   </div>
                 )}
 
-                {filteredListings.length > ADMIN_PAGE_SIZE && (
+                {catalogTotalItems > ADMIN_PAGE_SIZE && (
                   <div className="adm-pagination-bar">
                     <Pagination
                       currentPage={activeAdminPage}
-                      totalItems={filteredListings.length}
+                      totalItems={catalogTotalItems}
                       pageSize={ADMIN_PAGE_SIZE}
                       onPageChange={setAdminPage}
                       itemLabel="listings"

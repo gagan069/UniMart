@@ -18,7 +18,7 @@ import java.util.Set;
  * Uses straightforward connection-per-operation semantics; never shares a global Connection across threads.
  */
 public class DatabaseManager {
-  public static final String EXPECTED_SCHEMA_VERSION = "V004";
+  public static final String EXPECTED_SCHEMA_VERSION = "V005";
   private static final List<String> REQUIRED_USERS_COLUMNS = List.of(
       "id",
       "name",
@@ -133,6 +133,11 @@ public class DatabaseManager {
       "created_at",
       "read_at"
   );
+  private static final List<String> REQUIRED_WISHLIST_COLUMNS = List.of(
+      "user_id",
+      "listing_id",
+      "created_at"
+  );
 
   private final AppConfig config;
   private final String jdbcUrl;
@@ -193,8 +198,12 @@ public class DatabaseManager {
         return DatabaseReadiness.unavailable("Required marketplace migration V003 is missing");
       }
 
+      if (!hasExpectedMigration(conn, "V004")) {
+        return DatabaseReadiness.unavailable("Required moderation migration V004 is missing");
+      }
+
       if (!hasExpectedMigration(conn, EXPECTED_SCHEMA_VERSION)) {
-        return DatabaseReadiness.unavailable("Required moderation migration " + EXPECTED_SCHEMA_VERSION + " is missing");
+        return DatabaseReadiness.unavailable("Required wishlist migration " + EXPECTED_SCHEMA_VERSION + " is missing");
       }
 
       if (!hasRequiredTableColumns(conn, "users", REQUIRED_USERS_COLUMNS)) {
@@ -227,6 +236,10 @@ public class DatabaseManager {
 
       if (!hasRequiredTableColumns(conn, "notifications", REQUIRED_NOTIFICATIONS_COLUMNS)) {
         return DatabaseReadiness.unavailable("Required notifications table columns are missing");
+      }
+
+      if (!hasRequiredTableColumns(conn, "wishlist", REQUIRED_WISHLIST_COLUMNS)) {
+        return DatabaseReadiness.unavailable("Required wishlist table columns are missing");
       }
 
       return DatabaseReadiness.connected(EXPECTED_SCHEMA_VERSION);

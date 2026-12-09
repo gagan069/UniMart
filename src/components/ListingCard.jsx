@@ -233,7 +233,7 @@ const ListingCard = memo(function ListingCard({
                   title={`Chat with ${getDisplaySellerName(item, user)}`}
                   aria-label={`Chat with seller ${getDisplaySellerName(item, user)}`}
                 >
-                  <span className="material-symbols-outlined" style={{ fontSize: '13px' }}>chat</span>
+                  <span className="material-symbols-outlined" aria-hidden="true" style={{ fontSize: '13px' }}>chat</span>
                   <span>Chat</span>
                 </button>
               )}

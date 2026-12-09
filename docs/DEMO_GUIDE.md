@@ -4,13 +4,13 @@ Follow this step-by-step script for a smooth, deterministic viva/project evaluat
 
 ---
 
-## Two Evaluation Modes: Backend Mode (M3) vs Demo Mode
+## Two Evaluation Modes: Backend Mode (M3 + M4) vs Demo Mode
 
-### Option A: Live Full-Stack Backend Mode (M3 Authentication)
-1. Ensure MySQL 8.0 has `V001__foundation.sql` and `V002__authentication.sql` applied and `backend/.env` configured.
-2. Provision a genuine verified Campus Admin via [AdminProvisionCli](file:///c:/Users/thesa/Desktop/UNIMART/UniMart/backend/README.md#L44-L55) (never stored in SQL/source).
+### Option A: Live Full-Stack Backend Mode (Authentication + Marketplace + Admin Moderation)
+1. Ensure MySQL 8.0 has `V001` through `V005` applied and `backend/.env` configured (`DB_*`, `AUTH_CHALLENGE_SECRET`).
+2. Provision a genuine verified Campus Admin and development student accounts via [AdminProvisionCli](file:///c:/Users/thesa/Desktop/UNIMART/UniMart/backend/README.md#L56-L75) (never stored in SQL/source).
 3. Launch backend + Vite dev proxy via `.\start-unimart.bat`.
-4. Show genuine `@chitkara.edu.in` registration (email verification required; zero `mockUsers` fallback), HTTP-only cookie reload persistence, and DB-backed `/admin` RBAC.
+4. Show genuine `@chitkara.edu.in` login/registration, persistent Sell submissions & photo uploads (`PS5` short titles + JPEG compression), Admin `/admin` queue review (mandatory rejection/removal reasons, edit diff review, `409` concurrency safety), buyer search/wishlist/cart reconciliation, and persistent MySQL seller notifications.
 
 ### Option B: Offline Demo Showcase (5–8 Minutes UI Walkthrough)
 1. Run the application cleanly in demo mode:

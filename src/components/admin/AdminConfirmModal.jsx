@@ -1,9 +1,11 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import { IS_DEMO_MODE } from '../../lib/demoMode.js';
 import { useFocusTrap } from '../../hooks/useFocusTrap.js';
 
 /**
  * Architectural confirmation dialog for Admin moderation actions
- * (Approve, Reject, Delete, and Reset Demo Data).
+ * (Approve, Reject, Remove, and Reset Demo Data).
+ * Requires an explicit moderation reason in Backend Mode for Reject and Remove actions.
  */
 export default function AdminConfirmModal({
   isOpen,
@@ -15,11 +17,25 @@ export default function AdminConfirmModal({
 }) {
   const cancelBtnRef = useRef(null);
   const dialogRef = useRef(null);
+  const reasonInputRef = useRef(null);
 
-  useFocusTrap(Boolean(isOpen && item), dialogRef, { initialFocusRef: cancelBtnRef });
+  const requiresReason = !IS_DEMO_MODE && (type === 'reject' || type === 'remove');
+  const [reason, setReason] = useState('');
+  const [reasonError, setReasonError] = useState('');
+  const modalResetKey = `${isOpen ? 'open' : 'closed'}_${type || ''}_${item?.id || ''}`;
+  const [prevModalResetKey, setPrevModalResetKey] = useState(modalResetKey);
+  if (modalResetKey !== prevModalResetKey) {
+    setPrevModalResetKey(modalResetKey);
+    setReason('');
+    setReasonError('');
+  }
+
+  useFocusTrap(Boolean(isOpen && item), dialogRef, {
+    initialFocusRef: requiresReason ? reasonInputRef : cancelBtnRef
+  });
 
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen) return undefined;
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
 
@@ -31,7 +47,7 @@ export default function AdminConfirmModal({
       document.body.style.overflow = prevOverflow;
       window.removeEventListener('keydown', handleKeyDown);
     };
-  }, [isOpen, onCancel, isProcessing]);
+  }, [isOpen, type, item?.id, onCancel, isProcessing]);
 
   if (!isOpen || !item) return null;
 
@@ -43,6 +59,8 @@ export default function AdminConfirmModal({
   let confirmBtnText = 'Approve & Publish';
   let tone = 'tone-approve';
   let confirmVariant = 'adm-btn-success';
+  let reasonLabel = 'Moderation reason';
+  let reasonPlaceholder = '';
 
   if (type === 'approve') {
     if (isEdit) {
@@ -61,18 +79,22 @@ export default function AdminConfirmModal({
       title = 'Reject proposed edits';
       message = `Reject pending edits for "${item.title}"? The existing live listing will remain unchanged.`;
       confirmBtnText = 'Reject Edits';
+      reasonPlaceholder = 'Explain why these proposed edits cannot be accepted (min 5 characters)...';
     } else {
       title = 'Reject new listing';
       message = `Reject "${item.title}"? The seller will see Rejected status in My Listings and may revise and resubmit.`;
       confirmBtnText = 'Reject Listing';
+      reasonPlaceholder = 'Explain what the seller should fix before resubmitting (min 5 characters)...';
     }
   } else if (type === 'remove') {
     icon = 'delete';
     tone = 'tone-danger';
     confirmVariant = 'adm-btn-danger';
-    title = 'Delete listing';
-    message = `Permanently delete "${item.title}" from UniMart? This action cannot be undone.`;
-    confirmBtnText = 'Delete Listing';
+    title = 'Remove listing';
+    message = `Remove "${item.title}" from the UniMart marketplace? This hides the listing immediately and notifies the seller.`;
+    confirmBtnText = 'Remove Listing';
+    reasonLabel = 'Removal reason';
+    reasonPlaceholder = 'Provide a clear reason for administrative removal (min 5 characters)...';
   } else if (type === 'reset_data') {
     icon = 'restart_alt';
     tone = 'tone-danger';
@@ -82,6 +104,25 @@ export default function AdminConfirmModal({
       'Restore all demo marketplace listings, approvals, and chat threads to factory defaults? Test additions and edits will be cleared.';
     confirmBtnText = 'Reset Everything';
   }
+
+  const handleConfirmClick = () => {
+    if (requiresReason) {
+      const trimmed = reason.trim();
+      if (trimmed.length < 5) {
+        setReasonError('Please enter at least 5 characters explaining this decision.');
+        reasonInputRef.current?.focus();
+        return;
+      }
+      if (trimmed.length > 500) {
+        setReasonError('Reason cannot exceed 500 characters.');
+        reasonInputRef.current?.focus();
+        return;
+      }
+      onConfirm(item, trimmed);
+      return;
+    }
+    onConfirm(item, null);
+  };
 
   return (
     <div
@@ -114,6 +155,33 @@ export default function AdminConfirmModal({
         </h3>
         <p className="adm-confirm-message">{message}</p>
 
+        {requiresReason && (
+          <div className="mb-3">
+            <label htmlFor="admin-moderation-reason-input" className="form-label small fw-semibold mb-1">
+              {reasonLabel} <span className="text-danger">*</span>
+            </label>
+            <textarea
+              ref={reasonInputRef}
+              id="admin-moderation-reason-input"
+              className={`form-control form-control-sm rounded-3 ${reasonError ? 'is-invalid border-danger' : ''}`}
+              rows={3}
+              maxLength={500}
+              disabled={isProcessing}
+              placeholder={reasonPlaceholder}
+              value={reason}
+              onChange={(e) => {
+                setReason(e.target.value);
+                if (reasonError) setReasonError('');
+              }}
+            />
+            {reasonError && (
+              <div className="invalid-feedback d-block small mt-1" role="alert">
+                {reasonError}
+              </div>
+            )}
+          </div>
+        )}
+
         <div className="adm-confirm-actions">
           <button
             ref={cancelBtnRef}
@@ -128,7 +196,7 @@ export default function AdminConfirmModal({
             type="button"
             className={`adm-btn ${confirmVariant}`}
             disabled={isProcessing}
-            onClick={() => onConfirm(item)}
+            onClick={handleConfirmClick}
             id="admin-modal-confirm-btn"
           >
             {isProcessing && (

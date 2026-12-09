@@ -9,17 +9,20 @@ import { categories } from '../lib/categories.js';
 import { isUserListingOwner } from '../lib/constants.js';
 import { canManageListing } from '../lib/permissions.js';
 import { canViewListingDetails } from '../lib/listingUtils.js';
+import { IS_DEMO_MODE } from '../lib/demoMode.js';
 import {
   fetchListings,
   updateListing as updateListingAction,
-  deleteListing as deleteListingAction
+  deleteListing as deleteListingAction,
+  getActionErrorMessage
 } from '../store/slices/listingsSlice.js';
-import { toggleWishlistItem, removeWishlistItem } from '../store/slices/wishlistSlice.js';
+import { fetchWishlist, toggleWishlistItem, removeWishlistItem } from '../store/slices/wishlistSlice.js';
 import {
   selectAllListings,
   selectListingsStatus,
   selectVisibleListings,
   selectWishlistItems,
+  selectWishlistEntries,
   selectWishlistStatus,
   selectWishlistPendingIds
 } from '../store/selectors.js';
@@ -61,15 +64,19 @@ export default function SavedPage() {
   const visibleListings = useSelector(selectVisibleListings(user));
   const listingsStatus = useSelector(selectListingsStatus);
   const savedIds = useSelector(selectWishlistItems);
+  const wishlistEntries = useSelector(selectWishlistEntries);
   const wishlistStatus = useSelector(selectWishlistStatus);
   const pendingToggleIds = useSelector(selectWishlistPendingIds);
 
   const listingForm = useListingForm({
     user,
-    productList: allListings,
+    productList: IS_DEMO_MODE ? allListings : wishlistEntries,
     dispatch,
     setAdminAlert,
-    onNotify: addNotification
+    onNotify: addNotification,
+    onMutationSuccess: () => {
+      if (!IS_DEMO_MODE && user?.id) dispatch(fetchWishlist(user.id));
+    }
   });
 
   useEffect(() => {
@@ -80,8 +87,10 @@ export default function SavedPage() {
   }, []);
 
   useEffect(() => {
-    if (listingsStatus === 'idle') {
+    if (IS_DEMO_MODE && listingsStatus === 'idle') {
       dispatch(fetchListings({ currentUser: user }));
+    } else if (!IS_DEMO_MODE && user?.id) {
+      dispatch(fetchWishlist(user.id));
     }
   }, [dispatch, listingsStatus, user]);
 
@@ -89,6 +98,18 @@ export default function SavedPage() {
   const { displaySavedItems, unavailableSavedIds } = useMemo(() => {
     const visible = [];
     const unavailable = [];
+
+    if (!IS_DEMO_MODE) {
+      for (const entry of wishlistEntries) {
+        if (!entry || entry.id == null) continue;
+        if (entry.unavailable || entry.status === 'unavailable') {
+          unavailable.push(String(entry.id));
+          continue;
+        }
+        visible.push(entry);
+      }
+      return { displaySavedItems: visible, unavailableSavedIds: unavailable };
+    }
 
     for (const rawEntry of savedIds) {
       const targetId = typeof rawEntry === 'object' ? rawEntry.id : rawEntry;
@@ -115,7 +136,7 @@ export default function SavedPage() {
     }
 
     return { displaySavedItems: visible, unavailableSavedIds: unavailable };
-  }, [savedIds, allListings, listingsStatus, user]);
+  }, [savedIds, wishlistEntries, allListings, listingsStatus, user]);
 
   const handlePruneUnavailable = async () => {
     if (!user?.id || unavailableSavedIds.length === 0) return;
@@ -152,6 +173,13 @@ export default function SavedPage() {
   const handleChatClick = (e, item) => {
     if (e) e.stopPropagation();
     if (!user) return;
+    if (!IS_DEMO_MODE) {
+      setAdminAlert({
+        type: 'info',
+        text: 'Persistent cross-user messaging is scheduled for M5–M6.'
+      });
+      return;
+    }
     if (isUserListingOwner(item, user)) {
       setAdminAlert({
         type: 'info',
@@ -174,11 +202,16 @@ export default function SavedPage() {
     const res = await dispatch(
       updateListingAction({
         id: item.id,
-        updates: { status: nextStatus },
+        updates: {
+          status: nextStatus,
+          expectedListingVersion: item.version,
+          existingListing: item
+        },
         currentUser: user
       })
     );
     if (updateListingAction.fulfilled.match(res)) {
+      if (!IS_DEMO_MODE && user?.id) dispatch(fetchWishlist(user.id));
       addNotification?.({
         eventKey: `status_${item.id}_${nextStatus}_${Date.now()}`,
         title: nextStatus === 'sold' ? 'Listing marked as Sold' : 'Listing marked Available',
@@ -192,9 +225,10 @@ export default function SavedPage() {
         text: nextStatus === 'sold' ? `"${item.title}" marked as Sold.` : `"${item.title}" marked as Available.`
       });
     } else {
+      if (!IS_DEMO_MODE && user?.id) dispatch(fetchWishlist(user.id));
       setAdminAlert({
         type: 'danger',
-        text: res.payload || 'Unable to update listing status.'
+        text: getActionErrorMessage(res.payload, 'Unable to update listing status.')
       });
     }
   };
@@ -203,17 +237,20 @@ export default function SavedPage() {
     if (e) e.stopPropagation();
     if (!canManageListing(user, item)) return;
     if (!window.confirm(`Delete '${item.title}'? This can't be undone.`)) return;
-    const res = await dispatch(deleteListingAction({ id: item.id, currentUser: user }));
+    const res = await dispatch(deleteListingAction({ id: item.id, currentUser: user, version: item.version }));
     if (deleteListingAction.fulfilled.match(res)) {
+      if (!IS_DEMO_MODE && user?.id) dispatch(fetchWishlist(user.id));
       setAdminAlert({ type: 'success', text: 'Listing deleted' });
     } else {
-      setAdminAlert({ type: 'danger', text: res.payload || 'Failed to delete listing.' });
+      setAdminAlert({ type: 'danger', text: getActionErrorMessage(res.payload, 'Failed to delete listing.') });
     }
   };
 
   const selectedCategoryObj = categories.find((c) => c.id === listingForm.formData.category_id);
   const isBooksCategory = selectedCategoryObj?.name === 'Books & Notes' || selectedCategoryObj?.id === 'books-notes';
-  const isLoading = (listingsStatus === 'loading' || wishlistStatus === 'loading') && displaySavedItems.length === 0;
+  const isLoading =
+    (wishlistStatus === 'loading' || (IS_DEMO_MODE && listingsStatus === 'loading')) &&
+    displaySavedItems.length === 0;
 
   return (
     <div className="unimart-dashboard-wrap">
@@ -393,12 +430,12 @@ export default function SavedPage() {
         </Suspense>
       )}
 
-      {hasLoadedChat && (
+      {IS_DEMO_MODE && hasLoadedChat && (
         <Suspense fallback={null}>
           <ChatModal />
         </Suspense>
       )}
-      {!listingForm.isSellModalOpen && <FloatingChatButton />}
+      {IS_DEMO_MODE && !listingForm.isSellModalOpen && <FloatingChatButton />}
     </div>
   );
 }
