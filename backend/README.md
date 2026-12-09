@@ -1,4 +1,4 @@
-# UniMart Java Backend Foundation (M2 – M6)
+# UniMart Java Backend Foundation (M2 – M7)
 
 This directory contains the Java 21 HTTP backend, JDBC data access layer, cryptographic authentication core, persistent marketplace listing/photo/wishlist foundation, administrative moderation engine, native persistent buyer-seller messaging APIs, and local admin provisioning CLI for UniMart.
 
@@ -15,7 +15,7 @@ This directory contains the Java 21 HTTP backend, JDBC data access layer, crypto
   - `CsrfGuard` & `RateLimiter`: Origin/Referer allowlist + `application/json` / `X-Requested-With` custom-header protection on unsafe methods, plus sliding fixed-window HTTP `429` throttling with `Retry-After`.
   - `EmailSender` & `GoogleTokenVerifier`: Explicit honest unconfigured behavior (`503 EMAIL_DELIVERY_UNCONFIGURED`, `501 GOOGLE_AUTH_UNCONFIGURED`) unless real SMTP / Google OAuth environment variables are configured.
 - **Marketplace & Moderation (`com.unimart.marketplace`, `com.unimart.dao`)**:
-  - `ListingCatalog`, `ListingValidator`, `ListingLifecyclePolicy`: Canonical 10 categories/subcategories, 5 item conditions, whole-rupee `BigDecimal` checks (`1..100000` sell, `<= 200000` MRP `>` price), meaningful short title validation (`PS5`, `M2`, `3M` allowed; punctuation/digit-only rejected), and explicit moderation/sold/relist transition rules (no admin self-approval).
+  - `ListingCatalog`, `ListingValidator`, `ListingLifecyclePolicy`: Canonical 10 categories/subcategories, 5 item conditions (`condition`/`conditions` query aliases normalized uniformly before `COUNT(*)`/`LIMIT`/`OFFSET`), whole-rupee `BigDecimal` checks (`1..100000` sell, `<= 200000` MRP `>` price), meaningful short title validation (`PS5`, `M2`, `3M` allowed; punctuation/digit-only rejected), and explicit moderation/sold/relist transition rules (no admin self-approval).
   - `PhotoStorageService`: Coherent `10 MB` bounded JSON/Base64 transport (`<= 4` photos, `<= 1.5 MB` decoded JPEG/PNG; `<= 350 KB` WebP boundary), header-first `ImageReader` pixel-bomb guard (`<= 8000px`, `<= 25 MP`), RIFF chunk-walk WebP validation, `<= 600px` JPEG thumbnailing, UUID-keyed `UPLOAD_DIR` storage (`listings/`, `thumbs/`, private `pending/`), and compensating file cleanup.
   - `ListingDao`, `ModerationDao`, `NotificationDao`, `WishlistDao`: Transactional JDBC persistence with deterministic `listings -> listing_pending_edits` `FOR UPDATE` locking, stale `409 STALE_REVIEW_VERSION` enforcement, independent live price preservation, `sold` status preservation on proposal approval, soft deletion (`deleted_at`), atomic seller notifications, and persistent saved items (`wishlist`) that mask non-public/removed items from non-owners.
 - **Native Messaging (`com.unimart.messaging`, `ConversationDao`, `MessageDao`, `MessagingHandlers`)**:
@@ -59,7 +59,7 @@ java -jar target\unimart-backend-0.1.0-SNAPSHOT.jar
 
 ## 3. Local Development Account Provisioning CLI (`AdminProvisionCli`)
 
-Never store passwords in migrations or source files, and never pass `--password` on command-line arguments. Provision a verified Campus Admin or development student accounts interactively for M4/M5 testing:
+Never store passwords in migrations or source files, and never pass `--password` on command-line arguments. Provision a verified Campus Admin or development student accounts interactively for evaluation and M4–M7 testing:
 
 ```powershell
 cd backend

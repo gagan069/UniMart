@@ -198,21 +198,23 @@ All endpoints require verified active session cookies (`401`/`403` otherwise) an
 
 ## 5. M6 Frontend Integration & Adaptive REST Polling
 
-1. **API & Mapping Layer (`src/api/chatApi.js`, `src/api/chatMapper.js`)**:
+1. **API, Helpers & Mapping Layer (`src/api/chatApi.js`, `src/api/chatMapper.js`, `src/context/chatHelpers.js`)**:
    - `chatApi.js` exposes same-origin REST wrappers (`getConversations`, `startOrGetConversation`, `getConversation`, `getMessages`, `sendMessage`, `markAsRead`, `getUnreadCount`, `toggleReaction`) preserving BIGINT-safe trimmed string IDs (`String(listingId).trim()`).
    - `chatMapper.js` translates server `Conversation` and `Message` DTOs into the existing `ChatModal` contract, determines sender ownership strictly by comparing server IDs (`String(senderId) === String(viewerId)`), and formats timestamps/dates deterministically from server `createdAt`.
+   - `chatHelpers.js` centralizes pure polling constants, draft storage helpers, Demo-mode storage helpers, error formatting, and `reconcileSendOutcomeInThread` so outgoing send/retry confirmations never falsely complete `loadedInitial` before initial history retrieval finishes.
 2. **Account Isolation & State Management (`src/context/ChatContext.jsx`)**:
    - Preserves Demo Mode (`IS_DEMO_MODE`, local `unimart_chat_conversations_v6_<accountKey>`) while driving ordinary builds strictly via Backend Mode APIs without `localStorage` message fallbacks.
    - Enforces `accountEpochRef` + active account key validation across every async fetch/poll/send/reaction call so delayed responses from a prior account or logged-out session cannot overwrite active UI state.
    - Isolates editable per-conversation drafts (`unimart_chat_drafts_v1_<accountKey>`) locally by account and conversation ID without persisting private message histories.
-3. **Adaptive Sequential Polling & Catch-Up**:
-   - Schedules sequential `setTimeout` polls via `runPollCycle` + `AbortController`: `~2000ms` for the active visible thread, `~5000ms` for an open inbox list, and `~12000ms` for background/minimized authenticated state.
+3. **Adaptive Sequential Polling, Read-Cursor & Ownership Safety**:
+   - Schedules sequential `setTimeout` polls via `runPollCycle` + `AbortController` guarded by a monotonic `pollCycleIdRef` ownership token (`ownsCycle()`), preventing aborted pre-logout/pre-switch poll cycles from resetting newer active polling state or scheduling duplicate timers: `~2000ms` for the active visible thread, `~5000ms` for an open inbox list, and `~12000ms` for background/minimized authenticated state.
    - Stops immediately on logout or `401`, pauses when `document.hidden` is true, refreshes immediately on `visibilitychange`, `focus`, and `online`, and applies exponential backoff (plus `Retry-After`) up to `30s` on errors.
-   - Performs bounded contiguous `afterSeq` catch-up loops (up to `5` pages of `100`), prepends older history via `beforeSeq` (`limit=40`) while preserving scroll offset in `ChatModal.jsx`, and periodically refreshes the loaded visible window so reactions and `Read` receipts update live even without new messages.
+   - Performs bounded contiguous `afterSeq` catch-up loops (up to `5` pages of `100`), prepends older history via `beforeSeq` (`limit=40`) while preserving scroll offset in `ChatModal.jsx`, refreshes the newest `<= 100` loaded window every alternate tick, and rotates 1 bounded older `100`-message chunk when `> 100` messages are loaded so reactions and `Read` receipts stay synchronized without downloading entire server histories.
+   - Merges refreshed page-1 inbox summaries into loaded deeper pages by ID without truncating conversations >20 across live activity reordering.
 4. **Idempotency, Reactions, Read Receipts & Concurrency Refinement**:
    - Generates a stable `clientMessageId` (`cm_<uuid>`) per submission, displays honest `Pending` (`Sending...`) and `Failed` states, reuses the exact `clientMessageId` on `Retry` (reconciling `200 idempotentReplay` and surfacing `409 IDEMPOTENCY_CONFLICT`), and never invents a `Delivered` state.
    - Uses explicit `"add"` / `"remove"` actions for message reactions so retries are retry-safe.
-   - Submits `POST /api/conversations/{id}/read` with explicit `lastReadSeq` only when the user actively views the thread (visible tab, unminimized modal, near bottom).
+   - Submits `POST /api/conversations/{id}/read` with explicit `lastReadSeq` computed strictly from incoming messages actually incorporated in `mappedMsgs` and visible to the user (never acknowledging un-fetched `serverLatestSeq` messages and never running on background inbox polls or hidden tabs).
    - `ConversationDao.findByIdForUpdate` uses `FOR UPDATE OF c` (MySQL 8.0) so `markAsRead` locks only the `conversations` row and eliminates lock-order inversion against `MessageDao.sendMessage` (`listings -> conversations`).
 5. **Entry Points & Safe Rendering**:
    - All entry points (`Dashboard.jsx`, `ListingDetailsPage.jsx`, `SavedPage.jsx`, `Navbar.jsx`, `FloatingChatButton.jsx`, `MeetupReviewModal.jsx`, guest `open_chat` intent replay) connect to genuine persistent conversations; `MeetupReviewModal` rechecks live listing availability and prices before prefilling editable drafts without auto-sending or clearing the cart.

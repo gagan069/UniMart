@@ -18,103 +18,23 @@ import {
   toIdStr
 } from '../api/chatMapper.js';
 
-const DEMO_STORAGE_PREFIX = 'unimart_chat_conversations_v6_';
-const BACKEND_DRAFTS_PREFIX = 'unimart_chat_drafts_v1_';
-
-const POLL_ACTIVE_MS = 2000;
-const POLL_INBOX_MS = 5000;
-const POLL_MINIMIZED_MS = 12000;
-const POLL_MAX_BACKOFF_MS = 30000;
-const INITIAL_HISTORY_LIMIT = 40;
-const MAX_CATCHUP_PAGES = 5;
-
-function loadDemoConversations(acctKey) {
-  if (!acctKey) return [];
-  try {
-    const saved = localStorage.getItem(`${DEMO_STORAGE_PREFIX}${acctKey}`);
-    if (saved) {
-      const parsed = JSON.parse(saved);
-      if (Array.isArray(parsed)) return parsed;
-    }
-  } catch (e) {
-    console.warn('Failed to load chat history', e);
-  }
-  return [];
-}
-
-function loadStoredDrafts(acctKey) {
-  if (!acctKey) return {};
-  try {
-    const raw = localStorage.getItem(`${BACKEND_DRAFTS_PREFIX}${acctKey}`);
-    if (!raw) return {};
-    const parsed = JSON.parse(raw);
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
-    const cleaned = {};
-    Object.entries(parsed).forEach(([convId, text]) => {
-      if (typeof text === 'string' && text.length > 0) {
-        cleaned[String(convId)] = text.slice(0, MAX_CHAT_MESSAGE_LENGTH);
-      }
-    });
-    return cleaned;
-  } catch {
-    return {};
-  }
-}
-
-function saveStoredDrafts(acctKey, drafts) {
-  if (!acctKey) return;
-  const key = `${BACKEND_DRAFTS_PREFIX}${acctKey}`;
-  try {
-    const entries = Object.entries(drafts || {})
-      .filter(([, text]) => typeof text === 'string' && text.length > 0)
-      .slice(-50);
-    if (entries.length === 0) {
-      localStorage.removeItem(key);
-    } else {
-      localStorage.setItem(key, JSON.stringify(Object.fromEntries(entries)));
-    }
-  } catch {
-    // Non-authoritative UI drafts: ignore storage errors
-  }
-}
-
-function createClientMessageId() {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
-    return `cm_${crypto.randomUUID()}`;
-  }
-  const rand = Math.random().toString(36).slice(2, 10);
-  return `cm_${Date.now().toString(36)}_${rand}`;
-}
-
-function createInitialThreadState() {
-  return {
-    items: [],
-    hasMore: false,
-    nextBeforeSeq: null,
-    contiguousSeq: 0,
-    loadedInitial: false,
-    loadingInitial: false,
-    loadingOlder: false,
-    error: null
-  };
-}
-
-function buildErrorNotice(err, fallback = 'Unable to complete chat request.') {
-  if (!err) return fallback;
-  if (err.status === 401) return 'Your session has expired. Please sign in again.';
-  if (err.status === 403) return err.message || 'Action not permitted for your account.';
-  if (err.status === 404) return err.message || 'Conversation or listing not found.';
-  if (err.status === 409) return err.message || 'Action conflict detected.';
-  if (err.status === 429) {
-    return err.retryAfterSeconds
-      ? `Too many requests. Please wait ${err.retryAfterSeconds}s and try again.`
-      : 'Too many requests. Please slow down briefly.';
-  }
-  if (err.status === 0 || (typeof navigator !== 'undefined' && navigator.onLine === false)) {
-    return 'Network unavailable. Check your connection and retry.';
-  }
-  return err.message || fallback;
-}
+import {
+  DEMO_STORAGE_PREFIX,
+  INITIAL_HISTORY_LIMIT,
+  MAX_CATCHUP_PAGES,
+  MAX_REACTION_REFRESH_LIMIT,
+  POLL_ACTIVE_MS,
+  POLL_INBOX_MS,
+  POLL_MAX_BACKOFF_MS,
+  POLL_MINIMIZED_MS,
+  buildErrorNotice,
+  createClientMessageId,
+  createInitialThreadState,
+  loadDemoConversations,
+  loadStoredDrafts,
+  reconcileSendOutcomeInThread,
+  saveStoredDrafts
+} from './chatHelpers.js';
 
 export function ChatProvider({ children }) {
   const { user, authStatus, refreshSession } = useAuth() || {};
@@ -185,9 +105,11 @@ export function ChatProvider({ children }) {
   const inFlightOpenByListingRef = useRef(new Map());
   const pollAbortRef = useRef(null);
   const pollTimerRef = useRef(null);
+  const pollCycleIdRef = useRef(0);
   const pollFailuresRef = useRef(0);
   const isPollingTickRunningRef = useRef(false);
   const activePollCounterRef = useRef(0);
+  const reactionOlderCursorRef = useRef(new Map());
   const lastAckedReadSeqRef = useRef(new Map());
   const isNearBottomRef = useRef(true);
 
@@ -274,7 +196,9 @@ export function ChatProvider({ children }) {
       pollAbortRef.current.abort();
       pollAbortRef.current = null;
     }
+    pollCycleIdRef.current += 1;
     inFlightOpenByListingRef.current.clear();
+    reactionOlderCursorRef.current.clear();
     lastAckedReadSeqRef.current.clear();
     pollFailuresRef.current = 0;
     activePollCounterRef.current = 0;
@@ -416,14 +340,6 @@ export function ChatProvider({ children }) {
           .filter(Boolean);
 
         setBackendConversations((prev) => {
-          if (!append && page === 1) {
-            const deeper = prev.filter((old) => !mappedItems.some((m) => m.id === old.id));
-            return sortConversationsDeterministic(
-              deeper.length > 0 && prev.length > mappedItems.length
-                ? [...mappedItems, ...deeper.slice(0, Math.max(0, prev.length - 20))]
-                : mappedItems
-            );
-          }
           const byId = new Map(prev.map((c) => [c.id, c]));
           mappedItems.forEach((m) => byId.set(m.id, { ...byId.get(m.id), ...m }));
           return sortConversationsDeterministic(Array.from(byId.values()));
@@ -432,7 +348,7 @@ export function ChatProvider({ children }) {
         const pg = res?.pagination || {};
         setInboxPagination((prev) => ({
           ...prev,
-          page: append ? Number(pg.page || page) : Math.max(prev.page, Number(pg.page || 1)),
+          page: append ? Number(pg.page || page) : Math.max(1, prev.page),
           pageSize: Number(pg.pageSize || 20),
           total: Number(pg.total ?? mappedItems.length),
           totalPages: Math.max(1, Number(pg.totalPages ?? 1)),
@@ -461,9 +377,15 @@ export function ChatProvider({ children }) {
   const loadMoreConversations = useCallback(async () => {
     if (IS_DEMO_MODE) return;
     if (inboxPagination.loading || inboxPagination.loadingMore) return;
-    if (inboxPagination.page >= inboxPagination.totalPages) return;
-    await loadInboxPage(inboxPagination.page + 1, { append: true });
-  }, [inboxPagination.loading, inboxPagination.loadingMore, inboxPagination.page, inboxPagination.totalPages, loadInboxPage]);
+    if (inboxPagination.page < inboxPagination.totalPages) {
+      await loadInboxPage(inboxPagination.page + 1, { append: true });
+      return;
+    }
+    if (conversationsRef.current.length < inboxPagination.total && inboxPagination.totalPages >= 1) {
+      // If activity shifted older threads across page boundaries while page == totalPages, re-sync tail page
+      await loadInboxPage(inboxPagination.totalPages, { append: true });
+    }
+  }, [inboxPagination.loading, inboxPagination.loadingMore, inboxPagination.page, inboxPagination.total, inboxPagination.totalPages, loadInboxPage]);
 
   const markConversationRead = useCallback(
     async (convId, targetSeq) => {
@@ -559,7 +481,13 @@ export function ChatProvider({ children }) {
         setMessagesByConvId((prev) => {
           const curr = prev[cid] || createInitialThreadState();
           const merged = mergeBackendMessages(curr.items, mappedMsgs, otherLastReadSeq);
-          const contiguousSeq = computeContiguousSeq(merged, curr.contiguousSeq);
+          const histMaxSeq = mappedMsgs.reduce(
+            (max, m) => Math.max(max, Number(m.conversationSeq || 0)),
+            0
+          );
+          const contiguousSeq = histMaxSeq > 0
+            ? computeContiguousSeq(merged, histMaxSeq)
+            : computeContiguousSeq(merged, curr.contiguousSeq);
           return {
             ...prev,
             [cid]: {
@@ -587,6 +515,7 @@ export function ChatProvider({ children }) {
           }
         }
 
+        // Mark ONLY incoming messages genuinely returned and visible in this loaded page
         if (
           isOpenRef.current &&
           !isMinimizedRef.current &&
@@ -597,10 +526,8 @@ export function ChatProvider({ children }) {
           const latestIncomingSeq = mappedMsgs
             .filter((m) => !m.isMine)
             .reduce((max, m) => Math.max(max, Number(m.conversationSeq || 0)), 0);
-          const serverLatestSeq = Number(msgRes?.latestSeq ?? 0);
-          const readSeq = latestIncomingSeq || (mappedConv?.unreadCount > 0 ? serverLatestSeq : 0);
-          if (readSeq > 0) {
-            markConversationRead(cid, readSeq);
+          if (latestIncomingSeq > 0) {
+            markConversationRead(cid, latestIncomingSeq);
           }
         }
       } catch (err) {
@@ -745,16 +672,22 @@ export function ChatProvider({ children }) {
         pages += 1;
       }
 
-      // Periodically refresh currently loaded messages so reactions/receipts on older messages update live
+      // Periodically refresh currently loaded messages so reactions/receipts update live.
+      // When >100 messages are loaded, also rotate 1 bounded older chunk of 100 across loaded history.
       let refreshedWindowMapped = [];
       if (includeReactionWindow && existingThread.items.length > 0) {
         const loadedItems = existingThread.items;
-        const maxLoadedSeq = loadedItems.reduce(
-          (max, m) => Math.max(max, Number(m.conversationSeq || 0)),
-          0
-        );
+        let maxLoadedSeq = 0;
+        let minLoadedSeq = Number.MAX_SAFE_INTEGER;
+        for (const m of loadedItems) {
+          const s = Number(m.conversationSeq || 0);
+          if (s > 0) {
+            if (s > maxLoadedSeq) maxLoadedSeq = s;
+            if (s < minLoadedSeq) minLoadedSeq = s;
+          }
+        }
         if (maxLoadedSeq > 0) {
-          const refreshLimit = Math.min(Math.max(loadedItems.length, INITIAL_HISTORY_LIMIT), 100);
+          const refreshLimit = Math.min(Math.max(loadedItems.length, INITIAL_HISTORY_LIMIT), MAX_REACTION_REFRESH_LIMIT);
           const winRes = await chatApi.getMessages(cid, {
             beforeSeq: maxLoadedSeq + 1,
             limit: refreshLimit,
@@ -765,9 +698,41 @@ export function ChatProvider({ children }) {
             latestOtherReadSeq,
             Number(winRes?.otherParticipantLastReadSeq ?? 0)
           );
-          refreshedWindowMapped = (Array.isArray(winRes?.items) ? winRes.items : [])
+          const newestWinMapped = (Array.isArray(winRes?.items) ? winRes.items : [])
             .map((m) => mapBackendMessage(m, viewerId, latestOtherReadSeq))
             .filter(Boolean);
+          refreshedWindowMapped = refreshedWindowMapped.concat(newestWinMapped);
+
+          if (loadedItems.length > MAX_REACTION_REFRESH_LIMIT && newestWinMapped.length > 0) {
+            const newestWinMinSeq = newestWinMapped.reduce(
+              (min, m) => Math.min(min, Number(m.conversationSeq || 0) || Number.MAX_SAFE_INTEGER),
+              Number.MAX_SAFE_INTEGER
+            );
+            const olderCursor = reactionOlderCursorRef.current.get(cid) || newestWinMinSeq;
+            if (olderCursor > minLoadedSeq) {
+              const olderWinRes = await chatApi.getMessages(cid, {
+                beforeSeq: olderCursor,
+                limit: MAX_REACTION_REFRESH_LIMIT,
+                signal
+              });
+              if (!isCurrentScope(epoch, expectedKey)) return;
+              const olderWinMapped = (Array.isArray(olderWinRes?.items) ? olderWinRes.items : [])
+                .map((m) => mapBackendMessage(m, viewerId, latestOtherReadSeq))
+                .filter(Boolean);
+              refreshedWindowMapped = refreshedWindowMapped.concat(olderWinMapped);
+              const nextCursorSeq = olderWinMapped.reduce(
+                (min, m) => Math.min(min, Number(m.conversationSeq || 0) || Number.MAX_SAFE_INTEGER),
+                Number.MAX_SAFE_INTEGER
+              );
+              if (!olderWinRes?.hasMore || nextCursorSeq <= minLoadedSeq || olderWinMapped.length === 0) {
+                reactionOlderCursorRef.current.delete(cid);
+              } else {
+                reactionOlderCursorRef.current.set(cid, nextCursorSeq);
+              }
+            } else {
+              reactionOlderCursorRef.current.delete(cid);
+            }
+          }
         }
       }
 
@@ -859,12 +824,13 @@ export function ChatProvider({ children }) {
     [chatStatus.sessionExpired, getDesiredPollDelayMs]
   );
 
-  const runPollCycle = useCallback(async () => {
+  const runPollCycle = useCallback(async ({ force = false } = {}) => {
     if (IS_DEMO_MODE) return;
     if (!activeAcctKeyRef.current || authStatusRef.current !== 'authenticated') return;
     if (typeof document !== 'undefined' && document.hidden) return;
-    if (isPollingTickRunningRef.current) return;
+    if (isPollingTickRunningRef.current && !force) return;
 
+    const cycleId = ++pollCycleIdRef.current;
     const epoch = accountEpochRef.current;
     const expectedKey = activeAcctKeyRef.current;
     const activeCid = activeConversationIdRef.current;
@@ -877,6 +843,9 @@ export function ChatProvider({ children }) {
     pollAbortRef.current = controller;
     isPollingTickRunningRef.current = true;
 
+    const ownsCycle = () =>
+      pollCycleIdRef.current === cycleId && isCurrentScope(epoch, expectedKey);
+
     let explicitRetryAfterMs = null;
 
     try {
@@ -887,8 +856,9 @@ export function ChatProvider({ children }) {
           signal: controller.signal,
           includeReactionWindow: tickCount % 2 === 1
         });
-        if (!isCurrentScope(epoch, expectedKey)) return;
+        if (!ownsCycle()) return;
         await fetchUnreadCount({ signal: controller.signal });
+        if (!ownsCycle()) return;
         if (tickCount === 1 || tickCount % 3 === 0) {
           await loadInboxPage(1, { silent: true, signal: controller.signal });
         }
@@ -901,7 +871,7 @@ export function ChatProvider({ children }) {
         await fetchUnreadCount({ signal: controller.signal });
       }
 
-      if (!isCurrentScope(epoch, expectedKey)) return;
+      if (!ownsCycle()) return;
       pollFailuresRef.current = 0;
       setChatStatus((prev) => ({
         ...prev,
@@ -911,16 +881,21 @@ export function ChatProvider({ children }) {
         lastError: null
       }));
     } catch (err) {
-      if (!isCurrentScope(epoch, expectedKey) || isAbortError(err)) return;
+      if (!ownsCycle() || isAbortError(err)) return;
       pollFailuresRef.current = Math.min(pollFailuresRef.current + 1, 5);
       if (err?.retryAfterSeconds) {
         explicitRetryAfterMs = Number(err.retryAfterSeconds) * 1000;
       }
       handleApiErrorSideEffects(err, epoch, expectedKey, { silent: true });
     } finally {
-      isPollingTickRunningRef.current = false;
-      if (isCurrentScope(epoch, expectedKey) && !(typeof document !== 'undefined' && document.hidden)) {
-        scheduleNextPoll(explicitRetryAfterMs);
+      if (pollAbortRef.current === controller) {
+        pollAbortRef.current = null;
+      }
+      if (ownsCycle()) {
+        isPollingTickRunningRef.current = false;
+        if (!(typeof document !== 'undefined' && document.hidden)) {
+          scheduleNextPoll(explicitRetryAfterMs);
+        }
       }
     }
   }, [
@@ -939,6 +914,8 @@ export function ChatProvider({ children }) {
   useEffect(() => {
     if (IS_DEMO_MODE) return undefined;
     if (!acctKey || authStatus !== 'authenticated') {
+      pollCycleIdRef.current += 1;
+      isPollingTickRunningRef.current = false;
       if (pollTimerRef.current) clearTimeout(pollTimerRef.current);
       if (pollAbortRef.current) pollAbortRef.current.abort();
       return undefined;
@@ -972,19 +949,22 @@ export function ChatProvider({ children }) {
       if (focusDebounceTimer) clearTimeout(focusDebounceTimer);
       focusDebounceTimer = setTimeout(() => {
         if (runPollCycleRef.current) {
-          runPollCycleRef.current();
+          runPollCycleRef.current({ force: true });
         }
       }, 150);
     };
 
     const handleVisibilityChange = () => {
       if (typeof document !== 'undefined' && document.hidden) {
+        pollCycleIdRef.current += 1;
+        isPollingTickRunningRef.current = false;
         if (pollTimerRef.current) {
           clearTimeout(pollTimerRef.current);
           pollTimerRef.current = null;
         }
         if (pollAbortRef.current) {
           pollAbortRef.current.abort();
+          pollAbortRef.current = null;
         }
       } else {
         triggerImmediateRefresh();
@@ -1300,20 +1280,41 @@ export function ChatProvider({ children }) {
       setIsMinimized(false);
       return;
     }
-    setIsOpen((prev) => {
-      const next = !prev;
-      if (next) {
-        setIsMinimized(false);
-        if (activeAcctKeyRef.current) {
-          loadInboxPage(1);
-          if (activeConversationIdRef.current) {
-            loadInitialHistory(activeConversationIdRef.current);
-          }
+    const next = !isOpenRef.current;
+    setIsOpen(next);
+    if (next) {
+      setIsMinimized(false);
+      if (activeAcctKeyRef.current) {
+        loadInboxPage(1);
+        if (activeConversationIdRef.current) {
+          loadInitialHistory(activeConversationIdRef.current);
         }
       }
-      return next;
-    });
+    }
   }, [loadInboxPage, loadInitialHistory]);
+
+  const reconcileConfirmedSend = useCallback(
+    ({ cid, mappedConv, mappedMsg, clientMessageId }) => {
+      if (mappedConv) {
+        upsertMappedConversation(mappedConv);
+      }
+      setPendingByConvId((prev) => ({
+        ...prev,
+        [cid]: (prev[cid] || []).filter((p) => p.clientMessageId !== clientMessageId)
+      }));
+      if (mappedMsg) {
+        setMessagesByConvId((prev) => ({
+          ...prev,
+          [cid]: reconcileSendOutcomeInThread(
+            prev[cid],
+            mappedMsg,
+            mappedConv?.otherParticipantLastReadSeq ?? 0
+          )
+        }));
+      }
+    },
+    [upsertMappedConversation]
+  );
 
   const toggleMinimize = useCallback(() => {
     setIsMinimized((prev) => {
@@ -1435,37 +1436,11 @@ export function ChatProvider({ children }) {
         const mappedConv = res?.conversation
           ? mapBackendConversation(res.conversation, viewerId)
           : null;
-        if (mappedConv) {
-          upsertMappedConversation(mappedConv);
-        }
         const mappedMsg = res?.message
           ? mapBackendMessage(res.message, viewerId, mappedConv?.otherParticipantLastReadSeq ?? 0)
           : null;
 
-        setPendingByConvId((prev) => ({
-          ...prev,
-          [cid]: (prev[cid] || []).filter((p) => p.clientMessageId !== clientMessageId)
-        }));
-
-        if (mappedMsg) {
-          setMessagesByConvId((prev) => {
-            const curr = prev[cid] || createInitialThreadState();
-            const merged = mergeBackendMessages(
-              curr.items,
-              [mappedMsg],
-              mappedConv?.otherParticipantLastReadSeq ?? 0
-            );
-            return {
-              ...prev,
-              [cid]: {
-                ...curr,
-                items: merged,
-                loadedInitial: true,
-                contiguousSeq: computeContiguousSeq(merged, curr.contiguousSeq)
-              }
-            };
-          });
-        }
+        reconcileConfirmedSend({ cid, mappedConv, mappedMsg, clientMessageId });
         return mappedMsg;
       } catch (err) {
         if (!isCurrentScope(epoch, expectedKey)) return null;
@@ -1503,8 +1478,8 @@ export function ChatProvider({ children }) {
       activeConversation?.id,
       handleApiErrorSideEffects,
       isCurrentScope,
-      setDemoConversations,
-      upsertMappedConversation
+      reconcileConfirmedSend,
+      setDemoConversations
     ]
   );
 
@@ -1551,37 +1526,11 @@ export function ChatProvider({ children }) {
         const mappedConv = res?.conversation
           ? mapBackendConversation(res.conversation, viewerId)
           : null;
-        if (mappedConv) {
-          upsertMappedConversation(mappedConv);
-        }
         const mappedMsg = res?.message
           ? mapBackendMessage(res.message, viewerId, mappedConv?.otherParticipantLastReadSeq ?? 0)
           : null;
 
-        setPendingByConvId((prev) => ({
-          ...prev,
-          [cid]: (prev[cid] || []).filter((p) => p.clientMessageId !== clientMessageId)
-        }));
-
-        if (mappedMsg) {
-          setMessagesByConvId((prev) => {
-            const curr = prev[cid] || createInitialThreadState();
-            const merged = mergeBackendMessages(
-              curr.items,
-              [mappedMsg],
-              mappedConv?.otherParticipantLastReadSeq ?? 0
-            );
-            return {
-              ...prev,
-              [cid]: {
-                ...curr,
-                items: merged,
-                loadedInitial: true,
-                contiguousSeq: computeContiguousSeq(merged, curr.contiguousSeq)
-              }
-            };
-          });
-        }
+        reconcileConfirmedSend({ cid, mappedConv, mappedMsg, clientMessageId });
         return mappedMsg;
       } catch (err) {
         if (!isCurrentScope(epoch, expectedKey)) return null;
@@ -1603,7 +1552,7 @@ export function ChatProvider({ children }) {
         return null;
       }
     },
-    [handleApiErrorSideEffects, isCurrentScope, upsertMappedConversation]
+    [handleApiErrorSideEffects, isCurrentScope, reconcileConfirmedSend]
   );
 
   const dismissFailedMessage = useCallback(
@@ -1714,7 +1663,7 @@ export function ChatProvider({ children }) {
       setDraftsByConvId({});
       if (activeAcctKeyRef.current) {
         try {
-          localStorage.removeItem(`${BACKEND_DRAFTS_PREFIX}${activeAcctKeyRef.current}`);
+          localStorage.removeItem(`unimart_chat_drafts_v1_${activeAcctKeyRef.current}`);
         } catch {
           // Ignore storage removal errors
         }

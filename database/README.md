@@ -20,7 +20,7 @@ SHOW TABLES FROM unimart;
 
 ## 2. Create Database and Least-Privilege Application Account
 
-1. Review [init.sql](file:///c:/Users/thesa/Desktop/UNIMART/UniMart/database/init.sql).
+1. Review [init.sql](init.sql).
 2. Create the main database (`unimart`) and isolated test database (`unimart_test`):
    ```powershell
    mysql -h 127.0.0.1 -P 3306 -u root -p -e "CREATE DATABASE IF NOT EXISTS unimart CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci; CREATE DATABASE IF NOT EXISTS unimart_test CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"
@@ -100,3 +100,23 @@ SHOW CREATE TABLE messages;
 SHOW CREATE TABLE message_reactions;
 SELECT version, description, applied_at FROM schema_migrations ORDER BY applied_at;
 ```
+
+---
+
+## 6. Safe Backup & Restore Procedure (Evaluation Protection)
+
+Before destructive resets or evaluation sessions, back up the owner's primary `unimart` schema cleanly using `mysqldump` (`--single-transaction --routines --triggers`, UTF-8 `utf8mb4`) alongside the configured `UPLOAD_DIR` photo folder:
+
+```cmd
+mysqldump -h 127.0.0.1 -P 3306 -u root -p --default-character-set=utf8mb4 --single-transaction unimart > unimart-backup.sql
+```
+
+To restore onto a clean or recovered `unimart` database without mixing `unimart_test` data:
+
+```cmd
+mysql -h 127.0.0.1 -P 3306 -u root -p --default-character-set=utf8mb4 unimart < unimart-backup.sql
+```
+
+- Always keep automated JUnit and browser integration tests pointed exclusively at disposable `*_test` schemas (`unimart_test`) and temporary upload folders.
+- Soft-deleted listings retain their `listings.id` row (`deleted_at IS NOT NULL`) so historical `conversations` and `messages` foreign keys remain valid while hiding private content.
+- Keep `backend/.env` out of Git and verify runtime `unimart_app` holds strictly DML privileges (`SELECT, INSERT, UPDATE, DELETE` — zero `DROP`/`ALTER`/`CREATE`/`SUPER`).

@@ -95,10 +95,11 @@ npm run preview
 ## Verification & Documentation
 
 - **Verification & Regression Suites**:
-  - Live backend JUnit verification (`51/51`), Chrome & Edge `m3-auth-backend.mjs`, Chrome & Edge `m43-marketplace-backend.mjs`, Chrome & Edge `m6-chat-backend.mjs` (multi-user persistent messaging & adaptive polling), plus Demo Mode `regression.mjs` and `phase8-suite.mjs`. See [tests/README.md](tests/README.md).
+  - Live backend JUnit/MySQL verification (`unimart_test`), Chrome & Edge `m3-auth-backend.mjs`, Chrome & Edge `m43-marketplace-backend.mjs`, Chrome & Edge `m6-chat-backend.mjs`, Chrome & Edge `m7-hardening-audit.mjs`, `m7-unit-race.mjs`, plus Demo Mode `regression.mjs`, `phase8-suite.mjs`, and `external-qa-suite.mjs`. See [tests/README.md](tests/README.md).
 - **Frontend Architecture & Integration Details**: See [docs/FRONTEND_ARCHITECTURE.md](docs/FRONTEND_ARCHITECTURE.md).
 - **Project Evaluation / Viva Prep**: See [docs/VIVA_GUIDE.md](docs/VIVA_GUIDE.md).
 - **5–8 Minute Demo Playbook**: See [docs/DEMO_GUIDE.md](docs/DEMO_GUIDE.md).
+- **External QA Verification Matrix**: See [docs/EXTERNAL_QA_MATRIX.md](docs/EXTERNAL_QA_MATRIX.md).
 
 ---
 
@@ -109,25 +110,31 @@ npm run preview
 - **Vercel** (`vercel.json`):
   ```json
   {
-    "rewrites": [{ "source": "/(.*)", "destination": "/index.html" }]
+    "rewrites": [{ "source": "/((?!api/).*)", "destination": "/index.html" }]
   }
   ```
 - **Netlify** (`public/_redirects`):
   ```text
   /* /index.html 200
   ```
+  *(In a deployed environment with a Java API backend, place a `/api/* <BACKEND_ORIGIN>/api/:splat 200` rule **before** `/* /index.html 200` or route `/api/` at the edge proxy so API requests never rewrite to `index.html`.)*
 - **Nginx**:
   ```nginx
-  try_files $uri $uri/ /index.html;
+  location /api/ {
+      proxy_pass http://127.0.0.1:8080;
+  }
+  location / {
+      try_files $uri $uri/ /index.html;
+  }
   ```
-- **Optional Environment Variable**: `VITE_GOOGLE_CLIENT_ID` enables real Google Identity SSO on `/login`. Without it, `/login` cleanly falls back to demo accounts, local student credentials, and OTP flows.
+- **Optional Environment Variable**: `VITE_GOOGLE_CLIENT_ID` paired with backend `GOOGLE_CLIENT_ID` enables Google Identity SSO on `/login`; when absent in Backend Mode, `/api/auth/config` reports Google sign-in disabled (`501 GOOGLE_AUTH_UNCONFIGURED`) while local credential login remains active.
 
 - **Backend & Persistence**:
-  - **Backend & Persistence (`backend/`, `database/`) — M2 – M6**: JDK 21-targeted `com.sun.net.httpserver.HttpServer` + Maven Wrapper + MySQL Connector/J 8.4.0 providing `GET /api/health`, `GET /api/ready`, genuine M3 authentication (`/api/auth/*`), M4 marketplace/moderation/wishlist/notifications (`/api/listings/*`, `/api/admin/*`, `/api/wishlist/*`, `/api/notifications/*`), M5–M6 native persistent buyer-seller messaging (`/api/conversations*`) with adaptive REST polling in `ChatContext.jsx` / `ChatModal.jsx` / `chatMapper.js`, versioned SQL migrations (`V001`–`V006`), local admin provisioning CLI (`AdminProvisionCli`), and Vite `/api` proxying (`vite.config.js`).
+  - **Backend & Persistence (`backend/`, `database/`) — M2 – M7**: JDK 21-targeted `com.sun.net.httpserver.HttpServer` + Maven Wrapper + MySQL Connector/J 8.4.0 providing `GET /api/health`, `GET /api/ready`, genuine M3 authentication (`/api/auth/*`), M4 marketplace/moderation/wishlist/notifications (`/api/listings/*`, `/api/admin/*`, `/api/wishlist/*`, `/api/notifications/*`), M5–M7 native persistent buyer-seller messaging (`/api/conversations*`) with adaptive REST polling in `ChatContext.jsx` / `chatHelpers.js` / `ChatModal.jsx` / `chatMapper.js`, versioned SQL migrations (`V001`–`V006`), local admin provisioning CLI (`AdminProvisionCli`), and Vite `/api` proxying (`vite.config.js`).
 
 ---
 
-## Java Backend & Persistence Foundation (M2 – M5)
+## Java Backend & Persistence Foundation (M2 – M7)
 
 - **Prerequisites**: JDK 21+ (verified with JDK `26.0.1` targeting `--release 21`), MySQL Server `8.0+`, Node.js `20+`.
 - **Database Setup & Migrations**: See [database/README.md](database/README.md) (`V001` through `V006`).
@@ -148,7 +155,8 @@ npm run preview
   .\mvnw.cmd package
   java -jar target\unimart-backend-0.1.0-SNAPSHOT.jar
   ```
-- **Local Admin Provisioning**: See [backend/README.md](file:///c:/Users/thesa/Desktop/UNIMART/UniMart/backend/README.md) for `AdminProvisionCli`.
+- **Local Admin Provisioning**: See [backend/README.md](backend/README.md) for `AdminProvisionCli`.
+- **Evaluation Readiness**: See [docs/EVALUATION_READINESS.md](docs/EVALUATION_READINESS.md) for deployment readiness, environment requirements, and safe demo setup.
 - **Vite Proxy**: `vite.config.js` forwards same-origin `/api/*` requests during both `npm run dev` and `npm run preview` to `http://127.0.0.1:8080` (override with `VITE_API_PROXY_TARGET`).
 
 ---

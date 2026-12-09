@@ -33,7 +33,7 @@ export function getTable(tableName) {
   try {
     const raw = localStorage.getItem(key);
     if (raw) return JSON.parse(raw);
-  } catch (_e) {
+  } catch {
     if (memoryStore[key]) return memoryStore[key];
   }
   return null;
@@ -332,7 +332,7 @@ export function resetDatabase() {
       }
     }
     keysToRemove.forEach((k) => localStorage.removeItem(k));
-  } catch (_e) {}
+  } catch {}
 
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent('unimart:database-reset'));
@@ -353,7 +353,7 @@ export function clearPreviousDbVersions() {
       }
     }
     toRemove.forEach((k) => localStorage.removeItem(k));
-  } catch (_e) {}
+  } catch {}
 }
 
 export function initDatabase() {

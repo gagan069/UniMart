@@ -4,13 +4,13 @@ Follow this step-by-step script for a smooth, deterministic viva/project evaluat
 
 ---
 
-## Two Evaluation Modes: Backend Mode (M3 + M4) vs Demo Mode
+## Two Evaluation Modes: Backend Mode (M3–M7) vs Demo Mode
 
-### Option A: Live Full-Stack Backend Mode (Authentication + Marketplace + Admin Moderation)
-1. Ensure MySQL 8.0 has `V001` through `V005` applied and `backend/.env` configured (`DB_*`, `AUTH_CHALLENGE_SECRET`).
-2. Provision a genuine verified Campus Admin and development student accounts via [AdminProvisionCli](file:///c:/Users/thesa/Desktop/UNIMART/UniMart/backend/README.md#L56-L75) (never stored in SQL/source).
+### Option A: Live Full-Stack Backend Mode (Authentication + Marketplace + Admin Moderation + Messaging)
+1. Ensure MySQL 8.0 has `V001` through `V006` applied and `backend/.env` configured (`DB_*`, `AUTH_CHALLENGE_SECRET`).
+2. Provision a genuine verified Campus Admin and development student accounts via `AdminProvisionCli` (see [backend/README.md](../backend/README.md) — never stored in SQL/source).
 3. Launch backend + Vite dev proxy via `.\start-unimart.bat`.
-4. Show genuine `@chitkara.edu.in` login/registration, persistent Sell submissions & photo uploads (`PS5` short titles + JPEG compression), Admin `/admin` queue review (mandatory rejection/removal reasons, edit diff review, `409` concurrency safety), buyer search/wishlist/cart reconciliation, and persistent MySQL seller notifications.
+4. Show genuine `@chitkara.edu.in` login/registration, persistent Sell submissions & photo uploads (`PS5` short titles + JPEG compression), Admin `/admin` queue review (mandatory rejection/removal reasons, edit diff review, `409` concurrency safety), buyer search/wishlist/cart reconciliation, persistent MySQL seller notifications, and native persistent buyer-seller chat (`/api/conversations*`, read receipts, reactions, and campus meetup drafts).
 
 ### Option B: Offline Demo Showcase (5–8 Minutes UI Walkthrough)
 1. Run the application cleanly in demo mode:
@@ -53,7 +53,7 @@ Follow this step-by-step script for a smooth, deterministic viva/project evaluat
 1. Sign in as **Student B** (`Priya K.`).
 2. Search `"Clean Code"` -> confirm Student A's approved listing now appears publicly.
 3. Open `/listing/<id>` -> show multi-photo thumbnail switching, click main image for fullscreen lightbox (`Esc` to close), click **Save**, and click **Add to Cart**.
-4. Open `/saved` -> show persisted Saved listing -> click **View in Cart / Review Campus Meetup Plan** (`MeetupReviewModal`) -> click **Open Chat & Draft Message to Satkar Singh** -> send a sample meetup inquiry inside `ChatModal` (explaining this prototype stores per-account threads locally).
+4. Open `/saved` -> show persisted Saved listing -> click **View in Cart / Review Campus Meetup Plan** (`MeetupReviewModal`) -> click **Open Chat & Draft Message to Satkar Singh** -> send a sample meetup inquiry inside `ChatModal` (in Backend Mode, threads persist in MySQL across accounts and browser sessions; in Demo Mode, threads stay isolated in `localStorage`).
 
 ### Minute 5:45 – 7:15 | Staged Live-Edit Diff, Sold Lifecycle & Reconciliation
 1. *(Optional if time permits)* Switch to **Student A**, click **Edit Listing**, lower price from `₹550` to `₹490`, and save -> demonstrate that price-only changes apply live immediately (**Auto-Accepted • Live in Marketplace**) while notifying/updating Student B's Cart & `/saved` price.

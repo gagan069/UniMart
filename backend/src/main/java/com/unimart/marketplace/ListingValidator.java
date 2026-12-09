@@ -256,16 +256,17 @@ public final class ListingValidator {
       categoryId = validateCategoryId(rawCategory);
     }
 
-    String rawCondition = firstNonBlank(queryParams.get("condition"), queryParams.get("conditions"));
-    List<String> conditions = List.of();
-    if (rawCondition != null && !rawCondition.isBlank()) {
-      Set<String> normalizedSet = new LinkedHashSet<>();
-      for (String part : rawCondition.split(",")) {
-        if (part.isBlank()) continue;
-        normalizedSet.add(validateCondition(part));
+    Set<String> normalizedSet = new LinkedHashSet<>();
+    for (String aliasKey : List.of("condition", "conditions")) {
+      String rawCondition = queryParams.get(aliasKey);
+      if (rawCondition != null && !rawCondition.isBlank()) {
+        for (String part : rawCondition.split(",")) {
+          if (part.isBlank()) continue;
+          normalizedSet.add(validateCondition(part));
+        }
       }
-      conditions = new ArrayList<>(normalizedSet);
     }
+    List<String> conditions = normalizedSet.isEmpty() ? List.of() : new ArrayList<>(normalizedSet);
 
     BigDecimal minPrice = parseFilterPrice(queryParams.get("minPrice"), "minPrice");
     BigDecimal maxPrice = parseFilterPrice(queryParams.get("maxPrice"), "maxPrice");

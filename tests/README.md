@@ -89,9 +89,20 @@ node tests/m6-chat-backend.mjs --chrome
 node tests/m6-chat-backend.mjs --edge
 ```
 
-### 6. Phase 8.1 External QA Verification Suite (`tests/external-qa-suite.mjs`)
+### 6. M7 Hardening & Race-Guard Suites (`tests/m7-unit-race.mjs`, `tests/m7-hardening-audit.mjs`)
 
-Verifies Phase 8.1 UI/marketplace/accessibility fixes (`docs/EXTERNAL_QA_MATRIX.md`). *(Note: After M3 replaced simulated `localStorage` auth on ordinary builds, non-demo checks validate locked demo shortcuts while full marketplace/moderation assertions use demo-mode accounts or `m3-auth-backend.mjs`.)*
+- **`tests/m7-unit-race.mjs`**: Unit verification of `wishlistSlice` same-account fetch vs save/remove race protection (`mutationVersion`, `activeOpId`, `recentOpsById`) and pure chat state helpers (`chatHelpers.js` read-cursor safety & send-vs-history race guard).
+- **`tests/m7-hardening-audit.mjs`**: End-to-end Chrome & Edge verification against isolated MySQL (`unimart_test`) covering read-cursor safety, send-before-initial-history race, >100-message reaction rotation, polling cycle ownership on logout/account switch, 46-conversation inbox pagination without truncation, and 5/10/20 concurrent-user load benchmarks.
+
+```powershell
+node tests/m7-unit-race.mjs
+node tests/m7-hardening-audit.mjs --chrome
+node tests/m7-hardening-audit.mjs --edge
+```
+
+### 7. Phase 8.1 External QA UI Suite (`tests/external-qa-suite.mjs`) & Phase 8 Demo Suite
+
+`tests/external-qa-suite.mjs` exercises 21 Phase 8.1 UI/marketplace/accessibility validation checks (using Demo Mode accounts for full marketplace/chat coverage, and validating locked demo shortcuts on ordinary builds; it is **not** a full automated replay of the original external 150-check PDF runbook — see [docs/EXTERNAL_QA_MATRIX.md](../docs/EXTERNAL_QA_MATRIX.md)).
 
 ```bash
 npm run build

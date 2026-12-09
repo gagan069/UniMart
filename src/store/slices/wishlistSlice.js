@@ -86,6 +86,9 @@ const initialState = {
   loadedUserId: null,
   activeFetchRequestId: null,
   accountEpoch: 0,
+  mutationVersion: 0,
+  activeFetchStartVersion: 0,
+  recentOpsById: {},
   pendingToggleIds: [],
   pendingOpByListingId: {}
 };
@@ -113,6 +116,9 @@ export const wishlistSlice = createSlice({
       state.loadedUserId = null;
       state.activeFetchRequestId = null;
       state.accountEpoch += 1;
+      state.mutationVersion = 0;
+      state.activeFetchStartVersion = 0;
+      state.recentOpsById = {};
       state.pendingToggleIds = [];
       state.pendingOpByListingId = {};
     }
@@ -126,29 +132,55 @@ export const wishlistSlice = createSlice({
           state.entries = [];
           state.pendingToggleIds = [];
           state.pendingOpByListingId = {};
+          state.recentOpsById = {};
+          state.mutationVersion = 0;
           state.accountEpoch += 1;
           state.loadedUserId = nextUserId;
         }
         state.activeFetchRequestId = action.meta.requestId;
+        state.activeFetchStartVersion = state.mutationVersion;
         state.status = 'loading';
         state.error = null;
       })
       .addCase(fetchWishlist.fulfilled, (state, action) => {
         const payloadUserId = action.payload.userId ? String(action.payload.userId) : null;
         if (
+          !state.activeFetchRequestId ||
           state.activeFetchRequestId !== action.meta.requestId ||
           String(state.loadedUserId || '') !== String(payloadUserId || '')
         ) {
           return;
         }
         state.status = 'succeeded';
-        state.items = action.payload.listingIds;
-        state.entries = action.payload.entries;
+        let reconciledIds = [...action.payload.listingIds];
+        let reconciledEntries = [...action.payload.entries];
+
+        // Preserve any same-account mutations that completed after this fetch began
+        for (const [opListingId, op] of Object.entries(state.recentOpsById || {})) {
+          if (!op || op.version <= state.activeFetchStartVersion) continue;
+          if (op.saved) {
+            if (!reconciledIds.includes(opListingId)) {
+              reconciledIds.unshift(opListingId);
+            }
+            if (op.listing) {
+              reconciledEntries = [
+                op.listing,
+                ...reconciledEntries.filter((entry) => String(entry?.id) !== opListingId)
+              ];
+            }
+          } else {
+            reconciledIds = reconciledIds.filter((id) => id !== opListingId);
+            reconciledEntries = reconciledEntries.filter((entry) => String(entry?.id) !== opListingId);
+          }
+        }
+
+        state.items = reconciledIds;
+        state.entries = reconciledEntries;
         state.loadedUserId = payloadUserId;
         state.error = null;
       })
       .addCase(fetchWishlist.rejected, (state, action) => {
-        if (state.activeFetchRequestId !== action.meta.requestId) {
+        if (!state.activeFetchRequestId || state.activeFetchRequestId !== action.meta.requestId) {
           return;
         }
         state.status = 'failed';
@@ -177,11 +209,17 @@ export const wishlistSlice = createSlice({
           return;
         }
         const activeOpId = state.pendingOpByListingId[listingId];
-        if (activeOpId && activeOpId !== action.meta.requestId) {
+        if (!activeOpId || activeOpId !== action.meta.requestId) {
           return;
         }
         delete state.pendingOpByListingId[listingId];
         state.pendingToggleIds = state.pendingToggleIds.filter((id) => id !== listingId);
+        state.mutationVersion += 1;
+        state.recentOpsById[listingId] = {
+          version: state.mutationVersion,
+          saved: Boolean(saved),
+          listing: listing || null
+        };
         if (saved) {
           if (!state.items.some((id) => String(id) === listingId)) {
             state.items.unshift(listingId);
@@ -201,7 +239,7 @@ export const wishlistSlice = createSlice({
         }
         const strId = String(action.meta.arg?.listingId);
         const activeOpId = state.pendingOpByListingId[strId];
-        if (activeOpId && activeOpId !== action.meta.requestId) {
+        if (!activeOpId || activeOpId !== action.meta.requestId) {
           return;
         }
         delete state.pendingOpByListingId[strId];
@@ -214,6 +252,9 @@ export const wishlistSlice = createSlice({
         }
         const strId = String(action.meta.arg?.listingId);
         state.pendingOpByListingId[strId] = action.meta.requestId;
+        if (!state.pendingToggleIds.includes(strId)) {
+          state.pendingToggleIds.push(strId);
+        }
       })
       .addCase(removeWishlistItem.fulfilled, (state, action) => {
         const { listingId, userId, startEpoch, stale } = action.payload;
@@ -225,11 +266,17 @@ export const wishlistSlice = createSlice({
           return;
         }
         const activeOpId = state.pendingOpByListingId[listingId];
-        if (activeOpId && activeOpId !== action.meta.requestId) {
+        if (!activeOpId || activeOpId !== action.meta.requestId) {
           return;
         }
         delete state.pendingOpByListingId[listingId];
         state.pendingToggleIds = state.pendingToggleIds.filter((id) => id !== listingId);
+        state.mutationVersion += 1;
+        state.recentOpsById[listingId] = {
+          version: state.mutationVersion,
+          saved: false,
+          listing: null
+        };
         state.items = state.items.filter((id) => String(id) !== listingId);
         state.entries = state.entries.filter((entry) => String(entry?.id) !== listingId);
       })
@@ -240,10 +287,11 @@ export const wishlistSlice = createSlice({
         }
         const strId = String(action.meta.arg?.listingId);
         const activeOpId = state.pendingOpByListingId[strId];
-        if (activeOpId && activeOpId !== action.meta.requestId) {
+        if (!activeOpId || activeOpId !== action.meta.requestId) {
           return;
         }
         delete state.pendingOpByListingId[strId];
+        state.pendingToggleIds = state.pendingToggleIds.filter((id) => id !== strId);
       });
   }
 });

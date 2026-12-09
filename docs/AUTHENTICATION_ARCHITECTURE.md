@@ -26,7 +26,7 @@ This document explains UniMart's genuine Java + MySQL authentication architectur
    - 6-digit `SecureRandom` OTPs are protected using **HMAC-SHA256 (`HmacSHA256`)** keyed with `AUTH_CHALLENGE_SECRET` (Base64-encoded random key material, minimum `32` bytes / `256` bits).
    - Digests are stored in `auth_challenges.code_hash` as `$hmac-sha256$v1$<32-hex-nonce>$<64-hex-mac>`, binding the HMAC over `"unimart:otp:v1:" + nonceHex + ":" + userId + ":" + purpose + ":" + expiresAtEpochSeconds + ":" + rawCode` and verified using `MessageDigest.isEqual`.
    - Never falls back to unkeyed hashing when `AUTH_CHALLENGE_SECRET` is absent: missing secret safely disables challenge issuance/verification (`503 CHALLENGE_CONFIG_UNAVAILABLE`).
-   - Legacy non-`$hmac-sha256$v1$` stored digests are strictly rejected by `TokenCrypto.verifyChallengeCode` and can be invalidated non-destructively using [invalidate_legacy_challenges.sql](file:///c:/Users/thesa/Desktop/UNIMART/UniMart/database/maintenance/invalidate_legacy_challenges.sql) without rewriting `V001`/`V002`.
+   - Legacy non-`$hmac-sha256$v1$` stored digests are strictly rejected by `TokenCrypto.verifyChallengeCode` and can be invalidated non-destructively using [invalidate_legacy_challenges.sql](../database/maintenance/invalidate_legacy_challenges.sql) without rewriting `V001`/`V002`.
    - Enforces `10`-minute expiration, `60`-second resend cooldown, max `5` failed attempts per challenge, automatic invalidation on resend, and transactional `SELECT ... FOR UPDATE` single-use consumption.
    - Password reset updates `users.password_hash` and revokes **all** active sessions for that account atomically.
 5. **Unverified Registration Lifecycle (`UserDao.java`, `AuthService.java`)**:
@@ -49,14 +49,14 @@ This document explains UniMart's genuine Java + MySQL authentication architectur
 | **Authentication Source** | Java `/api/auth/*` + MySQL `users` & `sessions` | Simulated `mockUsers.js` + `localStorage` |
 | **`?as=` & Demo Quick-Fill** | Disabled (`404`/ignored) | Enabled (`?as=admin\|satkar\|priya`) |
 | **Session Storage in Browser** | Zero tokens/roles in `localStorage` (`HttpOnly` cookie only) | Simulated `unimart_active_session_user_v1` |
-| **Listing & Moderation Writes** | Live on Java/MySQL (`V005`) across `/api/listings/*`, `/api/admin/*`, `/api/wishlist/*`, `/api/notifications/*` (cross-user Chat stays disabled until M5–M6) | Full local `localStorage` Sell, Edit, Approve/Reject, Cart, Wishlist & Chat flows |
+| **Listing, Moderation & Messaging** | Live on Java/MySQL (`V006`) across `/api/listings/*`, `/api/admin/*`, `/api/wishlist/*`, `/api/notifications/*`, and `/api/conversations*` | Full local `localStorage` Sell, Edit, Approve/Reject, Cart, Wishlist & Chat flows |
 | **SMTP & Google OAuth** | Honest unconfigured `503`/`501` until server env configured | Simulated demo OTP preview & client Google demo flow |
 
 ---
 
 ## 3. Optional SMTP & Google Configuration Guide
 
-All variables belong only in gitignored local `backend/.env` or process environment variables (see [backend/.env.example](file:///c:/Users/thesa/Desktop/UNIMART/UniMart/backend/.env.example)):
+All variables belong only in gitignored local `backend/.env` or process environment variables (see [backend/.env.example](../backend/.env.example)):
 
 - **Challenge HMAC Secret (Required for OTP verification & password reset):**
   - `AUTH_CHALLENGE_SECRET` = Base64 encoding of `>= 32` cryptographically random bytes.
@@ -93,4 +93,4 @@ Locally provisioned accounts are tagged clearly in CLI output as local developme
 
 - **SMTP & Google OAuth**: Remain explicitly configuration-blocked (`503` / `501`) until server credentials are provided.
 - **In-Memory Rate Limiter**: `RateLimiter` is bounded in-memory per JVM process (appropriate for single-instance college deployment; resets on server restart).
-- **Messaging Persistence (`M5–M6`)**: Marketplace listings, moderation, wishlist, and cart reconciliation are now integrated in **M4.3** (`V005`), while cross-user peer chat (`ChatContext.jsx`) stays explicitly disabled in Backend Mode until **M5–M6**.
+- **Messaging Persistence (`M5–M7`)**: Marketplace listings, moderation, wishlist, cart reconciliation (`M4.3`, `V005`), and native persistent buyer-seller messaging (`M5–M7`, `V006` — `ChatContext.jsx`, `chatHelpers.js`, `ChatModal.jsx`, `/api/conversations*`) are integrated in Backend Mode using the same `HttpOnly` session cookies and `CsrfGuard` header checks (`SessionService.resolveValidSession`).

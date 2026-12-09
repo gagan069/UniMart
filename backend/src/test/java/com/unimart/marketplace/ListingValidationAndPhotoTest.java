@@ -2,6 +2,7 @@ package com.unimart.marketplace;
 
 import com.unimart.config.MarketplaceSettings;
 import com.unimart.http.ApiException;
+import com.unimart.http.ListingHandlers;
 import com.unimart.marketplace.ListingValidator.ValidatedListingInput;
 import com.unimart.marketplace.PhotoStorageService.PhotoUploadInput;
 import com.unimart.marketplace.PhotoStorageService.StagedPhotoBatch;
@@ -102,6 +103,33 @@ class ListingValidationAndPhotoTest {
     assertEquals("price_asc", clamped.sort());
     assertEquals(2, clamped.page());
     assertEquals(ListingQuery.MAX_PAGE_SIZE, clamped.pageSize());
+
+    // Single, comma-separated, repeated, mixed-alias, and invalid condition filters
+    assertEquals(List.of("Brand New"), ListingValidator.validateSearchQuery(Map.of("condition", "brand new")).conditions());
+    assertEquals(
+        List.of("Brand New", "Good"),
+        ListingValidator.validateSearchQuery(Map.of("condition", "Brand New,Good")).conditions()
+    );
+    assertEquals(
+        List.of("Good", "Fair"),
+        ListingValidator.validateSearchQuery(ListingHandlers.parseQueryParams("condition=Good&condition=Fair")).conditions()
+    );
+    assertEquals(
+        List.of("Brand New", "Fair"),
+        ListingValidator.validateSearchQuery(ListingHandlers.parseQueryParams("conditions=Brand%20New&conditions=Fair")).conditions()
+    );
+    assertEquals(
+        List.of("Brand New", "Like New"),
+        ListingValidator.validateSearchQuery(ListingHandlers.parseQueryParams("condition=Brand%20New&conditions=Like%20New")).conditions()
+    );
+    assertEquals(
+        List.of("Good", "Fair"),
+        ListingValidator.validateSearchQuery(Map.of("condition", "Good", "conditions", "Fair")).conditions()
+    );
+    assertThrows(
+        ApiException.class,
+        () -> ListingValidator.validateSearchQuery(Map.of("condition", "Good", "conditions", "Broken Junk"))
+    );
   }
 
   @Test

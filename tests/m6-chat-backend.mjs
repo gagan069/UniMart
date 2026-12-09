@@ -355,17 +355,18 @@ async function runSuite() {
     assert.ok(atLogin, 'Expected guest chat action to redirect to /login');
     await buyer.waitForAuthSettled(8000);
     const signInBtnReady = await buyer.waitForCondition(
-      `Boolean(document.getElementById('login-email')) || Boolean(Array.from(document.querySelectorAll('button')).find(b => /sign in|access/i.test(b.textContent || '') && b.offsetParent !== null))`,
+      `Boolean(document.getElementById('login-email')) || Boolean(document.querySelector('.unimart-signin-pill'))`,
       8000
     );
     assert.ok(signInBtnReady, 'Expected /login controls to mount');
-    await buyer.evalExpr(`(() => {
-      if (!document.getElementById('login-email')) {
-        const btn = Array.from(document.querySelectorAll('button')).find(b => /sign in|access/i.test(b.textContent || '') && b.offsetParent !== null);
-        btn?.click();
-      }
-    })()`);
-    const emailReady = await buyer.waitForCondition(`Boolean(document.getElementById('login-email'))`, 8000);
+    const emailReady = await buyer.waitForCondition(
+      `(() => {
+        if (document.getElementById('login-email')) return true;
+        document.querySelector('.unimart-signin-pill')?.click();
+        return Boolean(document.getElementById('login-email'));
+      })()`,
+      8000
+    );
     assert.ok(emailReady, 'Expected #login-email input during guest chat intent login');
     await setInputValue(buyer, '#login-email', 'buyer.m6@chitkara.edu.in');
     await setInputValue(buyer, '#login-password', 'BuyerPass#2026');

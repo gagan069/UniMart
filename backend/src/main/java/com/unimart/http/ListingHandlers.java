@@ -579,7 +579,7 @@ public class ListingHandlers {
     }
   }
 
-  static Map<String, String> parseQueryParams(String rawQuery) {
+  public static Map<String, String> parseQueryParams(String rawQuery) {
     Map<String, String> map = new LinkedHashMap<>();
     if (rawQuery == null || rawQuery.isBlank()) {
       return map;
@@ -589,9 +589,11 @@ public class ListingHandlers {
       int eq = pair.indexOf('=');
       String key = URLDecoder.decode(eq >= 0 ? pair.substring(0, eq) : pair, StandardCharsets.UTF_8);
       String value = eq >= 0 ? URLDecoder.decode(pair.substring(eq + 1), StandardCharsets.UTF_8) : "";
-      if (("condition".equals(key) || "conditions".equals(key)) && map.containsKey(key) && !value.isBlank()) {
-        String existing = map.get(key);
-        map.put(key, (existing == null || existing.isBlank()) ? value : existing + "," + value);
+      if ("condition".equals(key) || "conditions".equals(key)) {
+        if (!value.isBlank()) {
+          String existing = map.get("condition");
+          map.put("condition", (existing == null || existing.isBlank()) ? value : existing + "," + value);
+        }
       } else {
         map.put(key, value);
       }

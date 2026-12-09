@@ -514,6 +514,16 @@ class ListingIntegrationTest {
     assertEquals(45, repeatedObj.getAsJsonObject("pagination").get("total").getAsInt());
     assertEquals(25, repeatedObj.getAsJsonArray("items").size());
 
+    // Mixed condition & conditions aliases (?condition=Like New&conditions=Fair) preserve all values before pagination
+    HttpResponse<String> mixedAliasRes = get(
+        anon,
+        "/api/listings?condition=Like%20New&conditions=Fair&sort=price-asc&page=2&pageSize=25"
+    );
+    assertEquals(200, mixedAliasRes.statusCode(), mixedAliasRes.body());
+    JsonObject mixedAliasObj = JsonParser.parseString(mixedAliasRes.body()).getAsJsonObject();
+    assertEquals(45, mixedAliasObj.getAsJsonObject("pagination").get("total").getAsInt());
+    assertEquals(20, mixedAliasObj.getAsJsonArray("items").size());
+
     // Invalid condition inside multi-condition filter fails with 400
     assertEquals(400, get(anon, "/api/listings?condition=Like%20New,NotARealCondition").statusCode());
   }

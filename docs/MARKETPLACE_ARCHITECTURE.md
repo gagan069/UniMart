@@ -1,7 +1,7 @@
 # UniMart — M4.1, M4.2 & M4.3 Full Marketplace, Moderation, Wishlist & Frontend Integration
 
-This document covers the **M4.1 persistent marketplace foundation**, **M4.2 server-authoritative moderation & lifecycle backend**, and **M4.3 React + Redux + Context frontend integration** (`Java 21`, `com.sun.net.httpserver.HttpServer`, `JDBC`, `MySQL 8.0` schema `V005`).
-Peer-to-peer chat (`ChatContext`) remains disabled in Backend Mode (`M5–M6`), while **Demo Mode** (`--mode demo`) remains completely isolated cleanly in `localStorage`.
+This document covers the **M4.1 persistent marketplace foundation**, **M4.2 server-authoritative moderation & lifecycle backend**, **M4.3 React + Redux + Context frontend integration**, and **M5–M7 stabilization** (`Java 21`, `com.sun.net.httpserver.HttpServer`, `JDBC`, `MySQL 8.0`, schema `V006`).
+**M5–M7** also integrates native persistent buyer-seller messaging ([MESSAGING_ARCHITECTURE.md](MESSAGING_ARCHITECTURE.md)), while **Demo Mode** (`--mode demo`) remains completely isolated cleanly in `localStorage`.
 
 ---
 
@@ -42,7 +42,7 @@ Get-Content database/migrations/V005__wishlist.sql | mysql -h 127.0.0.1 -P 3306 
 Get-Content database/migrations/V005__wishlist.sql | mysql -h 127.0.0.1 -P 3306 -u root -p unimart_test
 ```
 
-- **`DatabaseManager.checkReadiness()`**: Validates `V001`–`V005` in `schema_migrations` plus `DatabaseMetaData` columns for `users`, `sessions`, `auth_challenges`, `listings`, `listing_photos`, `listing_pending_edits`, `listing_pending_edit_photos`, `notifications`, and `wishlist`.
+- **`DatabaseManager.checkReadiness()`**: Validates `V001`–`V006` in `schema_migrations` plus `DatabaseMetaData` columns for `users`, `sessions`, `auth_challenges`, `listings`, `listing_photos`, `listing_pending_edits`, `listing_pending_edit_photos`, `notifications`, `wishlist`, `conversations`, `messages`, and `message_reactions`.
 - **Proposal Uniqueness & Referential Integrity**: `listing_pending_edits` uses generated virtual column `active_listing_id` (`CASE WHEN review_status = 'pending' THEN listing_id ELSE NULL END`) with `UNIQUE KEY uq_pending_edits_active_listing` so at most one active proposal exists per listing while retaining audit history (`approved`, `rejected`, `invalidated`).
 - **Deterministic Lock Ordering**: Multi-row transactions in `ModerationDao` and `ListingDao` always lock `listings ... FOR UPDATE` first before locking `listing_pending_edits ... FOR UPDATE`.
 

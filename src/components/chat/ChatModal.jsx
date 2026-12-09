@@ -527,7 +527,7 @@ export default function ChatModal() {
                   );
                 })
               )}
-              {!IS_DEMO_MODE && !searchQuery.trim() && inboxPagination && inboxPagination.page < inboxPagination.totalPages && (
+              {!IS_DEMO_MODE && !searchQuery.trim() && inboxPagination && (inboxPagination.page < inboxPagination.totalPages || conversations.length < inboxPagination.total) && (
                 <div className="p-2 text-center border-top">
                   <button
                     type="button"
@@ -539,7 +539,7 @@ export default function ChatModal() {
                   </button>
                 </div>
               )}
-              {!IS_DEMO_MODE && searchQuery.trim() && inboxPagination && inboxPagination.page < inboxPagination.totalPages && (
+              {!IS_DEMO_MODE && searchQuery.trim() && inboxPagination && (inboxPagination.page < inboxPagination.totalPages || conversations.length < inboxPagination.total) && (
                 <div className="px-3 py-2 text-muted text-center" style={{ fontSize: '0.72rem' }}>
                   Searching loaded conversations (page {inboxPagination.page} of {inboxPagination.totalPages}). Clear search to load older threads.
                 </div>
