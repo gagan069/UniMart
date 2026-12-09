@@ -18,7 +18,7 @@ import java.util.Set;
  * Uses straightforward connection-per-operation semantics; never shares a global Connection across threads.
  */
 public class DatabaseManager {
-  public static final String EXPECTED_SCHEMA_VERSION = "V005";
+  public static final String EXPECTED_SCHEMA_VERSION = "V006";
   private static final List<String> REQUIRED_USERS_COLUMNS = List.of(
       "id",
       "name",
@@ -138,6 +138,42 @@ public class DatabaseManager {
       "listing_id",
       "created_at"
   );
+  private static final List<String> REQUIRED_CONVERSATIONS_COLUMNS = List.of(
+      "id",
+      "listing_id",
+      "buyer_id",
+      "seller_id",
+      "next_message_seq",
+      "last_message_id",
+      "last_message_seq",
+      "last_message_sender_id",
+      "last_message_preview",
+      "last_message_at",
+      "last_activity_at",
+      "buyer_last_read_seq",
+      "buyer_last_read_at",
+      "buyer_unread_count",
+      "seller_last_read_seq",
+      "seller_last_read_at",
+      "seller_unread_count",
+      "created_at",
+      "updated_at"
+  );
+  private static final List<String> REQUIRED_MESSAGES_COLUMNS = List.of(
+      "id",
+      "conversation_id",
+      "sender_id",
+      "conversation_seq",
+      "client_message_id",
+      "body",
+      "created_at"
+  );
+  private static final List<String> REQUIRED_MESSAGE_REACTIONS_COLUMNS = List.of(
+      "message_id",
+      "user_id",
+      "emoji",
+      "created_at"
+  );
 
   private final AppConfig config;
   private final String jdbcUrl;
@@ -202,8 +238,12 @@ public class DatabaseManager {
         return DatabaseReadiness.unavailable("Required moderation migration V004 is missing");
       }
 
+      if (!hasExpectedMigration(conn, "V005")) {
+        return DatabaseReadiness.unavailable("Required wishlist migration V005 is missing");
+      }
+
       if (!hasExpectedMigration(conn, EXPECTED_SCHEMA_VERSION)) {
-        return DatabaseReadiness.unavailable("Required wishlist migration " + EXPECTED_SCHEMA_VERSION + " is missing");
+        return DatabaseReadiness.unavailable("Required messaging migration " + EXPECTED_SCHEMA_VERSION + " is missing");
       }
 
       if (!hasRequiredTableColumns(conn, "users", REQUIRED_USERS_COLUMNS)) {
@@ -240,6 +280,18 @@ public class DatabaseManager {
 
       if (!hasRequiredTableColumns(conn, "wishlist", REQUIRED_WISHLIST_COLUMNS)) {
         return DatabaseReadiness.unavailable("Required wishlist table columns are missing");
+      }
+
+      if (!hasRequiredTableColumns(conn, "conversations", REQUIRED_CONVERSATIONS_COLUMNS)) {
+        return DatabaseReadiness.unavailable("Required conversations table columns are missing");
+      }
+
+      if (!hasRequiredTableColumns(conn, "messages", REQUIRED_MESSAGES_COLUMNS)) {
+        return DatabaseReadiness.unavailable("Required messages table columns are missing");
+      }
+
+      if (!hasRequiredTableColumns(conn, "message_reactions", REQUIRED_MESSAGE_REACTIONS_COLUMNS)) {
+        return DatabaseReadiness.unavailable("Required message_reactions table columns are missing");
       }
 
       return DatabaseReadiness.connected(EXPECTED_SCHEMA_VERSION);

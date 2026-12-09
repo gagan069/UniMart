@@ -11,7 +11,9 @@ import com.unimart.config.AppConfig;
 import com.unimart.config.AuthSettings;
 import com.unimart.config.MarketplaceSettings;
 import com.unimart.dao.ChallengeDao;
+import com.unimart.dao.ConversationDao;
 import com.unimart.dao.ListingDao;
+import com.unimart.dao.MessageDao;
 import com.unimart.dao.ModerationDao;
 import com.unimart.dao.NotificationDao;
 import com.unimart.dao.SessionDao;
@@ -24,6 +26,7 @@ import com.unimart.http.ApiRouter;
 import com.unimart.http.AuthHandlers;
 import com.unimart.http.HealthHandlers;
 import com.unimart.http.ListingHandlers;
+import com.unimart.http.MessagingHandlers;
 import com.unimart.http.NotificationHandlers;
 import com.unimart.http.WishlistHandlers;
 import com.unimart.marketplace.ListingService;
@@ -31,6 +34,7 @@ import com.unimart.marketplace.ModerationService;
 import com.unimart.marketplace.NotificationService;
 import com.unimart.marketplace.PhotoStorageService;
 import com.unimart.marketplace.WishlistService;
+import com.unimart.messaging.MessagingService;
 
 import java.io.IOException;
 import java.net.InetSocketAddress;
@@ -191,6 +195,9 @@ public final class Main {
     ModerationService moderationService = new ModerationService(listingDao, moderationDao, photoStorage);
     NotificationService notificationService = new NotificationService(notificationDao);
     WishlistService wishlistService = new WishlistService(wishlistDao, listingDao);
+    ConversationDao conversationDao = new ConversationDao(dbManager);
+    MessageDao messageDao = new MessageDao(dbManager);
+    MessagingService messagingService = new MessagingService(conversationDao, messageDao);
 
     ApiRouter router = new ApiRouter();
     new HealthHandlers(dbManager::checkReadiness).registerRoutes(router);
@@ -200,6 +207,7 @@ public final class Main {
     new AdminModerationHandlers(moderationService, authGuard, authSettings, rateLimiter).registerRoutes(router);
     new NotificationHandlers(notificationService, authGuard, authSettings).registerRoutes(router);
     new WishlistHandlers(wishlistService, authGuard, authSettings, rateLimiter).registerRoutes(router);
+    new MessagingHandlers(messagingService, authGuard, authSettings, rateLimiter).registerRoutes(router);
     return bindAndStartServer(host, port, router, executor);
   }
 

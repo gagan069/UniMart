@@ -559,6 +559,9 @@ class ModerationIntegrationTest {
       throw new IllegalStateException("Refusing cleanup against non-test DB: " + testConfig.dbName());
     }
     try (Connection conn = dbManager.openConnection();
+         PreparedStatement smr = conn.prepareStatement("DELETE FROM message_reactions");
+         PreparedStatement sm = conn.prepareStatement("DELETE FROM messages");
+         PreparedStatement sc = conn.prepareStatement("DELETE FROM conversations");
          PreparedStatement sw = conn.prepareStatement("DELETE FROM wishlist");
          PreparedStatement sn = conn.prepareStatement("DELETE FROM notifications");
          PreparedStatement spep = conn.prepareStatement("DELETE FROM listing_pending_edit_photos");
@@ -568,6 +571,9 @@ class ModerationIntegrationTest {
          PreparedStatement sa = conn.prepareStatement("DELETE FROM auth_challenges");
          PreparedStatement ss = conn.prepareStatement("DELETE FROM sessions");
          PreparedStatement su = conn.prepareStatement("DELETE FROM users")) {
+      smr.executeUpdate();
+      sm.executeUpdate();
+      sc.executeUpdate();
       sw.executeUpdate();
       sn.executeUpdate();
       spep.executeUpdate();

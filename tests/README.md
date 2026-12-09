@@ -106,7 +106,7 @@ node tests/external-qa-suite.mjs --preview
 
 ## Known Test Boundaries
 
-- **Messaging Prototype Boundary**: Demo Mode tests verify local per-account browser thread creation and contextual draft pre-fill inside `ChatModal`; native Java/MySQL persistent cross-user messaging using REST polling is scheduled for M5–M6 (and intentionally disabled in M4.3 Backend Mode).
+- **Messaging Prototype Boundary**: Demo Mode tests verify local per-account browser thread creation and contextual draft pre-fill inside `ChatModal`; **M5** delivers the native Java/MySQL messaging backend (`V006`, `/api/conversations*`, verified by `MessagingIntegrationTest` and `MessagingValidatorTest`), while React chat UI integration (`M6`) remains gated in ordinary Backend Mode until adaptive REST polling is connected.
 - **Test Database Hygiene (`unimart_test`)**: Backend JUnit suites and CDP backend suites treat `unimart_test` as a disposable test schema that is wiped between fixtures. Always run Maven and CDP backend suites **sequentially** (never concurrently) so cleanups do not race against another active test run.
 - **External OAuth Redirect**: Tests run offline/locally without real Google OAuth credentials (`VITE_GOOGLE_CLIENT_ID` unset).
 - **Browser Engines Tested**: Verified end-to-end on Windows with Google Chrome and Microsoft Edge; Mozilla Firefox is not installed in the verification environment.

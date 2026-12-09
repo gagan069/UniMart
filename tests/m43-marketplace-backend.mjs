@@ -647,6 +647,7 @@ async function runSuite() {
     await client.waitForAuthSettled(8000);
 
     // Verify M5 Chat boundary cleanly
+    await client.waitForCondition(`Boolean(document.querySelector('.unimart-product-card button[aria-label*="Chat" i], .unimart-card-quick-chat-btn'))`, 6000);
     await client.evalExpr(`document.querySelector('.unimart-product-card button[aria-label*="Chat" i], .unimart-card-quick-chat-btn')?.click()`);
     const m5NoticeOk = Boolean(await client.waitForCondition(`/M5/i.test(document.body.innerText)`, 4000));
     pass('Boundary', 'Backend Mode shows clear M5-M6 boundary notice instead of fake local chat', m5NoticeOk);
