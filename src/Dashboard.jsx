@@ -324,12 +324,16 @@ export default function Dashboard({ onGoToLogin }) {
     }
   }, [listingsStatus]);
 
-  // Fetch listings cleanly per mode (Demo Redux vs Backend server-driven queries)
+  // Fetch Demo Mode listings cleanly per user role
   useEffect(() => {
-    if (IS_DEMO_MODE) {
-      dispatch(fetchListings({ currentUser: user }));
-      return undefined;
-    }
+    if (!IS_DEMO_MODE) return undefined;
+    dispatch(fetchListings({ currentUser: user }));
+    return undefined;
+  }, [dispatch, user]);
+
+  // Fetch Backend Mode public catalog cleanly (does not duplicate on user session hydration)
+  useEffect(() => {
+    if (IS_DEMO_MODE) return undefined;
 
     const controller = new AbortController();
     const requestKey = JSON.stringify([
@@ -388,8 +392,6 @@ export default function Dashboard({ onGoToLogin }) {
 
     return () => controller.abort();
   }, [
-    dispatch,
-    user,
     debouncedBackendSearch,
     selectedCategory,
     selectedConditions,
@@ -936,9 +938,9 @@ export default function Dashboard({ onGoToLogin }) {
       />
 
       {/* Main Dashboard Body */}
-      <main id="main-content" tabIndex={-1} className="container-fluid px-lg-5 py-4">
+      <main id="main-content" tabIndex={-1} className="container-fluid px-lg-5 py-3">
         {/* Welcome Banner */}
-        <div className="d-flex justify-content-between align-items-end mb-4 flex-wrap gap-2">
+        <div className="d-flex justify-content-between align-items-end mb-3 flex-wrap gap-2">
           <div>
             <div className="d-inline-flex align-items-center gap-1 text-muted small fw-semibold mb-1">
               <span className="material-symbols-outlined" style={{ fontSize: '16px', color: 'var(--unimart-maroon)' }}>verified</span>

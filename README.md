@@ -2,7 +2,7 @@
 
 A peer-to-peer campus marketplace web application built for **Chitkara University** students and campus administrators. UniMart supports browsing pre-owned textbooks, lab tools, electronics, dorm essentials, and student-made crafts, paired with an admin moderation workflow (`Pending` -> `Approved` / `Rejected`, staged live-edit diffs, and `Sold` lifecycle reconciliation).
 
-> **Full-Stack M6 Status:** UniMart connects the React 19 marketplace (`Dashboard`, `ListingDetailsPage`, `SavedPage`, `SellListingModal`, `AdminPage`, `CartContext`, persistent wishlist, seller notifications, and real-time buyer-seller `ChatContext`/`ChatModal`) to the Java 21 (`HttpServer`) + MySQL 8.0 (`JDBC`, schema `V006`) backend in standard builds (`npm run build` / `npm run dev`), while preserving an isolated `localStorage` **Demo Mode** (`npx vite build --mode demo` / `VITE_DEMO_MODE=true`). See [docs/MESSAGING_ARCHITECTURE.md](docs/MESSAGING_ARCHITECTURE.md).
+> **Full-Stack M7 Freeze Status:** UniMart connects the React 19 marketplace (`Dashboard`, `ListingDetailsPage`, `SavedPage`, `SellListingModal`, `AdminPage`, `CartContext`, persistent wishlist, seller notifications, and real-time buyer-seller `ChatContext`/`ChatModal`) to the Java 21 (`HttpServer`) + MySQL 8.0 (`JDBC`, schema `V007`) backend in standard builds (`npm run build` / `npm run dev`), while preserving an isolated `localStorage` **Demo Mode** (`npx vite build --mode demo` / `VITE_DEMO_MODE=true`). See [docs/MESSAGING_ARCHITECTURE.md](docs/MESSAGING_ARCHITECTURE.md) and [docs/EVALUATION_READINESS.md](docs/EVALUATION_READINESS.md).
 
 ---
 
@@ -37,9 +37,9 @@ A peer-to-peer campus marketplace web application built for **Chitkara Universit
 | :--- | :--- | :--- |
 | **UI & Build** | React 19 + Vite 8 + React Router v7 | `BrowserRouter` SPA with route & modal `React.lazy` code splitting |
 | **Redux Toolkit** | `src/store/` (`listingsSlice`, `wishlistSlice`) | Shared catalog items, moderation thunks, wishlist persistence, memoized `createSelector` queries (`selectors.js`) |
-| **Context API** | `src/context/` (`AuthContext`, `ThemeContext`, `CartContext`, `ChatContext`) | Session/RBAC state, light/dark `data-theme`, account-isolated cart/notifications, local peer chat threads |
-| **UI Styling** | Bootstrap 5 + Bootstrap Icons + Custom CSS | Semantic design tokens (`src/index.css`), Material Symbols Outlined icons, scoped component/page stylesheets |
-| **Mock Backend** | `src/api/` (`db.js`, `authApi.js`, `listingsApi.js`) | `localStorage` persistence with in-memory fallback (`memoryStore`) and ~300ms simulated latency |
+| **Context API** | `src/context/` (`AuthContext`, `ThemeContext`, `CartContext`, `ChatContext`) | Session/RBAC state, light/dark `data-theme`, account-isolated cart/notifications, persistent messaging & adaptive polling |
+| **UI Styling** | Bootstrap 5 + Custom CSS Tokens | Semantic design tokens (`src/index.css`), subsetted Material Symbols Outlined WOFF2, scoped component/page stylesheets |
+| **API & Modes** | `src/api/` + Java 21 `HttpServer` / MySQL `V007` | Ordinary builds talk strictly to `/api/*` via `httpClient.js`; `--mode demo` isolates simulated `db.js` `localStorage` fixtures |
 | **Linting & Tests** | `oxlint` + Node CDP Runner (`tests/`) | Zero-dependency Chrome/Edge DevTools Protocol E2E regression & viewport suites |
 
 ---
@@ -163,7 +163,7 @@ npm run preview
 
 ## Troubleshooting & Limitations
 
-- **Database Connection Failures (`/api/ready` returns HTTP `503`)**: Ensure MySQL 8.0 is running on `127.0.0.1:3306`, verify `backend/.env` credentials, and apply migrations `V001` through `V006` using [database/README.md](database/README.md).
+- **Database Connection Failures (`/api/ready` returns HTTP `503`)**: Ensure MySQL 8.0 is running on `127.0.0.1:3306`, verify `backend/.env` credentials, and apply migrations `V001` through `V007` using [database/README.md](database/README.md).
 - **Email Delivery / Google Sign-In Unconfigured Locally**: Without `SMTP_*` variables or `GOOGLE_CLIENT_ID` configured on the Java server, email verification resends, password reset email sends, and Google Sign-In return honest `503`/`501` unconfigured errors rather than simulating success.
 - **Stale Vite Dev Cache After Branch Switches**: If the dev server shows an outdated bundle or lazy-import error after pulling changes, stop Vite, delete `node_modules/.vite`, and run `npm run dev -- --force`.
-- **Local Configuration Blockers (SMTP / Google OAuth)**: Live verification-email sending and Google SSO remain honestly disabled (`503`/`501`) until valid `SMTP_*` credentials and `GOOGLE_CLIENT_ID` are provided. Authentication, marketplace listings, moderation, wishlists, notifications, and M5–M6 buyer-seller persistent messaging (`/api/conversations*` + `ChatContext` adaptive polling) run live against Java + MySQL (`V006`).
+- **External Auth Configuration Boundary (SMTP / Google OAuth)**: Live verification-email sending operates only when valid `SMTP_*` credentials are configured in gitignored `backend/.env`; Google SSO remains honestly disabled (`501`) until `GOOGLE_CLIENT_ID` is provided. Authentication, marketplace listings, moderation, wishlists, notifications, and buyer-seller persistent messaging (`/api/conversations*` + `ChatContext` adaptive polling) run live against Java + MySQL (`V007`).

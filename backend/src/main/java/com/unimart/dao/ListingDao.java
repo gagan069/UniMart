@@ -23,6 +23,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -928,12 +929,18 @@ public class ListingDao {
       params.addAll(query.conditions());
     }
     if (query.searchTerms() != null && !query.searchTerms().isEmpty()) {
+      String haystackExpr =
+          "LOWER(CONCAT_WS(' ', l.title, l.description, l.category_id, COALESCE(l.subcategory_id, ''), "
+              + "l.meetup_spot, l.item_condition, u.name, COALESCE(u.department, '')))";
       for (String term : query.searchTerms()) {
-        where.append(
-            " AND LOWER(CONCAT_WS(' ', l.title, l.description, l.category_id, COALESCE(l.subcategory_id, ''), "
-                + "l.meetup_spot, l.item_condition, u.name, COALESCE(u.department, ''))) LIKE ? ESCAPE '\\\\'"
-        );
-        params.add("%" + escapeLikeTerm(term) + "%");
+        String lowerTerm = term.toLowerCase(Locale.ROOT);
+        if (lowerTerm.matches("^[a-z0-9]+$")) {
+          where.append(" AND REGEXP_LIKE(").append(haystackExpr).append(", ?)");
+          params.add("(^|[^a-z0-9])" + lowerTerm);
+        } else {
+          where.append(" AND ").append(haystackExpr).append(" LIKE ? ESCAPE '\\\\'");
+          params.add("%" + escapeLikeTerm(lowerTerm) + "%");
+        }
       }
     }
   }

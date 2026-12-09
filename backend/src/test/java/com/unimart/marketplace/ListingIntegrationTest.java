@@ -400,10 +400,14 @@ class ListingIntegrationTest {
     assertEquals(1, items.size());
     assertEquals("TI-84 Graphing Calculator", items.get(0).getAsJsonObject().get("title").getAsString());
 
-    // Searching internal status keywords like "pending" must NOT match approved/status metadata
+    // Searching internal status keywords like "pending" or mid-word substrings ("art" vs "Starter") must not match
     HttpResponse<String> statusSearchRes = get(anon, "/api/listings?q=pending");
     assertEquals(200, statusSearchRes.statusCode());
     assertEquals(0, JsonParser.parseString(statusSearchRes.body()).getAsJsonObject().getAsJsonArray("items").size());
+
+    HttpResponse<String> midWordSearchRes = get(anon, "/api/listings?q=art");
+    assertEquals(200, midWordSearchRes.statusCode());
+    assertEquals(0, JsonParser.parseString(midWordSearchRes.body()).getAsJsonObject().getAsJsonArray("items").size());
 
     // Invalid sort expression rejected cleanly; SQL injection query parameterized safely
     assertEquals(400, get(anon, "/api/listings?sort=price%3B+DROP+TABLE+listings").statusCode());

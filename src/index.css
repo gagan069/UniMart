@@ -185,6 +185,11 @@ html, body, .unimart-dashboard-wrap, .unimart-dash-nav, .unimart-subnav, .unimar
   height: 0;
 }
 
+/* Flex truncation helper (Bootstrap 5 does not ship min-w-0) */
+.min-w-0 {
+  min-width: 0 !important;
+}
+
 /* Respect user reduced-motion preferences */
 @media (prefers-reduced-motion: reduce) {
   *,

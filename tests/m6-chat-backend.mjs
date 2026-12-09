@@ -883,7 +883,7 @@ async function runSuite() {
     const axeFailures = [];
     for (const theme of ['light', 'dark']) {
       await buyer.evalExpr(`document.documentElement.setAttribute('data-theme', '${theme}')`);
-      await wait(150);
+      await wait(400);
       const violations = await buyer.evalExpr(`(async () => {
         if (!window.axe) { ${axeSource} }
         const res = await window.axe.run(document, { runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'] } });

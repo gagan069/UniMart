@@ -10,6 +10,7 @@
   left: auto;
   z-index: 1050;
   display: inline-flex;
+  flex-direction: row-reverse;
   align-items: center;
   gap: 10px;
   padding: 12px 22px;
@@ -824,6 +825,8 @@
   font-size: 0.74rem;
   color: #717171;
   margin-top: 2px;
+  min-width: 0;
+  max-width: 100%;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -836,9 +839,20 @@
 .unimart-chat-seller-light-name {
   color: #4b5563;
   font-weight: 500;
+  flex: 0 1 auto;
+  min-width: 3.5rem;
+  max-width: 55%;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.unimart-chat-header-subrow > span:last-child {
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 [data-theme='dark'] .unimart-chat-seller-light-name {
@@ -847,6 +861,7 @@
 
 .unimart-chat-dot-sep {
   color: #9ca3af;
+  flex-shrink: 0;
 }
 
 /* Right button container - never clipped */
@@ -1146,14 +1161,26 @@ button.reaction-emoji-mine:hover {
   align-items: center;
   justify-content: center;
   margin-bottom: 8px;
+  padding: 0 14px;
+  max-width: 100%;
+  box-sizing: border-box;
 }
 
 .unimart-chat-response-notice-pill {
   display: flex;
   align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  text-align: center;
+  line-height: 1.35;
+  max-width: 100%;
   gap: 6px;
   font-size: 0.72rem;
   color: #717171;
+}
+
+.unimart-chat-response-notice-pill .material-symbols-outlined {
+  flex-shrink: 0;
 }
 
 [data-theme='dark'] .unimart-chat-response-notice-pill {

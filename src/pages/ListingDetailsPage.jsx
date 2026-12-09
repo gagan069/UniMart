@@ -77,7 +77,7 @@ export default function ListingDetailsPage() {
   const dispatch = useDispatch();
 
   const { theme, toggleTheme } = useTheme();
-  const { user, logout } = useAuth() || {};
+  const { user, authStatus, logout } = useAuth() || {};
   const { openChatWithItem, closeChat, isOpen: isChatOpen, isMinimized: isChatMinimized } = useChat();
   const {
     adminAlert,
@@ -146,9 +146,17 @@ export default function ListingDetailsPage() {
   useEffect(() => {
     if (IS_DEMO_MODE) {
       if (reduxListingsStatus === 'idle' || prevAuthKeyRef.current !== currentAuthKey) {
-        prevAuthKeyRef.current = currentAuthKey;
+        if (!IS_DEMO_MODE && authStatus === 'loading') {
+      return undefined;
+    }
+
+    prevAuthKeyRef.current = currentAuthKey;
         dispatch(fetchListings({ currentUser: user }));
       }
+      return undefined;
+    }
+
+    if (!IS_DEMO_MODE && authStatus === 'loading') {
       return undefined;
     }
 
@@ -216,7 +224,7 @@ export default function ListingDetailsPage() {
       });
 
     return () => controller.abort();
-  }, [dispatch, id, reduxListingsStatus, currentAuthKey, user, detailRefreshNonce]);
+  }, [dispatch, id, reduxListingsStatus, authStatus, currentAuthKey, user, detailRefreshNonce]);
 
   const backTarget = sanitizeInternalPath(
     location.state?.from || peekPendingAuthIntent()?.returnFrom,

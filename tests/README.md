@@ -62,7 +62,7 @@ node tests/m3-auth-backend.mjs --edge
 
 ### 4. M4.3 Genuine Marketplace & Admin Multi-User E2E Suite (`tests/m43-marketplace-backend.mjs`)
 
-Runs full multi-user campus marketplace workflows against the ordinary production bundle (`npm run build`), `vite preview`, isolated Java `HttpServer` (`unimart_test`), `@TempDir` local upload storage, and MySQL `V005`:
+Runs full multi-user campus marketplace workflows against the ordinary production bundle (`npm run build`), `vite preview`, isolated Java `HttpServer` (`unimart_test`), `@TempDir` local upload storage, and MySQL (`V007`):
 
 - Two genuine Chitkara student accounts (Seller + Buyer) and a DB-provisioned Admin.
 - Real compressed JPEG canvas upload (`compressImage`), short title (`PS5`) creation, public/guest non-disclosure of pending listings.
@@ -77,7 +77,7 @@ node tests/m43-marketplace-backend.mjs --edge
 
 ### 5. M6 Genuine Multi-User Messaging & Polling E2E Suite (`tests/m6-chat-backend.mjs`)
 
-Drives two completely isolated headless browser profiles (Seller + Buyer) plus an unauthorized third-user probe against the ordinary production bundle (`npm run build`), `vite preview`, isolated Java `HttpServer` (`unimart_test`), and MySQL `V006`:
+Drives two completely isolated headless browser profiles (Seller + Buyer) plus an unauthorized third-user probe against the ordinary production bundle (`npm run build`), `vite preview`, isolated Java `HttpServer` (`unimart_test`), and MySQL (`V007`):
 
 - Guest `open_chat` intent login replay, conversation creation/reuse deduplication, plain-text body escaping (`0` injected HTML nodes), and server unread/read-receipt updates.
 - Live adaptive ~2s/5s/12s REST polling, hidden-tab pause & visibility resume, logout stop, persistent message reactions updating without new messages, and reload persistence.
@@ -100,13 +100,14 @@ node tests/m7-hardening-audit.mjs --chrome
 node tests/m7-hardening-audit.mjs --edge
 ```
 
-### 7. Phase 8.1 External QA UI Suite (`tests/external-qa-suite.mjs`) & Phase 8 Demo Suite
+### 7. External QA Validation Suite (`tests/external-qa-suite.mjs`) & Phase 8 Demo Suite
 
-`tests/external-qa-suite.mjs` exercises 21 Phase 8.1 UI/marketplace/accessibility validation checks (using Demo Mode accounts for full marketplace/chat coverage, and validating locked demo shortcuts on ordinary builds; it is **not** a full automated replay of the original external 150-check PDF runbook — see [docs/EXTERNAL_QA_MATRIX.md](../docs/EXTERNAL_QA_MATRIX.md)).
+`tests/external-qa-suite.mjs` reconciles 21 core UI, search, validation, thumbnail, offline CDN, MySQL post-reload messaging, and light/dark `axe-core` WCAG 2.1 AA checks directly against the ordinary Backend Mode bundle and isolated `IsolatedAuthBrowserServer` (`unimart_test`, `V007`). Note that it is **not** a full automated replay of the original external 150-check PDF runbook — see [docs/EXTERNAL_QA_MATRIX.md](../docs/EXTERNAL_QA_MATRIX.md).
 
 ```bash
 npm run build
-node tests/external-qa-suite.mjs --preview
+node tests/external-qa-suite.mjs --chrome
+node tests/external-qa-suite.mjs --edge
 ```
 
 #### Summary of Assertions in `phase8-suite.mjs`
@@ -131,7 +132,7 @@ node tests/external-qa-suite.mjs --preview
 
 ## Known Test Boundaries
 
-- **Messaging Prototype Boundary**: Demo Mode tests verify local per-account browser thread creation and contextual draft pre-fill inside `ChatModal`; **M5** delivers the native Java/MySQL messaging backend (`V006`, `/api/conversations*`, verified by `MessagingIntegrationTest` and `MessagingValidatorTest`), while React chat UI integration (`M6`) remains gated in ordinary Backend Mode until adaptive REST polling is connected.
+- **Backend Mode vs Demo Mode Boundary**: Ordinary production builds (`npm run build`) run strictly against the Java/MySQL (`V007`) backend (including M5–M7 messaging via `/api/conversations*`); Demo Mode (`npx vite build --mode demo`) remains strictly isolated to local simulated browser fixtures for offline smoke/regression checks (`regression.mjs` and `phase8-suite.mjs`).
 - **Test Database Hygiene (`unimart_test`)**: Backend JUnit suites and CDP backend suites treat `unimart_test` as a disposable test schema that is wiped between fixtures. Always run Maven and CDP backend suites **sequentially** (never concurrently) so cleanups do not race against another active test run.
 - **External OAuth Redirect**: Tests run offline/locally without real Google OAuth credentials (`VITE_GOOGLE_CLIENT_ID` unset).
 - **Browser Engines Tested**: Verified end-to-end on Windows with Google Chrome and Microsoft Edge; Mozilla Firefox is not installed in the verification environment.

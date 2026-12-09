@@ -60,22 +60,25 @@ export default function FloatingChatButton() {
         isOpen
           ? 'Close campus marketplace chat'
           : unreadTotal > 0
-            ? `Messages — ${unreadTotal} unread, open campus marketplace chat`
+            ? `Messages ${unreadTotal} unread, open campus marketplace chat`
             : 'Messages — Open campus marketplace chat'
       }
       title="Chat with campus sellers"
     >
+      <span className="chat-btn-label">
+        {isOpen ? 'Close' : 'Messages'}
+      </span>
+      {' '}
       <div className="chat-btn-icon-wrap">
         <span className="material-symbols-outlined" style={{ fontSize: '22px' }} aria-hidden="true">
           {isOpen ? 'close' : 'chat'}
         </span>
         {!isOpen && unreadTotal > 0 && (
-          <span className="unimart-chat-unread-badge" aria-hidden="true">{unreadTotal}</span>
+          <span className="unimart-chat-unread-badge" aria-hidden="true">
+            {unreadTotal}
+          </span>
         )}
       </div>
-      <span className="chat-btn-label">
-        {isOpen ? 'Close' : 'Messages'}
-      </span>
     </button>
   );
 }

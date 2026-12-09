@@ -310,11 +310,18 @@ export function ChatProvider({ children }) {
       try {
         const res = await chatApi.getUnreadCount({ signal });
         if (!isCurrentScope(epoch, expectedKey)) return null;
-        setUnreadSummary({
-          totalUnreadMessages: Number(res?.totalUnreadMessages ?? res?.unreadTotal ?? 0),
-          unreadConversationsCount: Number(res?.unreadConversationsCount ?? 0)
-        });
-        setChatStatus((prev) => ({ ...prev, offline: false, degraded: false, sessionExpired: false }));
+        const nextTotal = Number(res?.totalUnreadMessages ?? res?.unreadTotal ?? 0);
+        const nextConvs = Number(res?.unreadConversationsCount ?? 0);
+        setUnreadSummary((prev) =>
+          prev.totalUnreadMessages === nextTotal && prev.unreadConversationsCount === nextConvs
+            ? prev
+            : { totalUnreadMessages: nextTotal, unreadConversationsCount: nextConvs }
+        );
+        setChatStatus((prev) =>
+          !prev.offline && !prev.degraded && !prev.sessionExpired
+            ? prev
+            : { ...prev, offline: false, degraded: false, sessionExpired: false }
+        );
         return res;
       } catch (err) {
         handleApiErrorSideEffects(err, epoch, expectedKey, { silent: true });
@@ -870,7 +877,7 @@ export function ChatProvider({ children }) {
         const tickCount = activePollCounterRef.current;
         await pollActiveConversation(activeCid, {
           signal: controller.signal,
-          includeReactionWindow: tickCount % 2 === 1
+          includeReactionWindow: tickCount > 1 && tickCount % 2 === 0
         });
         if (!ownsCycle()) return;
         await fetchUnreadCount({ signal: controller.signal });
@@ -889,13 +896,17 @@ export function ChatProvider({ children }) {
 
       if (!ownsCycle()) return;
       pollFailuresRef.current = 0;
-      setChatStatus((prev) => ({
-        ...prev,
-        offline: false,
-        degraded: false,
-        sessionExpired: false,
-        lastError: null
-      }));
+      setChatStatus((prev) =>
+        !prev.offline && !prev.degraded && !prev.sessionExpired && prev.lastError === null
+          ? prev
+          : {
+              ...prev,
+              offline: false,
+              degraded: false,
+              sessionExpired: false,
+              lastError: null
+            }
+      );
     } catch (err) {
       if (!ownsCycle() || isAbortError(err)) return;
       pollFailuresRef.current = Math.min(pollFailuresRef.current + 1, 5);
@@ -1738,8 +1749,10 @@ export function ChatProvider({ children }) {
   }, [acctKey, setDemoConversations]);
 
   const clearChatActionError = useCallback(() => {
-    setChatStatus((prev) => ({ ...prev, actionError: null }));
+    setChatStatus((prev) => (prev.actionError === null ? prev : { ...prev, actionError: null }));
   }, []);
+
+  const refreshInbox = useCallback(() => loadInboxPage(1), [loadInboxPage]);
 
   const chatValue = useMemo(
     () => ({
@@ -1768,7 +1781,7 @@ export function ChatProvider({ children }) {
       toggleReaction,
       loadOlderMessages,
       loadMoreConversations,
-      refreshInbox: () => loadInboxPage(1),
+      refreshInbox,
       reportViewportNearBottom,
       clearAllChats,
       clearChatActionError
@@ -1797,7 +1810,7 @@ export function ChatProvider({ children }) {
       toggleReaction,
       loadOlderMessages,
       loadMoreConversations,
-      loadInboxPage,
+      refreshInbox,
       reportViewportNearBottom,
       clearAllChats,
       clearChatActionError
