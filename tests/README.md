@@ -102,7 +102,7 @@ node tests/m7-hardening-audit.mjs --edge
 
 ### 7. External QA Validation Suite (`tests/external-qa-suite.mjs`) & Phase 8 Demo Suite
 
-`tests/external-qa-suite.mjs` reconciles 21 core UI, search, validation, thumbnail, offline CDN, MySQL post-reload messaging, and light/dark `axe-core` WCAG 2.1 AA checks directly against the ordinary Backend Mode bundle and isolated `IsolatedAuthBrowserServer` (`unimart_test`, `V007`). Note that it is **not** a full automated replay of the original external 150-check PDF runbook — see [docs/EXTERNAL_QA_MATRIX.md](../docs/EXTERNAL_QA_MATRIX.md).
+`tests/external-qa-suite.mjs` reconciles 22 core UI, search, autocomplete category clear (`#26`), validation, thumbnail, offline CDN, `og:image`, MySQL post-reload messaging, and light/dark `axe-core` WCAG 2.1 AA checks directly against the ordinary Backend Mode bundle and isolated `IsolatedAuthBrowserServer` (`unimart_test`, `V007`). See [docs/EXTERNAL_QA_MATRIX.md](../docs/EXTERNAL_QA_MATRIX.md) for the full 56-issue and historical 150-check verification ledger.
 
 ```bash
 npm run build

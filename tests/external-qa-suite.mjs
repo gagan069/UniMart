@@ -283,9 +283,11 @@ async function runSuite() {
       skip: Boolean(document.querySelector('a.unimart-skip-link[href="#main-content"]') && document.getElementById('main-content')),
       desc: Boolean(document.querySelector('meta[name="description"]')?.content),
       og: Boolean(document.querySelector('meta[property="og:title"]')?.content),
+      ogImage: Boolean(document.querySelector('meta[property="og:image"]')?.content),
       titleOk: document.title.includes('UNIMART')
     }))()`);
-    pass('SEO/A11y', 'Homepage provides H1, skip link + #main-content landmark, meta description, OG tags, and dynamic title', Object.values(seoHome).every(Boolean));
+    const ogImgRes = await fetch(`${baseUrl}/og-image.jpg`);
+    pass('SEO/A11y', 'Homepage provides H1, skip link + #main-content landmark, meta description, OG tags + image, and dynamic title', Object.values(seoHome).every(Boolean) && ogImgRes.status === 200);
 
     // Two-word search space preservation (#3) & word-prefix matching (#48)
     await setInputValue(client, '.unimart-search-shell input.unimart-search-input', 'room spray');
@@ -302,6 +304,21 @@ async function runSuite() {
     await wait(350);
     const wordPrefixOk = await client.evalExpr(`!/Arduino Starter Kit/i.test(document.body.innerText)`);
     pass('Search', 'Search excludes internal status token and avoids mid-word substring false positives', statusExcluded && wordPrefixOk);
+
+    // Picking category autocomplete suggestion clears stale query parameter (#26)
+    await client.navigate(`${baseUrl}/`, 400);
+    await client.waitForCondition(`Boolean(document.querySelector('.unimart-search-shell input.unimart-search-input'))`, 5000);
+    await setInputValue(client, '.unimart-search-shell input.unimart-search-input', 'lab');
+    await client.evalExpr(`document.querySelector('.unimart-search-shell input.unimart-search-input')?.focus()`);
+    const labSugReady = await client.waitForCondition(`Array.from(document.querySelectorAll('#desktop-search-suggestions [role="option"]')).some(b => /Lab/i.test(b.textContent || ''))`, 5000);
+    if (labSugReady) {
+      await client.evalExpr(`(() => {
+        const match = Array.from(document.querySelectorAll('#desktop-search-suggestions [role="option"]')).find(b => /Lab/i.test(b.textContent || ''));
+        if (match) match.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+      })()`);
+    }
+    const catClearedSearch = await client.waitForCondition(`window.location.search.includes('category=lab-engineering-gear') && !window.location.search.includes('q=')`, 4000);
+    pass('Search', 'Category autocomplete selection clears stale q parameter (#26)', Boolean(labSugReady && catClearedSearch));
 
     // Filter panel has zero duplicate DOM IDs (#52)
     await client.navigate(`${baseUrl}/`, 400);

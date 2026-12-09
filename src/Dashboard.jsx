@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useCallback, lazy, Suspense } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef, lazy, Suspense } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { useSelector, useDispatch } from 'react-redux';
 import { useTheme } from './context/themeContextState.js';
@@ -126,20 +126,22 @@ export default function Dashboard({ onGoToLogin }) {
     }
   }, [selectedCategory, searchQuery]);
 
+  const latestParamsStrRef = useRef(searchParams.toString());
+  useEffect(() => {
+    latestParamsStrRef.current = searchParams.toString();
+  }, [searchParams]);
+
   const updateBrowseState = useCallback(
     (patch, { resetPage = true, replace = false } = {}) => {
-      setSearchParams(
-        (prevParams) => {
-          const current = parseBrowseParams(prevParams.toString());
-          const merged = {
-            ...current,
-            ...patch,
-            page: resetPage ? 1 : (patch.page ?? current.page)
-          };
-          return serializeBrowseParams(merged);
-        },
-        { replace }
-      );
+      const current = parseBrowseParams(latestParamsStrRef.current);
+      const merged = {
+        ...current,
+        ...patch,
+        page: resetPage ? 1 : (patch.page ?? current.page)
+      };
+      const serialized = serializeBrowseParams(merged);
+      latestParamsStrRef.current = serialized.toString();
+      setSearchParams(serialized, { replace });
     },
     [setSearchParams]
   );
