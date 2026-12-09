@@ -1,6 +1,6 @@
 # UniMart — M5–M6 Native Persistent Buyer-Seller Messaging Architecture
 
-This document specifies UniMart's native persistent buyer-seller messaging backend (**M5**) and React adaptive REST polling integration (**M6**), built on **Java 21 (`HttpServer`)**, **JDBC**, **MySQL 8.0 (`V006`)**, and server-managed **HttpOnly session + CSRF** architecture.
+This document specifies UniMart's native persistent buyer-seller messaging backend (**M5**) and React adaptive REST polling integration (**M6–M7**), built on **Java 21 (`HttpServer`)**, **JDBC**, **MySQL 8.0 (`V007`)**, and server-managed **HttpOnly session + CSRF** architecture.
 
 In ordinary Backend Mode, `ChatContext.jsx`, `ChatModal.jsx`, `FloatingChatButton.jsx`, `MeetupReviewModal.jsx`, and `chatMapper.js` connect directly to `/api/conversations*`, while Demo Mode (`--mode demo`) retains isolated local threads cleanly.
 
@@ -10,7 +10,7 @@ In ordinary Backend Mode, `ChatContext.jsx`, `ChatModal.jsx`, `FloatingChatButto
 
 Auditing `src/context/ChatContext.jsx`, `src/components/chat/ChatModal.jsx`, `src/components/chat/FloatingChatButton.jsx`, `src/components/Navbar.jsx`, `src/components/ListingCard.jsx`, `src/pages/ListingDetailsPage.jsx`, `src/pages/SavedPage.jsx`, `src/components/MeetupReviewModal.jsx`, and `src/lib/pendingAuthIntent.js`:
 
-| Requirement | Persistent Server Data (MySQL `V006`) | Browser-Only Presentation State (M6) |
+| Requirement | Persistent Server Data (MySQL `V007`) | Browser-Only Presentation State (M6) |
 |---|---|---|
 | Conversation ID | `conversations.id` (`BIGINT`) | `activeConversationId` |
 | Listing & Seller/Buyer IDs | `listing_id`, `buyer_id`, `seller_id` (`FK -> listings, users`) | Derived strictly from server response |
@@ -51,9 +51,9 @@ Preserves `V001` through `V005` untouched and adds three `InnoDB` / `utf8mb4` ta
   - `client_message_id VARCHAR(64) NOT NULL` (`UNIQUE KEY uq_messages_idempotency (conversation_id, sender_id, client_message_id)`)
   - `body VARCHAR(1000) NOT NULL` (`CHECK (CHAR_LENGTH(TRIM(body)) >= 1 AND CHAR_LENGTH(body) <= 1000)`)
   - `created_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)`
-- **`message_reactions`**:
-  - `PRIMARY KEY (message_id, user_id, emoji)`
-  - `emoji VARCHAR(16) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL` (`CHECK (emoji IN ('❤️', '👍', '😊', '👏', '🔥'))`) — uses `utf8mb4_bin` so supplementary-plane emojis remain strictly distinct in MySQL primary keys.
+- **`message_reactions` (`V006` + `V007`)**:
+  - `PRIMARY KEY (message_id, user_id)` (tightened in `V007__single_reaction_per_user.sql` after retaining each user's most recent reaction per message via `ROW_NUMBER() OVER (PARTITION BY message_id, user_id ORDER BY created_at DESC, emoji DESC)`), enforcing at most one reaction per user per message atomically.
+  - `emoji VARCHAR(16) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL` (`CHECK (emoji IN ('❤️', '👍', '😊', '👏', '🔥'))`) — uses `utf8mb4_bin` so supplementary-plane emojis remain strictly distinct.
 
 ---
 
@@ -213,7 +213,7 @@ All endpoints require verified active session cookies (`401`/`403` otherwise) an
    - Merges refreshed page-1 inbox summaries into loaded deeper pages by ID without truncating conversations >20 across live activity reordering.
 4. **Idempotency, Reactions, Read Receipts & Concurrency Refinement**:
    - Generates a stable `clientMessageId` (`cm_<uuid>`) per submission, displays honest `Pending` (`Sending...`) and `Failed` states, reuses the exact `clientMessageId` on `Retry` (reconciling `200 idempotentReplay` and surfacing `409 IDEMPOTENCY_CONFLICT`), and never invents a `Delivered` state.
-   - Uses explicit `"add"` / `"remove"` actions for message reactions so retries are retry-safe.
+   - Uses explicit `"set"` (add/replace via atomic `INSERT ... ON DUPLICATE KEY UPDATE`) and `"remove"` (scoped `DELETE ... AND emoji = ?`) actions serialized per message in `ChatContext.jsx`, with poll-start epoch guards preventing stale background polls from overwriting newly confirmed reactions, `.reaction-pick-btn.active` highlighting in `ChatModal.jsx` / `Chat.css`, and 1-click removal on `button.reaction-emoji-mine` badges.
    - Submits `POST /api/conversations/{id}/read` with explicit `lastReadSeq` computed strictly from incoming messages actually incorporated in `mappedMsgs` and visible to the user (never acknowledging un-fetched `serverLatestSeq` messages and never running on background inbox polls or hidden tabs).
    - `ConversationDao.findByIdForUpdate` uses `FOR UPDATE OF c` (MySQL 8.0) so `markAsRead` locks only the `conversations` row and eliminates lock-order inversion against `MessageDao.sendMessage` (`listings -> conversations`).
 5. **Entry Points & Safe Rendering**:

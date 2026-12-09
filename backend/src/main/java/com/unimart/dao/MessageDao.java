@@ -380,35 +380,33 @@ public class MessageDao {
           );
         }
 
-        boolean exists;
-        String checkSql = "SELECT 1 FROM message_reactions WHERE message_id = ? AND user_id = ? AND emoji = ? LIMIT 1";
-        try (PreparedStatement stmt = conn.prepareStatement(checkSql)) {
-          stmt.setLong(1, messageId);
-          stmt.setLong(2, actor.id());
-          stmt.setString(3, emoji);
-          try (ResultSet rs = stmt.executeQuery()) {
-            exists = rs.next();
+        if ("set".equals(action) || "add".equals(action)) {
+          upsertReactionRow(conn, messageId, actor.id(), emoji);
+        } else if ("remove".equals(action)) {
+          deleteReactionRow(conn, messageId, actor.id(), emoji);
+        } else {
+          // Lock the parent message row first so concurrent toggles never deadlock on missing reaction gap locks
+          try (PreparedStatement lockStmt = conn.prepareStatement("SELECT id FROM messages WHERE id = ? FOR UPDATE")) {
+            lockStmt.setLong(1, messageId);
+            try (ResultSet ignored = lockStmt.executeQuery()) {
+              // Parent lock acquired
+            }
           }
-        }
-
-        boolean shouldDelete = "remove".equals(action) || ("toggle".equals(action) && exists);
-        boolean shouldInsert = "add".equals(action) || ("toggle".equals(action) && !exists);
-
-        if (shouldDelete && exists) {
-          String delSql = "DELETE FROM message_reactions WHERE message_id = ? AND user_id = ? AND emoji = ?";
-          try (PreparedStatement stmt = conn.prepareStatement(delSql)) {
+          String existingEmoji = null;
+          String checkSql = "SELECT emoji FROM message_reactions WHERE message_id = ? AND user_id = ? LIMIT 1";
+          try (PreparedStatement stmt = conn.prepareStatement(checkSql)) {
             stmt.setLong(1, messageId);
             stmt.setLong(2, actor.id());
-            stmt.setString(3, emoji);
-            stmt.executeUpdate();
+            try (ResultSet rs = stmt.executeQuery()) {
+              if (rs.next()) {
+                existingEmoji = rs.getString("emoji");
+              }
+            }
           }
-        } else if (shouldInsert && !exists) {
-          String insSql = "INSERT IGNORE INTO message_reactions (message_id, user_id, emoji) VALUES (?, ?, ?)";
-          try (PreparedStatement stmt = conn.prepareStatement(insSql)) {
-            stmt.setLong(1, messageId);
-            stmt.setLong(2, actor.id());
-            stmt.setString(3, emoji);
-            stmt.executeUpdate();
+          if (emoji.equals(existingEmoji)) {
+            deleteReactionRow(conn, messageId, actor.id(), emoji);
+          } else {
+            upsertReactionRow(conn, messageId, actor.id(), emoji);
           }
         }
 
@@ -421,6 +419,34 @@ public class MessageDao {
       } finally {
         ConversationDao.restoreAutoCommit(conn, prevAuto);
       }
+    }
+  }
+
+  private static void upsertReactionRow(Connection conn, long messageId, long userId, String emoji)
+      throws SQLException {
+    String upsertSql = """
+        INSERT INTO message_reactions (message_id, user_id, emoji)
+        VALUES (?, ?, ?)
+        ON DUPLICATE KEY UPDATE
+          created_at = IF(emoji = VALUES(emoji), created_at, CURRENT_TIMESTAMP(3)),
+          emoji = VALUES(emoji)
+        """;
+    try (PreparedStatement stmt = conn.prepareStatement(upsertSql)) {
+      stmt.setLong(1, messageId);
+      stmt.setLong(2, userId);
+      stmt.setString(3, emoji);
+      stmt.executeUpdate();
+    }
+  }
+
+  private static void deleteReactionRow(Connection conn, long messageId, long userId, String emoji)
+      throws SQLException {
+    String delSql = "DELETE FROM message_reactions WHERE message_id = ? AND user_id = ? AND emoji = ?";
+    try (PreparedStatement stmt = conn.prepareStatement(delSql)) {
+      stmt.setLong(1, messageId);
+      stmt.setLong(2, userId);
+      stmt.setString(3, emoji);
+      stmt.executeUpdate();
     }
   }
 
@@ -480,7 +506,7 @@ public class MessageDao {
         SELECT message_id, user_id, emoji
         FROM message_reactions
         WHERE message_id IN (%s)
-        ORDER BY message_id ASC, created_at ASC
+        ORDER BY message_id ASC, created_at ASC, user_id ASC
         """.formatted(placeholders);
 
     Map<Long, Set<String>> allEmojisByMsg = new LinkedHashMap<>();

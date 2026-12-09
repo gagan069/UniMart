@@ -130,14 +130,14 @@ npm run preview
 - **Optional Environment Variable**: `VITE_GOOGLE_CLIENT_ID` paired with backend `GOOGLE_CLIENT_ID` enables Google Identity SSO on `/login`; when absent in Backend Mode, `/api/auth/config` reports Google sign-in disabled (`501 GOOGLE_AUTH_UNCONFIGURED`) while local credential login remains active.
 
 - **Backend & Persistence**:
-  - **Backend & Persistence (`backend/`, `database/`) — M2 – M7**: JDK 21-targeted `com.sun.net.httpserver.HttpServer` + Maven Wrapper + MySQL Connector/J 8.4.0 providing `GET /api/health`, `GET /api/ready`, genuine M3 authentication (`/api/auth/*`), M4 marketplace/moderation/wishlist/notifications (`/api/listings/*`, `/api/admin/*`, `/api/wishlist/*`, `/api/notifications/*`), M5–M7 native persistent buyer-seller messaging (`/api/conversations*`) with adaptive REST polling in `ChatContext.jsx` / `chatHelpers.js` / `ChatModal.jsx` / `chatMapper.js`, versioned SQL migrations (`V001`–`V006`), local admin provisioning CLI (`AdminProvisionCli`), and Vite `/api` proxying (`vite.config.js`).
+  - **Backend & Persistence (`backend/`, `database/`) — M2 – M7**: JDK 21-targeted `com.sun.net.httpserver.HttpServer` + Maven Wrapper + MySQL Connector/J 8.4.0 providing `GET /api/health`, `GET /api/ready`, genuine M3 authentication (`/api/auth/*`), M4 marketplace/moderation/wishlist/notifications (`/api/listings/*`, `/api/admin/*`, `/api/wishlist/*`, `/api/notifications/*`), M5–M7 native persistent buyer-seller messaging (`/api/conversations*`) with adaptive REST polling in `ChatContext.jsx` / `chatHelpers.js` / `ChatModal.jsx` / `chatMapper.js`, versioned SQL migrations (`V001`–`V007`), local admin provisioning CLI (`AdminProvisionCli`), and Vite `/api` proxying (`vite.config.js`).
 
 ---
 
 ## Java Backend & Persistence Foundation (M2 – M7)
 
 - **Prerequisites**: JDK 21+ (verified with JDK `26.0.1` targeting `--release 21`), MySQL Server `8.0+`, Node.js `20+`.
-- **Database Setup & Migrations**: See [database/README.md](database/README.md) (`V001` through `V006`).
+- **Database Setup & Migrations**: See [database/README.md](database/README.md) (`V001` through `V007`).
 - **Backend, Auth, Marketplace & Messaging Architecture**: See [backend/README.md](backend/README.md), [docs/AUTHENTICATION_ARCHITECTURE.md](docs/AUTHENTICATION_ARCHITECTURE.md), [docs/MARKETPLACE_ARCHITECTURE.md](docs/MARKETPLACE_ARCHITECTURE.md), and [docs/MESSAGING_ARCHITECTURE.md](docs/MESSAGING_ARCHITECTURE.md).
 - **Configuration**: Copy [backend/.env.example](backend/.env.example) to gitignored `backend/.env` or export `APP_HOST`, `APP_PORT`, `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD`, optional `SMTP_*` and `GOOGLE_CLIENT_ID`.
 - **One-Step Windows Launcher**:

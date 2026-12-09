@@ -38,11 +38,11 @@ SHOW TABLES FROM unimart;
 
 ---
 
-## 3. Apply Migrations (`V001` through `V006`)
+## 3. Apply Migrations (`V001` through `V007`)
 
 Because `unimart_app` is restricted to DML privileges (`SELECT, INSERT, UPDATE, DELETE`), schema migrations (`CREATE TABLE`, `ALTER TABLE`) are applied using a privileged schema administrator account (e.g., `root` interactively).
 
-### Fresh Databases (`V001` -> `V002` -> `V003` -> `V004` -> `V005` -> `V006`)
+### Fresh Databases (`V001` -> `V002` -> `V003` -> `V004` -> `V005` -> `V006` -> `V007`)
 ```powershell
 Get-Content database/migrations/V001__foundation.sql | mysql -h 127.0.0.1 -P 3306 -u root -p unimart
 Get-Content database/migrations/V002__authentication.sql | mysql -h 127.0.0.1 -P 3306 -u root -p unimart
@@ -50,6 +50,7 @@ Get-Content database/migrations/V003__marketplace_foundation.sql | mysql -h 127.
 Get-Content database/migrations/V004__moderation.sql | mysql -h 127.0.0.1 -P 3306 -u root -p unimart
 Get-Content database/migrations/V005__wishlist.sql | mysql -h 127.0.0.1 -P 3306 -u root -p unimart
 Get-Content database/migrations/V006__messaging.sql | mysql -h 127.0.0.1 -P 3306 -u root -p unimart
+Get-Content database/migrations/V007__single_reaction_per_user.sql | mysql -h 127.0.0.1 -P 3306 -u root -p unimart
 
 Get-Content database/migrations/V001__foundation.sql | mysql -h 127.0.0.1 -P 3306 -u root -p unimart_test
 Get-Content database/migrations/V002__authentication.sql | mysql -h 127.0.0.1 -P 3306 -u root -p unimart_test
@@ -57,19 +58,20 @@ Get-Content database/migrations/V003__marketplace_foundation.sql | mysql -h 127.
 Get-Content database/migrations/V004__moderation.sql | mysql -h 127.0.0.1 -P 3306 -u root -p unimart_test
 Get-Content database/migrations/V005__wishlist.sql | mysql -h 127.0.0.1 -P 3306 -u root -p unimart_test
 Get-Content database/migrations/V006__messaging.sql | mysql -h 127.0.0.1 -P 3306 -u root -p unimart_test
+Get-Content database/migrations/V007__single_reaction_per_user.sql | mysql -h 127.0.0.1 -P 3306 -u root -p unimart_test
 ```
 
-### Existing `V005` Databases Upgrading to `V006`
-If `V001`–`V005` are already applied, preserve existing data and apply **only** [V006__messaging.sql](migrations/V006__messaging.sql) using UTF-8 input redirection (avoiding PowerShell 5.1 pipe encoding issues with emoji literals):
+### Existing `V006` Databases Upgrading to `V007`
+If `V001`–`V006` are already applied, preserve existing data and apply **only** [V007__single_reaction_per_user.sql](migrations/V007__single_reaction_per_user.sql) using UTF-8 input redirection (avoiding PowerShell 5.1 pipe encoding issues with emoji literals):
 
 ```cmd
-mysql -h 127.0.0.1 -P 3306 -u root -p --default-character-set=utf8mb4 unimart < database\migrations\V006__messaging.sql
-mysql -h 127.0.0.1 -P 3306 -u root -p --default-character-set=utf8mb4 unimart_test < database\migrations\V006__messaging.sql
+mysql -h 127.0.0.1 -P 3306 -u root -p --default-character-set=utf8mb4 unimart < database\migrations\V007__single_reaction_per_user.sql
+mysql -h 127.0.0.1 -P 3306 -u root -p --default-character-set=utf8mb4 unimart_test < database\migrations\V007__single_reaction_per_user.sql
 ```
 
 ---
 
-## 4. Schema Design Overview (`V001`–`V006`)
+## 4. Schema Design Overview (`V001`–`V007`)
 
 - **`users` (`V001`)**: `BIGINT AUTO_INCREMENT PRIMARY KEY`, normalized unique `email` (`@chitkara.edu.in`), unique `student_id`, salted PBKDF2-HMAC-SHA256 `password_hash`, authoritative `role ENUM('student','admin')`, `account_status ENUM('active','suspended')`, and `email_verified_at`.
 - **`sessions` (`V002`)**: Opaque server-side sessions (`token_hash CHAR(64) UNIQUE`, never raw session cookies), foreign key `user_id -> users(id) ON DELETE CASCADE`, `remember_me` flag, `expires_at`, `revoked_at`, and lookup index `(user_id, revoked_at, expires_at)`.
@@ -79,8 +81,8 @@ mysql -h 127.0.0.1 -P 3306 -u root -p --default-character-set=utf8mb4 unimart_te
 - **`listing_pending_edits` & `listing_pending_edit_photos` (`V004`)**: Normalized non-price proposed edits (`title`, `description`, `category_id`, `subcategory_id`, `item_condition`, `meetup_spot`, `has_notes`) with integer `proposal_version`, virtual-column active uniqueness constraint (`uq_pending_edits_active_listing`), and private `pending/` staged photo references (`existingPhotoId` reuse + new private uploads).
 - **`notifications` (`V004`)**: Persistent seller moderation notifications (`listing_approved`, `listing_rejected`, `pending_edit_approved`, `pending_edit_rejected`, `listing_removed`) written atomically inside moderation transactions.
 - **`wishlist` (`V005`)**: Account-scoped saved items (`PRIMARY KEY (user_id, listing_id)`, foreign keys `user_id -> users(id) ON DELETE CASCADE`, `listing_id -> listings(id) ON DELETE CASCADE`, ordered index `(user_id, created_at, listing_id)`).
-- **`conversations`, `messages`, `message_reactions` (`V006`)**: Native buyer-seller messaging tables (`UNIQUE (listing_id, buyer_id, seller_id)`, `CHECK (buyer_id <> seller_id)`, monotonic per-conversation `conversation_seq` with `UNIQUE (conversation_id, conversation_seq)`, idempotent `UNIQUE (conversation_id, sender_id, client_message_id)`, participant read cursors & unread counts, and `utf8mb4_bin` emoji reactions).
-- **`schema_migrations`**: Explicit version tracking checked by `GET /api/ready` (`version = 'V006'`).
+- **`conversations`, `messages`, `message_reactions` (`V006` + `V007`)**: Native buyer-seller messaging tables (`UNIQUE (listing_id, buyer_id, seller_id)`, `CHECK (buyer_id <> seller_id)`, monotonic per-conversation `conversation_seq` with `UNIQUE (conversation_id, conversation_seq)`, idempotent `UNIQUE (conversation_id, sender_id, client_message_id)`, participant read cursors & unread counts, and `utf8mb4_bin` emoji reactions enforcing `PRIMARY KEY (message_id, user_id)` in `V007`).
+- **`schema_migrations`**: Explicit version tracking checked by `GET /api/ready` (`version = 'V007'`).
 
 ---
 

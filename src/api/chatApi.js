@@ -187,7 +187,11 @@ export const chatApi = {
     return apiRequest('/api/conversations/unread-count', { signal });
   },
 
-  async toggleReaction(conversationId, messageId, emoji, { action = 'toggle', signal } = {}) {
+  /**
+   * Persist at most one reaction per user per message using idempotent 'set' / 'remove'
+   * actions (or 'toggle' for direct API callers).
+   */
+  async toggleReaction(conversationId, messageId, emoji, { action = 'set', signal } = {}) {
     return apiRequest(
       `/api/conversations/${encodeURIComponent(String(conversationId))}/messages/${encodeURIComponent(String(messageId))}/reactions`,
       {

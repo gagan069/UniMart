@@ -54,10 +54,10 @@ async function startIsolatedJavaServer(apiPort = 8092, testDbName = 'unimart_tes
   const readyRes = await fetch(`http://127.0.0.1:${apiPort}/api/ready`);
   if (!readyRes.ok) {
     const body = await readyRes.text();
-    throw new Error(`Expected /api/ready 200 (V006 schema) on ${testDbName}, got ${readyRes.status}: ${body}`);
+    throw new Error(`Expected /api/ready 200 (V007 schema) on ${testDbName}, got ${readyRes.status}: ${body}`);
   }
   const readyJson = await readyRes.json();
-  assert.equal(readyJson.schemaVersion, 'V006', `Expected V006 migration, got ${JSON.stringify(readyJson)}`);
+  assert.equal(readyJson.schemaVersion, 'V007', `Expected V007 migration, got ${JSON.stringify(readyJson)}`);
   return proc;
 }
 
@@ -452,7 +452,7 @@ async function runSuite() {
     ));
     pass('Persistence', 'Genuine conversation & messages persist cleanly across full page reload', persistedAfterReload);
 
-    // 4. Reactions across independent users WITHOUT requiring a new message (Section 16 & 24)
+    // 4. Single reaction per user per message: add -> highlight -> replace -> multi-user -> badge/picker remove -> rapid/failure/stale poll -> reload
     await seller.evalExpr(`Array.from(document.querySelectorAll('.unimart-chat-airbnb-bubble')).find(b => b.textContent?.includes('Ananya'))?.click()`);
     await seller.waitForCondition(`Boolean(document.querySelector('.unimart-chat-reaction-picker'))`, 4000);
     await seller.evalExpr(`Array.from(document.querySelectorAll('.unimart-chat-reaction-picker button')).find(b => b.textContent?.includes('❤️'))?.click()`);
@@ -466,17 +466,105 @@ async function runSuite() {
     ));
     pass('Reactions', 'Seller reaction on existing message propagates to Buyer without sending new message', sellerReactionShown && buyerObservedReaction);
 
-    // Reload Buyer -> verify reaction persisted in MySQL
+    // Picker highlights Seller's currently selected ❤️ and selecting 👍 atomically replaces ❤️ -> 👍
+    await seller.evalExpr(`Array.from(document.querySelectorAll('.unimart-chat-airbnb-bubble')).find(b => b.textContent?.includes('Ananya'))?.click()`);
+    await seller.waitForCondition(`Boolean(document.querySelector('.unimart-chat-reaction-picker'))`, 4000);
+    const pickerHighlightedHeart = await seller.evalExpr(`(() => {
+      const activeBtns = Array.from(document.querySelectorAll('.unimart-chat-reaction-picker button.reaction-pick-btn.active'));
+      return activeBtns.length === 1 && activeBtns[0].textContent?.trim() === '❤️' && activeBtns[0].getAttribute('aria-pressed') === 'true';
+    })()`);
+    await seller.evalExpr(`Array.from(document.querySelectorAll('.unimart-chat-reaction-picker button')).find(b => b.textContent?.includes('👍'))?.click()`);
+    const sellerReplacedWithThumbs = Boolean(await seller.waitForCondition(
+      `Array.from(document.querySelectorAll('.unimart-chat-reaction-badge-pill')).some(el => el.textContent?.includes('👍') && !el.textContent?.includes('❤️'))`,
+      5000
+    ));
+    const buyerObservedReplacement = Boolean(await buyer.waitForCondition(
+      `Array.from(document.querySelectorAll('.unimart-chat-reaction-badge-pill')).some(el => el.textContent?.includes('👍') && !el.textContent?.includes('❤️'))`,
+      9000
+    ));
+    pass('Reactions', 'Selecting a different reaction highlights active emoji and replaces previous reaction for both users',
+      pickerHighlightedHeart && sellerReplacedWithThumbs && buyerObservedReplacement);
+
+    // Buyer reacts independently with 🔥 -> both 👍 and 🔥 coexist -> clicking Buyer's badge removes ONLY 🔥
+    await buyer.evalExpr(`Array.from(document.querySelectorAll('.unimart-chat-airbnb-bubble')).find(b => b.textContent?.includes('Ananya'))?.click()`);
+    await buyer.waitForCondition(`Boolean(document.querySelector('.unimart-chat-reaction-picker'))`, 4000);
+    await buyer.evalExpr(`Array.from(document.querySelectorAll('.unimart-chat-reaction-picker button')).find(b => b.textContent?.includes('🔥'))?.click()`);
+    const bothParticipantsVisible = Boolean(await buyer.waitForCondition(
+      `Array.from(document.querySelectorAll('.unimart-chat-reaction-badge-pill')).some(el => el.textContent?.includes('👍') && el.textContent?.includes('🔥'))`,
+      5000
+    ));
+    const buyerBadgeClickable = Boolean(await buyer.waitForCondition(
+      `Boolean(document.querySelector('button.reaction-emoji-mine')) && document.querySelector('button.reaction-emoji-mine')?.textContent?.includes('🔥')`,
+      4000
+    ));
+    await buyer.evalExpr(`document.querySelector('button.reaction-emoji-mine')?.click()`);
+    const buyerBadgeRemovedOk = Boolean(await buyer.waitForCondition(
+      `Array.from(document.querySelectorAll('.unimart-chat-reaction-badge-pill')).some(el => el.textContent?.includes('👍') && !el.textContent?.includes('🔥'))`,
+      5000
+    ));
+    const sellerObservedRemoval = Boolean(await seller.waitForCondition(
+      `Array.from(document.querySelectorAll('.unimart-chat-reaction-badge-pill')).some(el => el.textContent?.includes('👍') && !el.textContent?.includes('🔥'))`,
+      9000
+    ));
+    // Seller also verifies removing own active reaction by re-selecting 👍 in picker, then adds 😊 -> 👍 rapidly
+    await seller.evalExpr(`Array.from(document.querySelectorAll('.unimart-chat-airbnb-bubble')).find(b => b.textContent?.includes('Ananya'))?.click()`);
+    await seller.waitForCondition(`Boolean(document.querySelector('.unimart-chat-reaction-picker'))`, 4000);
+    await seller.evalExpr(`Array.from(document.querySelectorAll('.unimart-chat-reaction-picker button')).find(b => b.textContent?.includes('👍'))?.click()`);
+    const removedViaPicker = Boolean(await seller.waitForCondition(
+      `document.querySelectorAll('.unimart-chat-reaction-badge-pill').length === 0`,
+      5000
+    ));
+    // Re-add 👍 rapidly (😊 then 👍) to verify serialized order preserves 👍 cleanly
+    await seller.evalExpr(`Array.from(document.querySelectorAll('.unimart-chat-airbnb-bubble')).find(b => b.textContent?.includes('Ananya'))?.click()`);
+    await seller.waitForCondition(`Boolean(document.querySelector('.unimart-chat-reaction-picker'))`, 4000);
+    await seller.evalExpr(`Array.from(document.querySelectorAll('.unimart-chat-reaction-picker button')).find(b => b.textContent?.includes('😊'))?.click()`);
+    await seller.evalExpr(`Array.from(document.querySelectorAll('.unimart-chat-airbnb-bubble')).find(b => b.textContent?.includes('Ananya'))?.click()`);
+    await seller.waitForCondition(`Boolean(document.querySelector('.unimart-chat-reaction-picker'))`, 4000);
+    await seller.evalExpr(`Array.from(document.querySelectorAll('.unimart-chat-reaction-picker button')).find(b => b.textContent?.includes('👍'))?.click()`);
+    const rapidFinalOk = Boolean(await seller.waitForCondition(
+      `Array.from(document.querySelectorAll('.unimart-chat-reaction-badge-pill')).some(el => el.textContent?.includes('👍') && !el.textContent?.includes('😊'))`,
+      6000
+    ));
+    pass('Reactions', 'Independent reactions, badge removal, picker toggle-off, and rapid sequential picks converge accurately',
+      bothParticipantsVisible && buyerBadgeClickable && buyerBadgeRemovedOk && sellerObservedRemoval && removedViaPicker && rapidFinalOk);
+
+    // Failed reaction request must not leave misleading reaction state on Buyer
+    await buyer.send('Fetch.enable', {
+      patterns: [{ urlPattern: '*/api/conversations/*/messages/*/reactions', requestStage: 'Request' }]
+    });
+    const failReactOnce = async (ev) => {
+      const msg = JSON.parse(ev.data);
+      if (msg.method !== 'Fetch.requestPaused') return;
+      await buyer.send('Fetch.fulfillRequest', {
+        requestId: msg.params.requestId,
+        responseCode: 503,
+        responseHeaders: [{ name: 'Content-Type', value: 'application/json' }],
+        body: Buffer.from(JSON.stringify({ message: 'Simulated reaction failure' })).toString('base64')
+      }).catch(() => {});
+    };
+    buyer.ws.addEventListener('message', failReactOnce);
+    await buyer.evalExpr(`Array.from(document.querySelectorAll('.unimart-chat-airbnb-bubble')).find(b => b.textContent?.includes('Ananya'))?.click()`);
+    await buyer.waitForCondition(`Boolean(document.querySelector('.unimart-chat-reaction-picker'))`, 4000);
+    await buyer.evalExpr(`Array.from(document.querySelectorAll('.unimart-chat-reaction-picker button')).find(b => b.textContent?.includes('👏'))?.click()`);
+    await wait(500);
+    const noFakeReactionOnFail = await buyer.evalExpr(
+      `!Array.from(document.querySelectorAll('.unimart-chat-reaction-badge-pill')).some(el => el.textContent?.includes('👏'))`
+    );
+    buyer.ws.removeEventListener('message', failReactOnce);
+    await buyer.send('Fetch.disable');
+    pass('Reactions', 'Failed reaction request leaves no misleading phantom reaction state', noFakeReactionOnFail);
+
+    // Reload Buyer -> verify single persisted 👍 reaction survived in MySQL across full reload
     await buyer.navigate(`${baseUrl}/`, 200);
     await buyer.waitForAuthSettled(8000);
     await buyer.evalExpr(`document.querySelector('.unimart-chat-floating-btn')?.click()`);
     await buyer.waitForCondition(`Boolean(document.querySelector('.unimart-chat-sidebar-item'))`, 6000);
     await buyer.evalExpr(`document.querySelector('.unimart-chat-sidebar-item')?.click()`);
     const reactionPersistedAfterReload = Boolean(await buyer.waitForCondition(
-      `Array.from(document.querySelectorAll('.unimart-chat-reaction-badge-pill')).some(el => el.textContent?.includes('❤️'))`,
+      `Array.from(document.querySelectorAll('.unimart-chat-reaction-badge-pill')).some(el => el.textContent?.includes('👍') && !el.textContent?.includes('❤️'))`,
       6000
     ));
-    pass('Reactions', 'Persistent reaction survives reload', reactionPersistedAfterReload);
+    pass('Reactions', 'Single persistent reaction survives reload', reactionPersistedAfterReload);
 
     // 5. Controlled post-commit network failure & Idempotent Retry regression (Section 37)
     // Intercept POST /messages: forward body to real backend directly via Node fetch so DB commits,

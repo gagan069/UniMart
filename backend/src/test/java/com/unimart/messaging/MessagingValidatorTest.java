@@ -62,6 +62,7 @@ class MessagingValidatorTest {
     assertThrows(ApiException.class, () -> MessagingValidator.validateReactionEmoji("🤡"));
 
     assertEquals("toggle", MessagingValidator.validateReactionAction(null));
+    assertEquals("set", MessagingValidator.validateReactionAction("SET"));
     assertEquals("add", MessagingValidator.validateReactionAction("ADD"));
     assertEquals("remove", MessagingValidator.validateReactionAction("remove"));
     assertThrows(ApiException.class, () -> MessagingValidator.validateReactionAction("replace"));

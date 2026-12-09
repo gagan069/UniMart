@@ -10,15 +10,18 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.TreeMap;
 
 /**
  * Lightweight JDBC connection provider and schema readiness verifier.
  * Uses straightforward connection-per-operation semantics; never shares a global Connection across threads.
  */
 public class DatabaseManager {
-  public static final String EXPECTED_SCHEMA_VERSION = "V006";
+  public static final String EXPECTED_SCHEMA_VERSION = "V007";
   private static final List<String> REQUIRED_USERS_COLUMNS = List.of(
       "id",
       "name",
@@ -242,8 +245,12 @@ public class DatabaseManager {
         return DatabaseReadiness.unavailable("Required wishlist migration V005 is missing");
       }
 
+      if (!hasExpectedMigration(conn, "V006")) {
+        return DatabaseReadiness.unavailable("Required messaging migration V006 is missing");
+      }
+
       if (!hasExpectedMigration(conn, EXPECTED_SCHEMA_VERSION)) {
-        return DatabaseReadiness.unavailable("Required messaging migration " + EXPECTED_SCHEMA_VERSION + " is missing");
+        return DatabaseReadiness.unavailable("Required reaction constraint migration " + EXPECTED_SCHEMA_VERSION + " is missing");
       }
 
       if (!hasRequiredTableColumns(conn, "users", REQUIRED_USERS_COLUMNS)) {
@@ -294,6 +301,10 @@ public class DatabaseManager {
         return DatabaseReadiness.unavailable("Required message_reactions table columns are missing");
       }
 
+      if (!hasExpectedPrimaryKey(conn, "message_reactions", List.of("message_id", "user_id"))) {
+        return DatabaseReadiness.unavailable("message_reactions primary key does not enforce single reaction per user");
+      }
+
       return DatabaseReadiness.connected(EXPECTED_SCHEMA_VERSION);
     } catch (SQLException ex) {
       System.err.println("[DB] Readiness check failed (" + safeJdbcTarget() + "): SQLState=" + ex.getSQLState());
@@ -341,5 +352,20 @@ public class DatabaseManager {
       }
     }
     return true;
+  }
+
+  private boolean hasExpectedPrimaryKey(Connection conn, String tableName, List<String> expectedColumns) throws SQLException {
+    DatabaseMetaData meta = conn.getMetaData();
+    Map<Short, String> pkCols = new TreeMap<>();
+    try (ResultSet rs = meta.getPrimaryKeys(conn.getCatalog(), null, tableName)) {
+      while (rs.next()) {
+        String colName = rs.getString("COLUMN_NAME");
+        short seq = rs.getShort("KEY_SEQ");
+        if (colName != null) {
+          pkCols.put(seq, colName.toLowerCase(Locale.ROOT));
+        }
+      }
+    }
+    return List.copyOf(pkCols.values()).equals(expectedColumns);
   }
 }

@@ -110,6 +110,11 @@ export function ChatProvider({ children }) {
   const isPollingTickRunningRef = useRef(false);
   const activePollCounterRef = useRef(0);
   const reactionOlderCursorRef = useRef(new Map());
+  const reactionChainByMsgRef = useRef(new Map());
+  const reactionMutationSeqRef = useRef(new Map());
+  const desiredReactionByMsgRef = useRef(new Map());
+  const confirmedReactionEpochByMsgRef = useRef(new Map());
+  const reactionEpochCounterRef = useRef(0);
   const lastAckedReadSeqRef = useRef(new Map());
   const isNearBottomRef = useRef(true);
 
@@ -199,6 +204,10 @@ export function ChatProvider({ children }) {
     pollCycleIdRef.current += 1;
     inFlightOpenByListingRef.current.clear();
     reactionOlderCursorRef.current.clear();
+    reactionChainByMsgRef.current.clear();
+    reactionMutationSeqRef.current.clear();
+    desiredReactionByMsgRef.current.clear();
+    confirmedReactionEpochByMsgRef.current.clear();
     lastAckedReadSeqRef.current.clear();
     pollFailuresRef.current = 0;
     activePollCounterRef.current = 0;
@@ -631,6 +640,8 @@ export function ChatProvider({ children }) {
         return;
       }
 
+      const pollStartReactionEpochs = new Map(confirmedReactionEpochByMsgRef.current);
+
       let latestOtherReadSeq = 0;
       const convRes = await chatApi.getConversation(cid, { signal });
       if (!isCurrentScope(epoch, expectedKey)) return;
@@ -742,7 +753,12 @@ export function ChatProvider({ children }) {
       if (combinedIncoming.length > 0 || latestOtherReadSeq > 0) {
         setMessagesByConvId((prev) => {
           const curr = prev[cid] || createInitialThreadState();
-          const merged = mergeBackendMessages(curr.items, combinedIncoming, latestOtherReadSeq);
+          const merged = mergeBackendMessages(curr.items, combinedIncoming, latestOtherReadSeq, {
+            preserveReactionForMessage: (msgId) => {
+              const msgKey = `${cid}:${msgId}`;
+              return (confirmedReactionEpochByMsgRef.current.get(msgKey) || 0) > (pollStartReactionEpochs.get(msgKey) || 0);
+            }
+          });
           const nextContiguous = computeContiguousSeq(merged, curr.contiguousSeq);
           return {
             ...prev,
@@ -1580,10 +1596,15 @@ export function ChatProvider({ children }) {
                 ...c,
                 messages: c.messages.map((m) => {
                   if (m.id === messageId) {
-                    const current = m.reactions || [];
+                    const current = Array.isArray(m.myReactions) ? m.myReactions : (m.reactions || []);
                     const hasEmoji = current.includes(emoji);
-                    const next = hasEmoji ? current.filter((e) => e !== emoji) : [...current, emoji];
-                    return { ...m, reactions: next };
+                    const next = hasEmoji ? [] : [emoji];
+                    return {
+                      ...m,
+                      reactions: next,
+                      myReactions: next,
+                      reactionCounts: next.length > 0 ? { [emoji]: 1 } : {}
+                    };
                   }
                   return m;
                 })
@@ -1601,37 +1622,70 @@ export function ChatProvider({ children }) {
       const epoch = accountEpochRef.current;
       const expectedKey = activeAcctKeyRef.current;
       const viewerId = userRef.current?.id;
+      const key = `${cid}:${mid}`;
 
       const msg = (messagesByConvIdRef.current[cid]?.items || []).find((m) => m.id === mid);
       if (!msg) return;
 
-      const alreadyReacted = Array.isArray(msg.myReactions) && msg.myReactions.includes(emoji);
-      const action = alreadyReacted ? 'remove' : 'add';
+      const baseSelected = desiredReactionByMsgRef.current.has(key)
+        ? desiredReactionByMsgRef.current.get(key)
+        : (Array.isArray(msg.myReactions) && msg.myReactions[0]) || null;
 
-      try {
-        const res = await chatApi.toggleReaction(cid, mid, emoji, { action });
-        if (!isCurrentScope(epoch, expectedKey)) return;
-        if (res?.message) {
-          const conv = conversationsRef.current.find((c) => c.id === cid);
-          const mapped = mapBackendMessage(
-            res.message,
-            viewerId,
-            conv?.otherParticipantLastReadSeq ?? 0
-          );
-          setMessagesByConvId((prev) => {
-            const curr = prev[cid] || createInitialThreadState();
-            return {
-              ...prev,
-              [cid]: {
-                ...curr,
-                items: mergeBackendMessages(curr.items, [mapped], conv?.otherParticipantLastReadSeq ?? 0)
-              }
-            };
-          });
-        }
-      } catch (err) {
-        handleApiErrorSideEffects(err, epoch, expectedKey, { silent: false });
-      }
+      const isRemovingSame = baseSelected === emoji;
+      const action = isRemovingSame ? 'remove' : 'set';
+      const nextDesired = isRemovingSame ? null : emoji;
+
+      const nextSeq = (reactionMutationSeqRef.current.get(key) || 0) + 1;
+      reactionMutationSeqRef.current.set(key, nextSeq);
+      desiredReactionByMsgRef.current.set(key, nextDesired);
+
+      const prevChain = reactionChainByMsgRef.current.get(key) || Promise.resolve();
+      const nextChain = prevChain
+        .catch(() => {})
+        .then(async () => {
+          if (!isCurrentScope(epoch, expectedKey)) return;
+          try {
+            const res = await chatApi.toggleReaction(cid, mid, emoji, { action });
+            if (!isCurrentScope(epoch, expectedKey)) return;
+            const isLatest = reactionMutationSeqRef.current.get(key) === nextSeq;
+            if (isLatest) {
+              desiredReactionByMsgRef.current.delete(key);
+            }
+            if (res?.message && isLatest) {
+              reactionEpochCounterRef.current += 1;
+              confirmedReactionEpochByMsgRef.current.set(key, reactionEpochCounterRef.current);
+              const conv = conversationsRef.current.find((c) => c.id === cid);
+              const mapped = mapBackendMessage(
+                res.message,
+                viewerId,
+                conv?.otherParticipantLastReadSeq ?? 0
+              );
+              setMessagesByConvId((prev) => {
+                const curr = prev[cid] || createInitialThreadState();
+                return {
+                  ...prev,
+                  [cid]: {
+                    ...curr,
+                    items: mergeBackendMessages(curr.items, [mapped], conv?.otherParticipantLastReadSeq ?? 0)
+                  }
+                };
+              });
+            }
+          } catch (err) {
+            if (!isCurrentScope(epoch, expectedKey)) return;
+            if (reactionMutationSeqRef.current.get(key) === nextSeq) {
+              desiredReactionByMsgRef.current.delete(key);
+            }
+            handleApiErrorSideEffects(err, epoch, expectedKey, { silent: false });
+          } finally {
+            if (reactionChainByMsgRef.current.get(key) === nextChain) {
+              reactionChainByMsgRef.current.delete(key);
+            }
+          }
+        });
+
+      reactionChainByMsgRef.current.set(key, nextChain);
+      return nextChain;
     },
     [activeConversation?.id, handleApiErrorSideEffects, isCurrentScope, setDemoConversations]
   );

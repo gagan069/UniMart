@@ -1,6 +1,6 @@
 # UniMart M7.1–M7.2 Evaluation Readiness & Technical Architecture Inventory
 
-This document serves as the verified baseline architecture inventory, configuration reference, deployment readiness review, and evaluation runbook for UniMart (`V006`, React 19 + Java 21 `HttpServer` + MySQL 8.0).
+This document serves as the verified baseline architecture inventory, configuration reference, deployment readiness review, and evaluation runbook for UniMart (`V007`, React 19 + Java 21 `HttpServer` + MySQL 8.0).
 
 ---
 
@@ -32,8 +32,8 @@ This document serves as the verified baseline architecture inventory, configurat
 - **HTTP Handlers (`com.unimart.http`)**: `HealthHandlers.java`, `AuthHandlers.java`, `ListingHandlers.java`, `AdminModerationHandlers.java`, `NotificationHandlers.java`, `WishlistHandlers.java`, `MessagingHandlers.java`.
 - **DAOs & DB (`com.unimart.dao`, `com.unimart.db`)**: `DatabaseManager.java`, `DatabaseReadiness.java`, `UserDao.java`, `SessionDao.java`, `ChallengeDao.java`, `ListingDao.java`, `ModerationDao.java`, `NotificationDao.java`, `WishlistDao.java`, `ConversationDao.java`, `MessageDao.java`.
 
-### MySQL `V006` Schema Summary (`13` Tables)
-`users` (`V001`), `schema_migrations` (`V001`), `sessions` (`V002`), `auth_challenges` (`V002`), `listings` (`V003` + `V004`), `listing_photos` (`V003`), `listing_pending_edits` (`V004`), `listing_pending_edit_photos` (`V004`), `notifications` (`V004`), `wishlist` (`V005`), `conversations` (`V006`), `messages` (`V006`), `message_reactions` (`V006`).
+### MySQL `V007` Schema Summary (`13` Tables)
+`users` (`V001`), `schema_migrations` (`V001`), `sessions` (`V002`), `auth_challenges` (`V002`), `listings` (`V003` + `V004`), `listing_photos` (`V003`), `listing_pending_edits` (`V004`), `listing_pending_edit_photos` (`V004`), `notifications` (`V004`), `wishlist` (`V005`), `conversations` (`V006`), `messages` (`V006`), `message_reactions` (`V006` + `V007` enforcing `PRIMARY KEY (message_id, user_id)`).
 All runtime DB connections run under the least-privilege `unimart_app` account holding strictly DML privileges (`SELECT, INSERT, UPDATE, DELETE` — zero DDL privileges).
 
 ---

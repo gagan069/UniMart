@@ -44,7 +44,7 @@ async function startIsolatedJavaServer(apiPort = 8093, testDbName = 'unimart_tes
   });
   const readyRes = await fetch(`http://127.0.0.1:${apiPort}/api/ready`);
   const readyJson = await readyRes.json();
-  assert.equal(readyJson.schemaVersion, 'V006');
+  assert.equal(readyJson.schemaVersion, 'V007');
   return proc;
 }
 

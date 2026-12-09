@@ -1050,6 +1050,40 @@
   color: #94a3b8;
 }
 
+.reaction-emoji {
+  display: inline-flex;
+  align-items: center;
+  border: none;
+  background: transparent;
+  padding: 1px 4px;
+  border-radius: 9999px;
+  font-size: inherit;
+  line-height: 1.25;
+  color: inherit;
+}
+
+button.reaction-emoji-mine {
+  cursor: pointer;
+  background: rgba(112, 24, 44, 0.12);
+  color: #70182c;
+  font-weight: 700;
+  transition: background 0.15s ease, transform 0.15s ease;
+}
+
+button.reaction-emoji-mine:hover {
+  background: rgba(112, 24, 44, 0.22);
+  transform: scale(1.06);
+}
+
+[data-theme='dark'] button.reaction-emoji-mine {
+  background: rgba(244, 143, 177, 0.18);
+  color: #f8bbd0;
+}
+
+[data-theme='dark'] button.reaction-emoji-mine:hover {
+  background: rgba(244, 143, 177, 0.28);
+}
+
 .unimart-chat-reaction-picker {
   display: flex;
   gap: 6px;
@@ -1074,14 +1108,36 @@
 
 .reaction-pick-btn {
   background: transparent;
-  border: none;
+  border: 1.5px solid transparent;
+  border-radius: 9999px;
+  width: 28px;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   font-size: 1.05rem;
   cursor: pointer;
-  transition: transform 0.15s ease;
+  transition: transform 0.15s ease, background 0.15s ease, border-color 0.15s ease;
 }
 
 .reaction-pick-btn:hover {
-  transform: scale(1.3);
+  transform: scale(1.22);
+  background: rgba(112, 24, 44, 0.08);
+}
+
+.reaction-pick-btn.active {
+  background: rgba(112, 24, 44, 0.14);
+  border-color: #70182c;
+  transform: scale(1.1);
+}
+
+[data-theme='dark'] .reaction-pick-btn:hover {
+  background: rgba(244, 143, 177, 0.14);
+}
+
+[data-theme='dark'] .reaction-pick-btn.active {
+  background: rgba(244, 143, 177, 0.2);
+  border-color: #f48fb1;
 }
 
 /* Response Time Notice Pill */

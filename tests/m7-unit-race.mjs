@@ -24,6 +24,11 @@ const {
   toggleWishlistItem
 } = await import('../src/store/slices/wishlistSlice.js');
 
+const {
+  mapBackendMessage,
+  mergeBackendMessages
+} = await import('../src/api/chatMapper.js');
+
 function createWishlistTestStore() {
   return configureStore({
     reducer: { wishlist: wishlistReducer }
@@ -171,7 +176,66 @@ function run() {
     );
   }
 
-  console.log(`M7 Redux Wishlist Race Unit Suite passed (${results.length} checks):`);
+  // 2. Single-reaction mapper & stale-poll reaction preservation guard
+  {
+    const mapped = mapBackendMessage(
+      {
+        id: '501',
+        conversationId: '10',
+        senderId: '2',
+        conversationSeq: 3,
+        body: 'Reaction test',
+        reactions: ['👍', '❤️'],
+        myReactions: ['👍', '❤️'],
+        reactionCounts: { '👍': 1, '❤️': 1 }
+      },
+      '2',
+      3
+    );
+    pass('mapBackendMessage limits viewer myReactions to at most 1 emoji', mapped.myReactions.length === 1 && mapped.myReactions[0] === '👍');
+
+    const newerConfirmed = mapBackendMessage(
+      {
+        id: '501',
+        conversationId: '10',
+        senderId: '2',
+        conversationSeq: 3,
+        body: 'Reaction test',
+        reactions: ['🔥'],
+        myReactions: ['🔥'],
+        reactionCounts: { '🔥': 1 }
+      },
+      '2',
+      3
+    );
+    const stalePollSnapshot = mapBackendMessage(
+      {
+        id: '501',
+        conversationId: '10',
+        senderId: '2',
+        conversationSeq: 3,
+        body: 'Reaction test',
+        reactions: ['👍'],
+        myReactions: ['👍'],
+        reactionCounts: { '👍': 1 }
+      },
+      '2',
+      4
+    );
+    const merged = mergeBackendMessages([newerConfirmed], [stalePollSnapshot], 4, {
+      preserveReactionForMessage: (msgId) => msgId === '501'
+    });
+    pass(
+      'Stale poll payload cannot overwrite newly confirmed reaction while still updating readReceipt',
+      merged[0].myReactions.length === 1 &&
+        merged[0].myReactions[0] === '🔥' &&
+        merged[0].reactionCounts['🔥'] === 1 &&
+        !merged[0].reactionCounts['👍'] &&
+        merged[0].readReceipt === 'Read'
+    );
+  }
+
+  console.log(`M7 Unit Race Suite passed (${results.length} checks):`);
   results.forEach((r) => console.log(`  PASS ${r}`));
 }
 

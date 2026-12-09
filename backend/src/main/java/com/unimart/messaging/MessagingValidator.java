@@ -99,10 +99,13 @@ public final class MessagingValidator {
       return "toggle";
     }
     String norm = rawAction.trim().toLowerCase(Locale.ROOT);
-    if ("toggle".equals(norm) || "add".equals(norm) || "remove".equals(norm)) {
+    if ("set".equals(norm) || "add".equals(norm) || "remove".equals(norm) || "toggle".equals(norm)) {
       return norm;
     }
-    throw ApiException.badRequest("INVALID_REACTION_ACTION", "Reaction action must be toggle, add, or remove.");
+    throw ApiException.badRequest(
+        "INVALID_REACTION_ACTION",
+        "Reaction action must be set, remove, toggle, or add."
+    );
   }
 
   public static String buildPreview(String validatedBody) {

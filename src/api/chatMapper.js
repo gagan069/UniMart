@@ -97,7 +97,7 @@ export function mapBackendMessage(rawMsg, currentUserId, otherParticipantLastRea
       ? { ...rawMsg.reactionCounts }
       : {};
   const reactions = Array.isArray(rawMsg.reactions) ? [...rawMsg.reactions] : [];
-  const myReactions = Array.isArray(rawMsg.myReactions) ? [...rawMsg.myReactions] : [];
+  const myReactions = Array.isArray(rawMsg.myReactions) ? rawMsg.myReactions.slice(0, 1) : [];
 
   let readReceipt = null;
   let isReadByRecipient = false;
@@ -260,13 +260,28 @@ export function sortConversationsDeterministic(conversations = []) {
   });
 }
 
-export function mergeBackendMessages(existing = [], incoming = [], otherParticipantLastReadSeq = 0) {
+export function mergeBackendMessages(
+  existing = [],
+  incoming = [],
+  otherParticipantLastReadSeq = 0,
+  { preserveReactionForMessage } = {}
+) {
   const byKey = new Map();
-  const addOrUpdate = (msg) => {
+  const addOrUpdate = (msg, fromIncoming = false) => {
     if (!msg) return;
     const key = msg.id ? `id:${msg.id}` : `client:${msg.clientMessageId || ''}`;
     const prev = byKey.get(key);
     const merged = prev ? { ...prev, ...msg } : { ...msg };
+    if (
+      fromIncoming &&
+      prev &&
+      typeof preserveReactionForMessage === 'function' &&
+      preserveReactionForMessage(merged.id)
+    ) {
+      merged.reactions = Array.isArray(prev.reactions) ? [...prev.reactions] : [];
+      merged.myReactions = Array.isArray(prev.myReactions) ? [...prev.myReactions] : [];
+      merged.reactionCounts = prev.reactionCounts ? { ...prev.reactionCounts } : {};
+    }
     if (
       merged.isMine &&
       Number.isFinite(Number(otherParticipantLastReadSeq)) &&
@@ -279,8 +294,8 @@ export function mergeBackendMessages(existing = [], incoming = [], otherParticip
     byKey.set(key, merged);
   };
 
-  existing.forEach(addOrUpdate);
-  incoming.forEach(addOrUpdate);
+  existing.forEach((m) => addOrUpdate(m, false));
+  incoming.forEach((m) => addOrUpdate(m, true));
 
   return Array.from(byKey.values()).sort((a, b) => {
     const seqA = Number(a.conversationSeq || 0);

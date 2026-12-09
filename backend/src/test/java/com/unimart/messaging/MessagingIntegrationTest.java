@@ -41,6 +41,7 @@ import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.SQLIntegrityConstraintViolationException;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -64,7 +65,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Live M5 HTTP + MySQL integration tests targeting isolated unimart_test schema (V006).
+ * Live M5–V007 HTTP + MySQL integration tests targeting isolated unimart_test schema (V007).
  * Covers conversation uniqueness, participant authorization, cross-account messaging,
  * idempotency, concurrency ordering, polling cursors, read receipts, unread totals,
  * reactions, listing lifecycle transitions, rollback safety, restart persistence, and rate limiting.
@@ -107,8 +108,8 @@ class MessagingIntegrationTest {
     );
     dbManager = new DatabaseManager(testConfig);
     DatabaseReadiness readiness = dbManager.checkReadiness();
-    assertTrue(readiness.ready(), "Expected V006 messaging schema in " + testDb + ": " + readiness.message());
-    assertEquals("V006", readiness.schemaVersion());
+    assertTrue(readiness.ready(), "Expected V007 messaging schema in " + testDb + ": " + readiness.message());
+    assertEquals("V007", readiness.schemaVersion());
   }
 
   @BeforeEach
@@ -870,6 +871,163 @@ class MessagingIntegrationTest {
         get(sellerClient, "/api/conversations/unread-count").body()).getAsJsonObject();
     assertEquals(0, buyerUnread.get("totalUnreadMessages").getAsInt());
     assertEquals(0, sellerUnread.get("totalUnreadMessages").getAsInt());
+  }
+
+  @Test
+  void enforcesSingleReactionPerUserAtomicallyAndConcurrently() throws Exception {
+    HttpClient buyerClient = login("msg.buyer@chitkara.edu.in", "BuyerPass#2026");
+    HttpClient sellerClient = login("msg.seller@chitkara.edu.in", "SellerPass#2026");
+    HttpClient adminClient = login("msg.admin@chitkara.edu.in", "AdminPass#2026");
+    HttpClient outsiderClient = login("msg.outsider@chitkara.edu.in", "OutsiderPass#2026");
+
+    long listingId = createListing(sellerClient, "Single Reaction Guard Item");
+    assertEquals(200, postJson(adminClient, "/api/admin/listings/" + listingId + "/approve",
+        "{\"expectedListingVersion\":1}").statusCode());
+    long convId = startConversation(buyerClient, listingId);
+
+    HttpResponse<String> msgRes = postJson(buyerClient, "/api/conversations/" + convId + "/messages",
+        "{\"body\":\"Test single reaction per participant\",\"clientMessageId\":\"single-react-1\"}");
+    assertEquals(201, msgRes.statusCode());
+    long msgId = JsonParser.parseString(msgRes.body()).getAsJsonObject()
+        .getAsJsonObject("message").get("id").getAsLong();
+
+    // 1. Adding first reaction ("👍") and repeating idempotent "set" keeps "👍" without toggling off
+    HttpResponse<String> r1 = postJson(buyerClient, "/api/conversations/" + convId + "/messages/" + msgId + "/reactions",
+        "{\"emoji\":\"👍\",\"action\":\"set\"}");
+    assertEquals(200, r1.statusCode());
+    JsonObject r1Msg = JsonParser.parseString(r1.body()).getAsJsonObject().getAsJsonObject("message");
+    assertEquals(1, r1Msg.getAsJsonArray("myReactions").size());
+    assertEquals("👍", r1Msg.getAsJsonArray("myReactions").get(0).getAsString());
+
+    HttpResponse<String> r1Repeat = postJson(buyerClient, "/api/conversations/" + convId + "/messages/" + msgId + "/reactions",
+        "{\"emoji\":\"👍\",\"action\":\"set\"}");
+    assertEquals(200, r1Repeat.statusCode());
+    assertEquals("👍", JsonParser.parseString(r1Repeat.body()).getAsJsonObject()
+        .getAsJsonObject("message").getAsJsonArray("myReactions").get(0).getAsString());
+
+    // 2. Selecting a different reaction atomically replaces the previous reaction ("👍" -> "❤️")
+    HttpResponse<String> r2 = postJson(buyerClient, "/api/conversations/" + convId + "/messages/" + msgId + "/reactions",
+        "{\"emoji\":\"❤️\",\"action\":\"set\"}");
+    assertEquals(200, r2.statusCode());
+    JsonObject r2Msg = JsonParser.parseString(r2.body()).getAsJsonObject().getAsJsonObject("message");
+    assertEquals(1, r2Msg.getAsJsonArray("reactions").size());
+    assertEquals("❤️", r2Msg.getAsJsonArray("reactions").get(0).getAsString());
+    assertEquals(1, r2Msg.getAsJsonArray("myReactions").size());
+    assertEquals("❤️", r2Msg.getAsJsonArray("myReactions").get(0).getAsString());
+    assertEquals(1, r2Msg.getAsJsonObject("reactionCounts").get("❤️").getAsInt());
+    assertFalse(r2Msg.getAsJsonObject("reactionCounts").has("👍"));
+
+    // 3. Storage-level PK enforcement: direct duplicate (message_id, user_id) insert with different emoji fails cleanly
+    try (Connection conn = dbManager.openConnection();
+         PreparedStatement dupStmt = conn.prepareStatement(
+             "INSERT INTO message_reactions (message_id, user_id, emoji) VALUES (?, ?, ?)")) {
+      dupStmt.setLong(1, msgId);
+      dupStmt.setLong(2, buyerA.id());
+      dupStmt.setString(3, "🔥");
+      assertThrows(SQLIntegrityConstraintViolationException.class, dupStmt::executeUpdate);
+    }
+
+    // 4. Both participants react independently: seller adds "🔥" -> both counts preserved
+    HttpResponse<String> s1 = postJson(sellerClient, "/api/conversations/" + convId + "/messages/" + msgId + "/reactions",
+        "{\"emoji\":\"🔥\",\"action\":\"set\"}");
+    assertEquals(200, s1.statusCode());
+    JsonObject s1Msg = JsonParser.parseString(s1.body()).getAsJsonObject().getAsJsonObject("message");
+    assertEquals(2, s1Msg.getAsJsonArray("reactions").size());
+    assertEquals(1, s1Msg.getAsJsonObject("reactionCounts").get("❤️").getAsInt());
+    assertEquals(1, s1Msg.getAsJsonObject("reactionCounts").get("🔥").getAsInt());
+
+    // Seller replaces "🔥" with "❤️" -> combined count for "❤️" becomes 2
+    HttpResponse<String> s2 = postJson(sellerClient, "/api/conversations/" + convId + "/messages/" + msgId + "/reactions",
+        "{\"emoji\":\"❤️\",\"action\":\"set\"}");
+    assertEquals(200, s2.statusCode());
+    JsonObject s2Msg = JsonParser.parseString(s2.body()).getAsJsonObject().getAsJsonObject("message");
+    assertEquals(1, s2Msg.getAsJsonArray("reactions").size());
+    assertEquals(2, s2Msg.getAsJsonObject("reactionCounts").get("❤️").getAsInt());
+
+    // 5. Stale remove of an old emoji does not delete a newer active emoji ("👏" remains when removing "👍")
+    assertEquals(200, postJson(buyerClient, "/api/conversations/" + convId + "/messages/" + msgId + "/reactions",
+        "{\"emoji\":\"👏\",\"action\":\"set\"}").statusCode());
+    HttpResponse<String> staleRem = postJson(buyerClient, "/api/conversations/" + convId + "/messages/" + msgId + "/reactions",
+        "{\"emoji\":\"👍\",\"action\":\"remove\"}");
+    assertEquals(200, staleRem.statusCode());
+    assertEquals("👏", JsonParser.parseString(staleRem.body()).getAsJsonObject()
+        .getAsJsonObject("message").getAsJsonArray("myReactions").get(0).getAsString());
+
+    // Removing the currently active reaction ("👏") clears only buyer's reaction while keeping seller's "❤️"
+    HttpResponse<String> activeRem = postJson(buyerClient, "/api/conversations/" + convId + "/messages/" + msgId + "/reactions",
+        "{\"emoji\":\"👏\",\"action\":\"remove\"}");
+    assertEquals(200, activeRem.statusCode());
+    JsonObject remMsg = JsonParser.parseString(activeRem.body()).getAsJsonObject().getAsJsonObject("message");
+    assertEquals(0, remMsg.getAsJsonArray("myReactions").size());
+    assertEquals(1, remMsg.getAsJsonArray("reactions").size());
+    assertEquals("❤️", remMsg.getAsJsonArray("reactions").get(0).getAsString());
+
+    // 6. Unauthorized callers remain blocked (non-participant 404, admin non-participant 404, invalid action 400)
+    assertEquals(404, postJson(outsiderClient, "/api/conversations/" + convId + "/messages/" + msgId + "/reactions",
+        "{\"emoji\":\"❤️\",\"action\":\"set\"}").statusCode());
+    assertEquals(404, postJson(adminClient, "/api/conversations/" + convId + "/messages/" + msgId + "/reactions",
+        "{\"emoji\":\"❤️\",\"action\":\"set\"}").statusCode());
+    assertEquals(400, postJson(buyerClient, "/api/conversations/" + convId + "/messages/" + msgId + "/reactions",
+        "{\"emoji\":\"❤️\",\"action\":\"replace\"}").statusCode());
+
+    // 7. Concurrent reaction updates by same user never throw 500/deadlock and leave <= 1 row in DB
+    int threads = 12;
+    CountDownLatch ready = new CountDownLatch(threads);
+    CountDownLatch start = new CountDownLatch(1);
+    ExecutorService pool = Executors.newFixedThreadPool(threads);
+    String[] emojis = {"❤️", "👍", "😊", "👏", "🔥"};
+    List<Future<Integer>> concFutures = new ArrayList<>();
+    for (int i = 0; i < threads; i++) {
+      final String emoji = emojis[i % emojis.length];
+      final String act = (i % 4 == 3) ? "toggle" : "set";
+      concFutures.add(pool.submit(() -> {
+        ready.countDown();
+        start.await();
+        return postJson(buyerClient, "/api/conversations/" + convId + "/messages/" + msgId + "/reactions",
+            "{\"emoji\":\"" + emoji + "\",\"action\":\"" + act + "\"}").statusCode();
+      }));
+    }
+    ready.await();
+    start.countDown();
+    for (Future<Integer> f : concFutures) {
+      assertEquals(200, f.get(), "Concurrent reaction requests must succeed atomically without deadlock");
+    }
+    pool.shutdown();
+
+    try (Connection conn = dbManager.openConnection();
+         PreparedStatement cntStmt = conn.prepareStatement(
+             "SELECT COUNT(*) FROM message_reactions WHERE message_id = ? AND user_id = ?")) {
+      cntStmt.setLong(1, msgId);
+      cntStmt.setLong(2, buyerA.id());
+      try (ResultSet rs = cntStmt.executeQuery()) {
+        assertTrue(rs.next());
+        assertTrue(rs.getInt(1) <= 1, "Same user must never hold > 1 reaction per message");
+      }
+    }
+
+    // 8. Verify V007 deterministic tie-breaker SQL rule (created_at DESC, emoji DESC under utf8mb4_bin)
+    try (Connection conn = dbManager.openConnection();
+         PreparedStatement tieStmt = conn.prepareStatement(
+             """
+             SELECT emoji FROM (
+               SELECT CAST('👍' AS CHAR CHARACTER SET utf8mb4) COLLATE utf8mb4_bin AS emoji,
+                      TIMESTAMP '2026-12-10 00:00:00.100' AS created_at
+               UNION ALL
+               SELECT CAST('🔥' AS CHAR CHARACTER SET utf8mb4) COLLATE utf8mb4_bin AS emoji,
+                      TIMESTAMP '2026-12-10 00:00:00.200' AS created_at
+               UNION ALL
+               SELECT CAST('❤️' AS CHAR CHARACTER SET utf8mb4) COLLATE utf8mb4_bin AS emoji,
+                      TIMESTAMP '2026-12-10 00:00:00.200' AS created_at
+             ) samples
+             ORDER BY created_at DESC, emoji DESC
+             LIMIT 1
+             """)) {
+      try (ResultSet rs = tieStmt.executeQuery()) {
+        assertTrue(rs.next());
+        assertEquals("🔥", rs.getString("emoji"),
+            "Deterministic V007 retention selects newest timestamp and highest utf8mb4_bin codepoint on ties");
+      }
+    }
   }
 
   private long startConversation(HttpClient client, long listingId) throws Exception {

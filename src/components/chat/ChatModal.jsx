@@ -728,14 +728,35 @@ export default function ChatModal() {
                                 <div className="unimart-chat-reaction-badge-pill">
                                   {msg.reactions.map((emoji) => {
                                     const count = msg.reactionCounts?.[emoji] || 1;
-                                    const reactedByMe = Array.isArray(msg.myReactions) && msg.myReactions.includes(emoji);
+                                    const reactedByMe = Array.isArray(msg.myReactions)
+                                      ? msg.myReactions.includes(emoji)
+                                      : IS_DEMO_MODE;
+                                    const badgeText = `${emoji}${count > 1 ? ` ${count}` : ''}`;
+                                    if (canReact && reactedByMe) {
+                                      return (
+                                        <button
+                                          key={emoji}
+                                          type="button"
+                                          className="reaction-emoji reaction-emoji-mine"
+                                          aria-label={`${badgeText} — remove your reaction`}
+                                          title="Click to remove your reaction"
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            toggleReaction(msg.id, emoji);
+                                            setSelectedReactionMessageId(null);
+                                          }}
+                                        >
+                                          {badgeText}
+                                        </button>
+                                      );
+                                    }
                                     return (
                                       <span
                                         key={emoji}
-                                        className={`reaction-emoji ${reactedByMe ? 'fw-bold' : ''}`}
-                                        aria-label={`${emoji}${count > 1 ? ` ${count}` : ''}`}
+                                        className={`reaction-emoji ${reactedByMe ? 'reaction-emoji-mine' : ''}`}
+                                        aria-label={badgeText}
                                       >
-                                        {emoji}{count > 1 ? ` ${count}` : ''}
+                                        {badgeText}
                                       </span>
                                     );
                                   })}
@@ -747,7 +768,9 @@ export default function ChatModal() {
                             {canReact && selectedReactionMessageId === msg.id && (
                               <div className="unimart-chat-reaction-picker" role="group" aria-label="Message reactions">
                                 {SUPPORTED_CHAT_REACTIONS.map((emoji) => {
-                                  const activeReact = Array.isArray(msg.myReactions) && msg.myReactions.includes(emoji);
+                                  const activeReact = Array.isArray(msg.myReactions)
+                                    ? msg.myReactions.includes(emoji)
+                                    : Boolean(IS_DEMO_MODE && msg.reactions?.includes(emoji));
                                   return (
                                     <button
                                       key={emoji}
