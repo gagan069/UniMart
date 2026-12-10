@@ -136,10 +136,14 @@ export async function signInWithGoogleOAuth() {
         },
         error_callback: (nonOAuthError) => {
           console.error('[UNIMART] Google OAuth error:', nonOAuthError);
+          const originLabel =
+            typeof window !== 'undefined' && window.location?.origin
+              ? window.location.origin
+              : 'your site origin';
           reject(
             new Error(
               nonOAuthError?.message ||
-              'Google Sign-In failed. Please verify that http://localhost:5173 is added to Authorized JavaScript Origins in Google Cloud Console.'
+              `Google Sign-In failed. Please verify that ${originLabel} is added to Authorized JavaScript Origins in Google Cloud Console.`
             )
           );
         },
@@ -180,8 +184,8 @@ export async function initializeGoogleId(onSuccess, onError) {
             sub: decoded.sub,
             emailVerified: decoded.email_verified,
           });
-        } else {
-          onError && onError(new Error('Invalid Google credential payload'));
+        } else if (onError) {
+          onError(new Error('Invalid Google credential payload'));
         }
       },
     });

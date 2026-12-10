@@ -1,9 +1,18 @@
-import React, { useState } from 'react';
+import React, { memo, useCallback, useMemo } from 'react';
 import ListingCard from './ListingCard.jsx';
 import Pagination from './Pagination.jsx';
+import MarketplaceFilters from './MarketplaceFilters.jsx';
+import SortControl from './SortControl.jsx';
+import AppliedFilterChips from './AppliedFilterChips.jsx';
 
-export default function ListingGrid({
+const PAGE_SIZE = 25;
+
+const ListingGrid = memo(function ListingGrid({
   filteredProducts,
+  totalAvailableCount = 0,
+  listingsStatus = 'succeeded',
+  listingsError = null,
+  onRetryLoad,
   catalogTab,
   setCatalogTab,
   myListingsCount,
@@ -11,6 +20,22 @@ export default function ListingGrid({
   setSelectedCategory,
   searchQuery,
   setSearchQuery,
+  minPrice = '',
+  maxPrice = '',
+  selectedConditions = [],
+  meetupSpot = '',
+  sortBy = 'default',
+  onSortChange,
+  availableConditions = [],
+  availableMeetupSpots = [],
+  onApplyFilters,
+  onResetAllFilters,
+  onClearPriceFilter,
+  onRemoveConditionFilter,
+  onClearMeetupSpot,
+  currentPage = 1,
+  onPageChange,
+  serverPagination = null,
   categories,
   user,
   handleGoToLogin,
@@ -24,37 +49,47 @@ export default function ListingGrid({
   handleBuyClick,
   handleEditListingClick,
   handleDeleteListingClick,
-  onToggleSoldClick
+  onToggleSoldClick,
+  onOpenListing
 }) {
-  const [currentPage, setCurrentPage] = useState(1);
-  const PAGE_SIZE = 25;
+  const effectivePageSize = serverPagination?.pageSize || PAGE_SIZE;
+  const totalDisplayCount = serverPagination ? Number(serverPagination.total || 0) : filteredProducts.length;
+  const activePage = serverPagination
+    ? Math.max(1, Number(serverPagination.page || currentPage))
+    : Math.min(Math.max(1, currentPage), Math.max(1, Math.ceil(filteredProducts.length / effectivePageSize)));
+  const paginatedProducts = useMemo(() => {
+    if (serverPagination) {
+      return filteredProducts;
+    }
+    const startIndex = (activePage - 1) * effectivePageSize;
+    return filteredProducts.slice(startIndex, startIndex + effectivePageSize);
+  }, [filteredProducts, activePage, effectivePageSize, serverPagination]);
 
-  // Reset to page 1 whenever category, search, or tab changes (render-phase state adjustment)
-  const [prevFilterKey, setPrevFilterKey] = useState(
-    () => `${selectedCategory || ''}__${searchQuery || ''}__${catalogTab || ''}`
+  const handleSelectPhoto = useCallback(
+    (id, idx) => setCardPhotoIndex((prev) => ({ ...prev, [id]: idx })),
+    [setCardPhotoIndex]
   );
-  const currentFilterKey = `${selectedCategory || ''}__${searchQuery || ''}__${catalogTab || ''}`;
-  if (currentFilterKey !== prevFilterKey) {
-    setPrevFilterKey(currentFilterKey);
-    setCurrentPage(1);
-  }
 
-  const totalPages = Math.max(1, Math.ceil(filteredProducts.length / PAGE_SIZE));
-  const activePage = Math.min(Math.max(1, currentPage), totalPages);
-  const startIndex = (activePage - 1) * PAGE_SIZE;
-  const paginatedProducts = filteredProducts.slice(startIndex, startIndex + PAGE_SIZE);
+  const activeFilterCount =
+    (selectedCategory !== 'All' ? 1 : 0) +
+    (minPrice !== '' || maxPrice !== '' ? 1 : 0) +
+    (Array.isArray(selectedConditions) && selectedConditions.length > 0 ? 1 : 0) +
+    (meetupSpot ? 1 : 0);
+
+  const hasAnyActiveQueryOrFilter =
+    activeFilterCount > 0 || searchQuery.trim() !== '';
 
   return (
     <>
-      {/* ================= FEATURED PRODUCTS SECTION (DYNAMIC FILTERING) ================= */}
+      {/* ================= FEATURED PRODUCTS SECTION (DYNAMIC FILTERING & SORT) ================= */}
       <div id="marketplace-catalog" className="unimart-section-header">
-        <div className="d-flex align-items-center justify-content-between flex-wrap gap-3">
+        <div className="d-flex align-items-end justify-content-between flex-wrap gap-3">
           <div>
             <div className="d-flex align-items-center gap-3 flex-wrap">
               <h3 className="unimart-section-title mb-0">
                 <span>Marketplace Catalog</span>
-                <span className="badge rounded-pill bg-light text-muted border fs-6 fw-semibold">
-                  {filteredProducts.length} {filteredProducts.length === 1 ? 'Item' : 'Items'} Available
+                <span className="badge rounded-pill bg-light text-muted border fs-6 fw-semibold" aria-live="polite">
+                  {totalDisplayCount} {totalDisplayCount === 1 ? 'Item' : 'Items'} Available
                 </span>
               </h3>
             </div>
@@ -95,52 +130,84 @@ export default function ListingGrid({
             </div>
           </div>
 
-          {/* Active filter tags */}
-          {(selectedCategory !== 'All' || searchQuery.trim() !== '') && (
-            <div className="d-flex align-items-center gap-2 flex-wrap">
-              {selectedCategory !== 'All' && (
-                <span className="badge bg-white text-dark border rounded-pill px-3 py-2 d-inline-flex align-items-center gap-2 shadow-sm">
-                  <span className="text-muted small">Category:</span>
-                  <strong>{categories.find((c) => c.id === selectedCategory)?.name || (selectedCategory === 'Pending' ? 'Waiting Approval' : selectedCategory)}</strong>
-                  <button
-                    type="button"
-                    className="btn-close ms-1"
-                    style={{ fontSize: '0.65rem' }}
-                    aria-label="Remove category filter"
-                    onClick={() => setSelectedCategory('All')}
-                  />
-                </span>
-              )}
-              {searchQuery.trim() !== '' && (
-                <span className="badge bg-white text-dark border rounded-pill px-3 py-2 d-inline-flex align-items-center gap-2 shadow-sm">
-                  <span className="text-muted small">Search:</span>
-                  <strong>"{searchQuery}"</strong>
-                  <button
-                    type="button"
-                    className="btn-close ms-1"
-                    style={{ fontSize: '0.65rem' }}
-                    aria-label="Clear search filter"
-                    onClick={() => setSearchQuery('')}
-                  />
-                </span>
-              )}
-              <button
-                type="button"
-                className="btn btn-link btn-sm text-decoration-none text-danger fw-semibold p-0 ms-1"
-                onClick={() => {
-                  setSelectedCategory('All');
-                  setSearchQuery('');
-                }}
-              >
-                Clear all
-              </button>
-            </div>
-          )}
+          {/* Filters & Sorting Toolbar */}
+          <div className="d-flex align-items-center gap-2 flex-wrap unimart-catalog-controls">
+            <MarketplaceFilters
+              categories={categories}
+              availableConditions={availableConditions}
+              availableMeetupSpots={availableMeetupSpots}
+              selectedCategory={selectedCategory}
+              minPrice={minPrice}
+              maxPrice={maxPrice}
+              selectedConditions={selectedConditions}
+              meetupSpot={meetupSpot}
+              activeFilterCount={activeFilterCount}
+              onApplyFilters={onApplyFilters}
+              onResetFilters={onResetAllFilters}
+            />
+            <SortControl sortBy={sortBy} onChange={onSortChange} />
+          </div>
         </div>
+
+        {/* Dismissible Active Filter & Search Chips */}
+        <AppliedFilterChips
+          selectedCategory={selectedCategory}
+          onClearCategory={() => setSelectedCategory('All')}
+          searchQuery={searchQuery}
+          onClearSearch={() => setSearchQuery('')}
+          minPrice={minPrice}
+          maxPrice={maxPrice}
+          onClearPrice={onClearPriceFilter}
+          selectedConditions={selectedConditions}
+          onRemoveCondition={onRemoveConditionFilter}
+          meetupSpot={meetupSpot}
+          onClearMeetupSpot={onClearMeetupSpot}
+          categories={categories}
+          onResetAll={onResetAllFilters}
+        />
       </div>
 
-      {/* Product Cards Grid or Empty State */}
-      {filteredProducts.length === 0 ? (
+      {/* Product Cards Grid, Loading Skeleton, Error, or Empty State */}
+      {listingsStatus === 'loading' && filteredProducts.length === 0 ? (
+        <div className="unimart-products-grid" role="status" aria-busy="true" aria-label="Loading marketplace listings">
+          {Array.from({ length: 8 }).map((_, idx) => (
+            <div key={idx} className="unimart-skeleton-card" aria-hidden="true">
+              <div className="unimart-skeleton-block unimart-skeleton-img" />
+              <div className="p-3 d-flex flex-column gap-2">
+                <div className="unimart-skeleton-block" style={{ height: '12px', width: '55%' }} />
+                <div className="unimart-skeleton-block" style={{ height: '18px', width: '88%' }} />
+                <div className="unimart-skeleton-block" style={{ height: '12px', width: '48%' }} />
+                <div className="d-flex justify-content-between align-items-center mt-2">
+                  <div className="unimart-skeleton-block" style={{ height: '22px', width: '36%' }} />
+                  <div className="unimart-skeleton-block rounded-circle" style={{ height: '36px', width: '36px' }} />
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
+      ) : listingsStatus === 'failed' && filteredProducts.length === 0 ? (
+        <div className="unimart-empty-state" role="alert">
+          <div className="unimart-empty-icon-box">
+            <span className="material-symbols-outlined" style={{ fontSize: '36px', color: 'var(--unimart-danger)' }}>
+              error_outline
+            </span>
+          </div>
+          <h4 className="fw-bold mb-1">Unable to Load Listings</h4>
+          <p className="text-muted small mb-3 text-center" style={{ maxWidth: '420px' }}>
+            {listingsError || 'Something went wrong while fetching campus listings.'}
+          </p>
+          {onRetryLoad && (
+            <button
+              type="button"
+              className="btn btn-dark rounded-pill px-4 py-2 fw-semibold btn-sm d-inline-flex align-items-center gap-2"
+              onClick={onRetryLoad}
+            >
+              <span className="material-symbols-outlined" style={{ fontSize: '18px' }}>refresh</span>
+              <span>Try Again</span>
+            </button>
+          )}
+        </div>
+      ) : filteredProducts.length === 0 ? (
         catalogTab === 'my' && myListingsCount === 0 ? (
           <div className="unimart-empty-state">
             <div className="unimart-empty-icon-box">
@@ -162,6 +229,26 @@ export default function ListingGrid({
               <span>Sell an Item</span>
             </button>
           </div>
+        ) : !hasAnyActiveQueryOrFilter && totalAvailableCount === 0 ? (
+          <div className="unimart-empty-state">
+            <div className="unimart-empty-icon-box">
+              <span className="material-symbols-outlined" style={{ fontSize: '38px', color: 'var(--unimart-maroon)' }}>
+                inventory_2
+              </span>
+            </div>
+            <h4 className="fw-bold mb-1">Marketplace is Currently Empty</h4>
+            <p className="text-muted small mb-3 text-center" style={{ maxWidth: '420px' }}>
+              There are no approved campus listings yet. Be the first to share textbooks, crafts, or lab gear.
+            </p>
+            <button
+              type="button"
+              className="btn btn-dark rounded-pill px-4 py-2 fw-semibold btn-sm d-inline-flex align-items-center gap-2"
+              onClick={handleSellClick}
+            >
+              <span className="material-symbols-outlined" style={{ fontSize: '18px' }}>add_circle</span>
+              <span>Sell an Item</span>
+            </button>
+          </div>
         ) : (
           <div className="unimart-empty-state">
             <div className="unimart-empty-icon-box">
@@ -170,53 +257,64 @@ export default function ListingGrid({
               </span>
             </div>
             <h4 className="fw-bold mb-1">No Listings Found</h4>
-            <p className="text-muted small mb-3 text-center" style={{ maxWidth: '420px' }}>
+            <p className="text-muted small mb-3 text-center" style={{ maxWidth: '440px' }}>
               {searchQuery.trim()
-                ? `No products match "${searchQuery}" in ${selectedCategory === 'All' ? 'any category' : (categories.find((c) => c.id === selectedCategory)?.name || selectedCategory)}.`
-                : `No products available currently in "${categories.find((c) => c.id === selectedCategory)?.name || selectedCategory}".`}
+                ? `No products match "${searchQuery}" with your active filters in ${selectedCategory === 'All' ? 'any category' : (categories.find((c) => c.id === selectedCategory)?.name || selectedCategory)}.`
+                : 'No products match the selected filters right now.'}
             </p>
-            <button
-              type="button"
-              className="btn btn-dark rounded-pill px-4 py-2 fw-semibold btn-sm d-inline-flex align-items-center gap-2"
-              onClick={() => {
-                setSelectedCategory('All');
-                setSearchQuery('');
-              }}
-            >
-              <span className="material-symbols-outlined" style={{ fontSize: '18px' }}>refresh</span>
-              <span>Reset All Filters</span>
-            </button>
+            <div className="d-flex flex-wrap gap-2 justify-content-center">
+              {searchQuery.trim() && (
+                <button
+                  type="button"
+                  className="btn btn-outline-secondary rounded-pill px-3 py-2 fw-semibold btn-sm"
+                  onClick={() => setSearchQuery('')}
+                >
+                  Clear Search
+                </button>
+              )}
+              <button
+                type="button"
+                className="btn btn-dark rounded-pill px-4 py-2 fw-semibold btn-sm d-inline-flex align-items-center gap-2"
+                onClick={onResetAllFilters}
+                id="empty-reset-filters-btn"
+              >
+                <span className="material-symbols-outlined" style={{ fontSize: '18px' }}>refresh</span>
+                <span>Reset All Filters</span>
+              </button>
+            </div>
           </div>
         )
       ) : (
         <>
           <div className="unimart-products-grid">
-            {paginatedProducts.map((item) => (
+            {paginatedProducts.map((item, idx) => (
               <ListingCard
                 key={item.id}
                 item={item}
                 user={user}
                 catalogTab={catalogTab}
+                eagerImage={idx < 4}
                 photoIndex={cardPhotoIndex[item.id] || 0}
                 onPrevPhoto={handlePrevPhoto}
                 onNextPhoto={handleNextPhoto}
-                onSelectPhoto={(id, idx) => setCardPhotoIndex((prev) => ({ ...prev, [id]: idx }))}
+                onSelectPhoto={handleSelectPhoto}
                 onWishlistClick={handleWishlistClick}
                 onChatClick={handleChatClick}
                 onBuyClick={handleBuyClick}
                 onEditListingClick={handleEditListingClick}
                 onDeleteListingClick={handleDeleteListingClick}
                 onToggleSoldClick={onToggleSoldClick}
+                onOpenListing={onOpenListing}
               />
             ))}
           </div>
 
-          {/* Pagination Controls (25 items per page) */}
+          {/* Pagination Controls */}
           <Pagination
             currentPage={activePage}
-            totalItems={filteredProducts.length}
-            pageSize={PAGE_SIZE}
-            onPageChange={setCurrentPage}
+            totalItems={totalDisplayCount}
+            pageSize={effectivePageSize}
+            onPageChange={onPageChange}
             itemLabel="products"
             targetScrollId="marketplace-catalog"
           />
@@ -224,4 +322,6 @@ export default function ListingGrid({
       )}
     </>
   );
-}
+});
+
+export default ListingGrid;
