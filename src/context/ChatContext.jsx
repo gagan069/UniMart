@@ -1,10 +1,13 @@
 import React, { useState, useCallback, useMemo, useEffect, useRef } from 'react';
 import { useAuth } from './authContextState.js';
 import { getAccountKey } from '../lib/accountStorage.js';
-import { IS_DEMO_MODE } from '../lib/demoMode.js';
+import { IS_DEMO_MODE, IS_CLOUD_MODE } from '../lib/demoMode.js';
 import { ChatContext } from './chatContextState.js';
 import chatApi from '../api/chatApi.js';
 import { isAbortError } from '../api/httpClient.js';
+
+const CLOUD_C4_PENDING_MESSAGE =
+  'Cross-device cloud messaging is scheduled for Phase C4 and is not yet enabled. Marketplace listings, photos, moderation, wishlist, and notifications are active now.';
 import {
   MAX_CHAT_MESSAGE_LENGTH,
   SUPPORTED_CHAT_REACTIONS,
@@ -832,7 +835,7 @@ export function ChatProvider({ children }) {
         clearTimeout(pollTimerRef.current);
         pollTimerRef.current = null;
       }
-      if (IS_DEMO_MODE) return;
+      if (IS_DEMO_MODE || IS_CLOUD_MODE) return;
       if (!activeAcctKeyRef.current || authStatusRef.current !== 'authenticated') return;
       if (typeof document !== 'undefined' && document.hidden) return;
       if (chatStatus.sessionExpired) return;
@@ -848,7 +851,7 @@ export function ChatProvider({ children }) {
   );
 
   const runPollCycle = useCallback(async ({ force = false } = {}) => {
-    if (IS_DEMO_MODE) return;
+    if (IS_DEMO_MODE || IS_CLOUD_MODE) return;
     if (!activeAcctKeyRef.current || authStatusRef.current !== 'authenticated') return;
     if (typeof document !== 'undefined' && document.hidden) return;
     if (isPollingTickRunningRef.current && !force) return;
@@ -939,7 +942,7 @@ export function ChatProvider({ children }) {
   }, [runPollCycle]);
 
   useEffect(() => {
-    if (IS_DEMO_MODE) return undefined;
+    if (IS_DEMO_MODE || IS_CLOUD_MODE) return undefined;
     if (!acctKey || authStatus !== 'authenticated') {
       pollCycleIdRef.current += 1;
       isPollingTickRunningRef.current = false;
@@ -967,7 +970,7 @@ export function ChatProvider({ children }) {
   }, [acctKey, authStatus, isOpen, isMinimized, activeConversationId, fetchUnreadCount, runPollCycle, scheduleNextPoll]);
 
   useEffect(() => {
-    if (IS_DEMO_MODE) return undefined;
+    if (IS_DEMO_MODE || IS_CLOUD_MODE) return undefined;
 
     let focusDebounceTimer = null;
     const triggerImmediateRefresh = () => {
@@ -1192,6 +1195,13 @@ export function ChatProvider({ children }) {
         return newConversation;
       }
 
+      // CLOUD MODE (Phase C3): Messaging is deferred to Phase C4 — return clear honest feedback
+      // without browser-local fallback or doomed polling against 501 endpoints.
+      if (IS_CLOUD_MODE) {
+        setChatStatus((prev) => ({ ...prev, openingListingId: null, actionError: CLOUD_C4_PENDING_MESSAGE }));
+        throw new Error(CLOUD_C4_PENDING_MESSAGE);
+      }
+
       // BACKEND MODE: Create or retrieve persistent listing-specific conversation
       const listingId = toIdStr(item.id);
       if (!listingId) return null;
@@ -1282,6 +1292,15 @@ export function ChatProvider({ children }) {
 
   const openInbox = useCallback(() => {
     selectionTokenRef.current += 1;
+    if (IS_CLOUD_MODE) {
+      setActiveConversationId(null);
+      setActiveConversationDetail(null);
+      setInboxPagination((prev) => ({ ...prev, loading: false, loadingMore: false, error: CLOUD_C4_PENDING_MESSAGE }));
+      setChatStatus((prev) => ({ ...prev, lastError: CLOUD_C4_PENDING_MESSAGE, actionError: CLOUD_C4_PENDING_MESSAGE }));
+      setIsOpen(true);
+      setIsMinimized(false);
+      return;
+    }
     if (!IS_DEMO_MODE) {
       setActiveConversationId(null);
       setActiveConversationDetail(null);
@@ -1305,6 +1324,16 @@ export function ChatProvider({ children }) {
     if (IS_DEMO_MODE) {
       setIsOpen((prev) => !prev);
       setIsMinimized(false);
+      return;
+    }
+    if (IS_CLOUD_MODE) {
+      const next = !isOpenRef.current;
+      setIsOpen(next);
+      if (next) {
+        setIsMinimized(false);
+        setInboxPagination((prev) => ({ ...prev, loading: false, loadingMore: false, error: CLOUD_C4_PENDING_MESSAGE }));
+        setChatStatus((prev) => ({ ...prev, lastError: CLOUD_C4_PENDING_MESSAGE, actionError: CLOUD_C4_PENDING_MESSAGE }));
+      }
       return;
     }
     const next = !isOpenRef.current;

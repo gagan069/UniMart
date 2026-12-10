@@ -1,11 +1,20 @@
 /**
- * UniMart Cloud Mode — Authentication & Health HTTP Handlers (Phase C2)
+ * UniMart Cloud Mode — Authentication & Health HTTP Handlers (Phase C2 + C3 Security Corrections)
  *
  * Implements native /api/health, /api/ready, /api/auth/*, and /api/admin/status
  * backed by Firebase Authentication + Cloud Firestore multi-document ACID transactions.
+ *
+ * C3 Hardening Corrections Applied:
+ *   - Distributed Firestore-backed rate limits on registration and session creation.
+ *   - Unverified Student-ID hold expiry + verified-student priority takeover so unverified
+ *     accounts cannot indefinitely squat on a real student's ID (never deletes Auth users).
+ *   - Bounded opportunistic cleanup of expired `revokedSessions` tombstones on logout.
+ *   - Granular `/api/ready` reporting actual Firebase Admin, Firestore, C3-v1 schema metadata,
+ *     Auth config, and Private Blob configuration status (never reports ready on missing schema).
  */
 
 import { getCloudAdmin } from '../firebaseAdmin.js';
+import { getBlobStorageStatus } from '../blobStorage.js';
 import {
   ApiError,
   applyNoStoreHeaders,
@@ -17,7 +26,8 @@ import {
   setSessionCookie
 } from '../httpUtils.js';
 import {
-  enforceRateLimit,
+  cleanupExpiredRevokedSessions,
+  enforceDistributedRateLimit,
   extractBearerToken,
   hashSessionCookie,
   requireAdmin,
@@ -34,7 +44,7 @@ import {
   validateFullName,
   validateStudentId
 } from '../validators.js';
-import { MAX_AUTH_BODY_BYTES } from '../config.js';
+import { CLOUD_SCHEMA_VERSION, MAX_AUTH_BODY_BYTES } from '../config.js';
 
 function buildAuthConfig(config) {
   return {
@@ -82,7 +92,7 @@ async function mintAndAttachSessionCookie({ auth, res, config, idToken, remember
 }
 
 export function registerCloudAuthAndHealthRoutes(router) {
-  // ── Health & Readiness ─────────────────────────────────────────────────────
+  // ── Health & Granular Readiness (Section 26) ───────────────────────────────
   router.register('GET', '/api/health', async ({ res }) => {
     sendJson(res, 200, {
       status: 'ok',
@@ -93,22 +103,69 @@ export function registerCloudAuthAndHealthRoutes(router) {
 
   router.register('GET', '/api/ready', async ({ res }) => {
     applyNoStoreHeaders(res);
+    const components = {
+      firebaseAdmin: { ok: false },
+      firestore: { ok: false },
+      schema: { ok: false, expectedVersion: CLOUD_SCHEMA_VERSION, actualVersion: null },
+      auth: { ok: false, provider: 'firebase', googleAuthEnabled: false },
+      blob: { configured: false, driver: 'unconfigured', privateAccessOnly: true, liveConnectivityVerified: false }
+    };
+
     try {
       const { db, config } = getCloudAdmin();
-      // Light read-only Firestore connectivity check (single doc get, no write)
-      await db.doc('cloudMeta/status').get();
-      sendJson(res, 200, {
-        status: 'ready',
-        database: 'firestore',
-        schemaVersion: 'C2-v1',
-        mode: 'cloud',
+      components.firebaseAdmin = {
+        ok: true,
+        projectIdConfigured: Boolean(config.projectId),
         emulator: Boolean(config.isEmulator)
+      };
+      components.auth = {
+        ok: true,
+        provider: 'firebase',
+        googleAuthEnabled: Boolean(config.googleAuthEnabled)
+      };
+      components.blob = getBlobStorageStatus(config);
+
+      // Verify actual required schema metadata doc (never treat missing doc as ready!)
+      const schemaSnap = await db.doc('cloudMeta/schema').get();
+      components.firestore = { ok: true };
+      const actualVersion = schemaSnap.exists ? (schemaSnap.data()?.schemaVersion || null) : null;
+      const schemaOk = schemaSnap.exists && actualVersion === CLOUD_SCHEMA_VERSION;
+      components.schema = {
+        ok: schemaOk,
+        expectedVersion: CLOUD_SCHEMA_VERSION,
+        actualVersion
+      };
+
+      const overallReady = components.firebaseAdmin.ok && components.firestore.ok && components.schema.ok;
+      const blobConfigured = components.blob.configured;
+
+      sendJson(res, overallReady ? 200 : 503, {
+        status: overallReady ? (blobConfigured ? 'ready' : 'degraded_media_unconfigured') : 'not_ready',
+        database: 'firestore',
+        schemaVersion: actualVersion,
+        expectedSchemaVersion: CLOUD_SCHEMA_VERSION,
+        mode: 'cloud',
+        emulator: Boolean(config.isEmulator),
+        components,
+        ...(!overallReady
+          ? {
+              message: !schemaOk
+                ? `Cloud Firestore schema metadata missing or outdated (expected ${CLOUD_SCHEMA_VERSION}). Run scripts/cloud-bootstrap-schema.mjs.`
+                : 'Cloud readiness check failed.'
+            }
+          : !blobConfigured
+          ? {
+              message: 'Core Firestore & Auth ready; Private Vercel Blob storage is not yet configured (BLOB_READ_WRITE_TOKEN missing).'
+            }
+          : {})
       });
     } catch (err) {
       sendJson(res, 503, {
         status: 'not_ready',
         database: 'unavailable',
+        expectedSchemaVersion: CLOUD_SCHEMA_VERSION,
         mode: 'cloud',
+        components,
         message: err instanceof ApiError ? err.message : 'Cloud database or Firebase credentials are unavailable.'
       });
     }
@@ -156,15 +213,25 @@ export function registerCloudAuthAndHealthRoutes(router) {
   });
 
   // ── Idempotent Student Profile Registration / Completion ───────────────────
-  // Never deletes an existing Firebase Auth user on duplicate student ID!
-  // Atomically reserves `studentIds/{studentId}` and creates `users/{uid}` in ONE Firestore ACID tx.
+  // C3 Correction (5B):
+  //   - Unverified identities receive a time-bounded hold (`verified: false`, `holdExpiresAtMs`)
+  //     instead of permanently blocking a real student's ID.
+  //   - Verified identities ALWAYS take priority over unverified holds, and expired unverified
+  //     holds can be cleanly reclaimed without EVER deleting another user's Firebase Auth identity.
+  //   - Verified claims (`verified: true`) are permanently protected against overwrite or hijack.
   const handleCompleteStudentProfile = async ({ req, res }) => {
     applyNoStoreHeaders(res);
     const { auth, db, config } = getCloudAdmin();
     verifyCsrf(req, config, { requireJsonContentType: true });
 
     const clientIp = extractClientIp(req);
-    enforceRateLimit(`cloud:register:${clientIp}`, 20, 60, 'Too many registration attempts. Please wait a minute.');
+    await enforceDistributedRateLimit({
+      db,
+      key: `cloud:register:${clientIp}`,
+      maxAttempts: 20,
+      windowSeconds: 60,
+      message: 'Too many registration attempts. Please wait a minute.'
+    });
 
     const body = await readJsonBody(req, MAX_AUTH_BODY_BYTES);
     assertNoPrivilegedFields(body);
@@ -179,64 +246,143 @@ export function registerCloudAuthAndHealthRoutes(router) {
     const rawStudentId = body.student_id !== undefined ? body.student_id : body.studentId;
     const studentId = validateStudentId(rawStudentId);
     const department = normalizeOptionalDepartment(body.department);
-    const nowIso = new Date().toISOString();
+    const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
 
     const txOutcome = await db.runTransaction(async (tx) => {
       const userRef = db.doc(`users/${uid}`);
       const studentIdRef = db.doc(`studentIds/${studentId}`);
       const [userSnap, studentIdSnap] = await Promise.all([tx.get(userRef), tx.get(studentIdRef)]);
 
-      // Case 1: Established profile already exists — protect from overwrite; allow exact idempotent replay
-      if (userSnap.exists && userSnap.data()?.profileComplete === true) {
-        const existing = userSnap.data();
-        if (existing.accountStatus !== 'active') {
+      const existingUser = userSnap.exists ? userSnap.data() : null;
+      const existingClaim = studentIdSnap.exists ? studentIdSnap.data() : null;
+
+      // Read any secondary docs needed BEFORE performing any transaction writes
+      let prevUserClaimSnap = null;
+      if (existingUser?.studentId && existingUser.studentId !== studentId) {
+        prevUserClaimSnap = await tx.get(db.doc(`studentIds/${existingUser.studentId}`));
+      }
+
+      let otherUserSnap = null;
+      if (existingClaim && existingClaim.uid && existingClaim.uid !== uid) {
+        otherUserSnap = await tx.get(db.doc(`users/${existingClaim.uid}`));
+      }
+
+      // Case 1: Established profile already exists for this UID
+      if (existingUser && existingUser.profileComplete === true) {
+        if (existingUser.accountStatus !== 'active') {
           throw ApiError.forbidden('ACCOUNT_SUSPENDED', 'Your account has been suspended by campus administration.');
         }
-        if (existing.studentId === studentId && existing.name === fullName) {
-          return { userDoc: existing, created: false, idempotent: true };
+
+        // Check whether this user's own previous unverified hold was reclaimed by someone else
+        const ownClaimStillHeld = existingUser.studentId === studentId
+          ? (existingClaim?.uid === uid)
+          : (prevUserClaimSnap?.exists && prevUserClaimSnap.data()?.uid === uid);
+
+        if (existingUser.studentId === studentId && existingUser.name === fullName && ownClaimStillHeld) {
+          // Idempotent retry — also promote hold to verified if caller now has verified email
+          if (emailVerified && (!existingUser.emailVerified || !existingClaim?.verified)) {
+            const promotedUser = {
+              ...existingUser,
+              emailVerified: true,
+              emailVerifiedAt: existingUser.emailVerifiedAt || nowIso,
+              updatedAt: nowIso
+            };
+            tx.set(userRef, promotedUser, { merge: true });
+            tx.set(
+              studentIdRef,
+              { uid, email, verified: true, holdExpiresAtMs: null, verifiedAtMs: nowMs },
+              { merge: true }
+            );
+            return { userDoc: promotedUser, created: false, idempotent: true };
+          }
+          return { userDoc: existingUser, created: false, idempotent: true };
         }
-        throw ApiError.conflict(
-          'PROFILE_ALREADY_EXISTS',
-          'Your student profile is already registered and cannot be overwritten through registration.'
-        );
+
+        // Established verified profiles or still-held active profiles CANNOT be overwritten
+        if (existingUser.emailVerified === true || ownClaimStillHeld) {
+          throw ApiError.conflict(
+            'PROFILE_ALREADY_EXISTS',
+            'Your student profile is already registered and cannot be overwritten through registration.'
+          );
+        }
+        // Otherwise: caller was unverified and their temporary hold was reclaimed -> fall through to claim new ID
       }
 
-      // Case 2: Duplicate Student ID owned by another account — reject cleanly WITHOUT deleting Auth user
-      if (studentIdSnap.exists && studentIdSnap.data()?.uid !== uid) {
-        throw ApiError.conflict(
-          'STUDENT_ID_TAKEN',
-          'An account with this Student ID already exists. Please double-check your Student ID and try again.'
-        );
+      // Case 2: Target Student ID is currently held by another UID
+      if (existingClaim && existingClaim.uid && existingClaim.uid !== uid) {
+        const otherUserData = otherUserSnap?.exists ? otherUserSnap.data() : null;
+        const claimIsVerified = existingClaim.verified === true || otherUserData?.emailVerified === true;
+
+        if (claimIsVerified) {
+          // Permanently protected verified student identity — NEVER delete anyone's Firebase Auth user
+          throw ApiError.conflict(
+            'STUDENT_ID_TAKEN',
+            'An account with this Student ID already exists. Please double-check your Student ID and try again.'
+          );
+        }
+
+        const holdExpiresAtMs = Number(existingClaim.holdExpiresAtMs || 0);
+        const holdExpired = holdExpiresAtMs > 0 && nowMs >= holdExpiresAtMs;
+        const canReclaimUnverifiedHold = Boolean(emailVerified) || holdExpired;
+
+        if (!canReclaimUnverifiedHold) {
+          throw ApiError.conflict(
+            'STUDENT_ID_TAKEN',
+            'This Student ID has a recent pending registration. Verify your email or try again shortly.'
+          );
+        }
+
+        // Safely release the unverified holder's Firestore profile link WITHOUT deleting their Auth user
+        if (otherUserSnap?.exists) {
+          tx.set(
+            db.doc(`users/${existingClaim.uid}`),
+            {
+              profileComplete: false,
+              studentId: null,
+              reservationReclaimedAt: nowIso,
+              updatedAt: nowIso
+            },
+            { merge: true }
+          );
+        }
       }
 
-      // Case 3: Clean atomic reservation + student profile creation
+      // Case 3: Atomic Student ID claim + student profile creation/completion
+      const preservedRole = existingUser?.role === 'admin' ? 'admin' : 'student';
+      const preservedStatus = existingUser?.accountStatus === 'suspended' ? 'suspended' : 'active';
+      if (preservedStatus !== 'active') {
+        throw ApiError.forbidden('ACCOUNT_SUSPENDED', 'Your account has been suspended by campus administration.');
+      }
+
       const newUserDoc = {
         id: uid,
         name: fullName,
         email,
         studentId,
         department,
-        role: 'student', // strictly server-controlled
+        role: preservedRole, // strictly server-controlled
         accountStatus: 'active',
         profileComplete: true,
         emailVerified: Boolean(emailVerified),
         emailVerifiedAt: emailVerified ? nowIso : null,
-        sessionsRevokedAtMs: 0,
-        createdAt: nowIso,
+        sessionsRevokedAtMs: Number(existingUser?.sessionsRevokedAtMs || 0),
+        createdAt: existingUser?.createdAt || nowIso,
         updatedAt: nowIso
       };
 
       tx.set(studentIdRef, {
         uid,
         email,
+        verified: Boolean(emailVerified),
+        claimedAtMs: nowMs,
+        holdExpiresAtMs: emailVerified ? null : nowMs + config.unverifiedStudentIdHoldMs,
         createdAt: nowIso
       });
       tx.set(userRef, newUserDoc);
-      return { userDoc: newUserDoc, created: true, idempotent: false };
+      return { userDoc: newUserDoc, created: !existingUser?.profileComplete, idempotent: false };
     });
 
-    // Only mint an HttpOnly session cookie if the Firebase identity is ALREADY email-verified
-    // (e.g., first-time Google Sign-In or post-verification profile completion) AND caller requested a session.
     const shouldCreateSession = emailVerified && body.createSession === true;
     if (shouldCreateSession) {
       if (txOutcome.userDoc.accountStatus !== 'active') {
@@ -247,7 +393,8 @@ export function registerCloudAuthAndHealthRoutes(router) {
         res,
         config,
         idToken: rawIdToken,
-        rememberMe: Boolean(body.rememberMe)
+        rememberMe: Boolean(body.rememberMe),
+        sessionsRevokedAtMs: Number(txOutcome.userDoc.sessionsRevokedAtMs || 0)
       });
     }
 
@@ -257,6 +404,7 @@ export function registerCloudAuthAndHealthRoutes(router) {
       sessionCreated: shouldCreateSession,
       verificationRequired: !emailVerified,
       verificationMode: 'link',
+      studentIdHoldMinutes: emailVerified ? null : Math.max(1, Math.round(config.unverifiedStudentIdHoldMs / 60000)),
       message: emailVerified
         ? 'Student profile completed successfully.'
         : 'Account profile saved. Click the verification link sent to your @chitkara.edu.in inbox before signing in.'
@@ -280,7 +428,13 @@ export function registerCloudAuthAndHealthRoutes(router) {
     }
 
     const clientIp = extractClientIp(req);
-    enforceRateLimit(`cloud:login:${clientIp}`, 30, 60, 'Too many sign-in attempts. Please wait a minute.');
+    await enforceDistributedRateLimit({
+      db,
+      key: `cloud:login:${clientIp}`,
+      maxAttempts: 30,
+      windowSeconds: 60,
+      message: 'Too many sign-in attempts. Please wait a minute.'
+    });
 
     const body = await readJsonBody(req, MAX_AUTH_BODY_BYTES);
     assertNoPrivilegedFields(body);
@@ -292,40 +446,89 @@ export function registerCloudAuthAndHealthRoutes(router) {
       requireGoogleProvider
     });
 
-    const userRef = db.doc(`users/${uid}`);
-    const userSnap = await userRef.get();
+    const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
 
-    // Never grant marketplace access or mint a session cookie without a completed student profile!
-    if (!userSnap.exists || userSnap.data()?.profileComplete !== true) {
-      throw ApiError.conflict(
-        'PROFILE_INCOMPLETE',
-        'Complete your Chitkara student profile (Full Name and Student ID) before accessing UniMart.',
-        {
-          profileRequired: true,
+    // Atomically verify profile completeness + Student ID ownership and lock claim as verified!
+    const loginTxResult = await db.runTransaction(async (tx) => {
+      const userRef = db.doc(`users/${uid}`);
+      const userSnap = await tx.get(userRef);
+
+      if (!userSnap.exists || userSnap.data()?.profileComplete !== true || !userSnap.data()?.studentId) {
+        return {
+          incomplete: true,
+          message: 'Complete your Chitkara student profile (Full Name and Student ID) before accessing UniMart.',
           prefill: {
             email,
-            name: typeof decoded.name === 'string' ? decoded.name.trim() : ''
+            name: typeof decoded.name === 'string' ? decoded.name.trim() : (userSnap.exists ? userSnap.data()?.name || '' : '')
           }
-        }
-      );
-    }
+        };
+      }
 
-    const userDoc = userSnap.data();
-    if (userDoc.accountStatus !== 'active') {
-      throw ApiError.forbidden('ACCOUNT_SUSPENDED', 'Your account has been suspended by campus administration.');
-    }
+      const userDoc = userSnap.data();
+      if (userDoc.accountStatus !== 'active') {
+        throw ApiError.forbidden('ACCOUNT_SUSPENDED', 'Your account has been suspended by campus administration.');
+      }
 
-    // Keep emailVerified timestamp synchronized in Firestore once verified in Firebase Auth
-    let effectiveUserDoc = userDoc;
-    if (!userDoc.emailVerified) {
-      const nowIso = new Date().toISOString();
-      await userRef.update({
-        emailVerified: true,
-        emailVerifiedAt: nowIso,
-        updatedAt: nowIso
+      const studentIdRef = db.doc(`studentIds/${userDoc.studentId}`);
+      const studentIdSnap = await tx.get(studentIdRef);
+
+      // If this user's prior unverified hold was reclaimed by another verified student,
+      // commit profileComplete: false and require fresh Student ID completion.
+      if (!studentIdSnap.exists || studentIdSnap.data()?.uid !== uid) {
+        tx.set(
+          userRef,
+          {
+            profileComplete: false,
+            studentId: null,
+            updatedAt: nowIso
+          },
+          { merge: true }
+        );
+        return {
+          incomplete: true,
+          message: 'Your earlier unverified Student ID reservation expired or was claimed. Please confirm your Student ID to finish setup.',
+          prefill: {
+            email,
+            name: userDoc.name || (typeof decoded.name === 'string' ? decoded.name.trim() : '')
+          }
+        };
+      }
+
+      const claimDoc = studentIdSnap.data();
+      if (!userDoc.emailVerified || !claimDoc.verified) {
+        const updatedUser = {
+          ...userDoc,
+          emailVerified: true,
+          emailVerifiedAt: userDoc.emailVerifiedAt || nowIso,
+          updatedAt: nowIso
+        };
+        tx.set(userRef, updatedUser, { merge: true });
+        tx.set(
+          studentIdRef,
+          {
+            uid,
+            email,
+            verified: true,
+            holdExpiresAtMs: null,
+            verifiedAtMs: nowMs
+          },
+          { merge: true }
+        );
+        return { incomplete: false, userDoc: updatedUser };
+      }
+
+      return { incomplete: false, userDoc };
+    });
+
+    if (loginTxResult.incomplete) {
+      throw ApiError.conflict('PROFILE_INCOMPLETE', loginTxResult.message, {
+        profileRequired: true,
+        prefill: loginTxResult.prefill
       });
-      effectiveUserDoc = { ...userDoc, emailVerified: true, emailVerifiedAt: nowIso, updatedAt: nowIso };
     }
+
+    const effectiveUserDoc = loginTxResult.userDoc;
 
     await mintAndAttachSessionCookie({
       auth,
@@ -355,18 +558,16 @@ export function registerCloudAuthAndHealthRoutes(router) {
     const allDevices = body?.allDevices === true;
     const rawCookie = readCookie(req, config.cookieName);
 
-    // Always clear browser cookie first
     clearSessionCookie(res, config.cookieName, config.cookieSecure);
 
     if (rawCookie) {
       try {
         const decoded = await auth.verifySessionCookie(rawCookie, false);
         const nowMs = Date.now();
+        const cookieHash = hashSessionCookie(rawCookie);
+        const expiresAtMs = Number(decoded.exp || 0) * 1000 || nowMs + config.rememberMeSessionMaxAgeSeconds * 1000;
+
         if (allDevices) {
-          // Explicit global logout: revoke Firebase refresh tokens + update Firestore watermark
-          // + tombstone current cookie for immediate single-second defense-in-depth
-          const cookieHash = hashSessionCookie(rawCookie);
-          const expiresAtMs = Number(decoded.exp || 0) * 1000 || nowMs + config.rememberMeSessionMaxAgeSeconds * 1000;
           await Promise.all([
             auth.revokeRefreshTokens(decoded.uid),
             db.doc(`users/${decoded.uid}`).set(
@@ -377,18 +578,18 @@ export function registerCloudAuthAndHealthRoutes(router) {
               uid: decoded.uid,
               revokedAtMs: nowMs,
               expiresAtMs
-            })
+            }),
+            cleanupExpiredRevokedSessions(db, { nowMs, limit: 10 })
           ]);
         } else {
-          // Ordinary single-browser logout: record exact cookie hash tombstone
-          // so ONLY this cookie is rejected if replayed, leaving other devices signed in!
-          const cookieHash = hashSessionCookie(rawCookie);
-          const expiresAtMs = Number(decoded.exp || 0) * 1000 || nowMs + config.rememberMeSessionMaxAgeSeconds * 1000;
-          await db.doc(`revokedSessions/${cookieHash}`).set({
-            uid: decoded.uid,
-            revokedAtMs: nowMs,
-            expiresAtMs
-          });
+          await Promise.all([
+            db.doc(`revokedSessions/${cookieHash}`).set({
+              uid: decoded.uid,
+              revokedAtMs: nowMs,
+              expiresAtMs
+            }),
+            cleanupExpiredRevokedSessions(db, { nowMs, limit: 10 })
+          ]);
         }
       } catch {
         // Cookie already expired or invalid; clearing it is sufficient

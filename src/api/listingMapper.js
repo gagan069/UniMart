@@ -21,12 +21,14 @@ export function normalizeBackendListing(raw) {
   const catObj = categories.find((c) => c.id === raw.category_id);
   const subcatObj = catObj?.subcategories?.find((s) => s.id === raw.subcategory_id);
 
-  const photoMeta = Array.isArray(raw.photoMeta) ? raw.photoMeta : [];
+  const photoMeta = Array.isArray(raw.photoMeta)
+    ? raw.photoMeta.map((p) => (p && typeof p === 'object' ? { ...p, id: p.id != null ? String(p.id) : null } : p))
+    : [];
   const photos = Array.isArray(raw.photos)
     ? raw.photos.filter(Boolean)
     : photoMeta.map((p) => p?.url).filter(Boolean);
 
-  const firstThumb = photoMeta[0]?.thumbUrl || raw.thumb || photos[0] || null;
+  const firstThumb = photoMeta[0]?.thumbUrl || photoMeta[0]?.thumbnailUrl || raw.thumb || photos[0] || null;
   const priceNum = raw.price != null ? Number(raw.price) : 0;
   const origPriceNum = raw.origPrice != null
     ? Number(raw.origPrice)
@@ -35,7 +37,9 @@ export function normalizeBackendListing(raw) {
   let normalizedPendingEdit = null;
   if (raw.pendingEdit && typeof raw.pendingEdit === 'object') {
     const pe = raw.pendingEdit;
-    const pePhotoMeta = Array.isArray(pe.photoMeta) ? pe.photoMeta : [];
+    const pePhotoMeta = Array.isArray(pe.photoMeta)
+      ? pe.photoMeta.map((p) => (p && typeof p === 'object' ? { ...p, id: p.id != null ? String(p.id) : null } : p))
+      : [];
     const pePhotos = Array.isArray(pe.photos)
       ? pe.photos.filter(Boolean)
       : pePhotoMeta.map((p) => p?.url).filter(Boolean);
@@ -105,7 +109,7 @@ export function normalizeBackendNotification(raw) {
   const listingId = raw.listingId != null ? String(raw.listingId) : null;
   const linkTo = raw.linkTo !== undefined
     ? raw.linkTo
-    : (listingId && type !== 'listing_removed' ? `/listing/${listingId}` : null);
+    : (listingId && type !== 'listing_removed' ? `/listing/${encodeURIComponent(listingId)}` : null);
 
   return {
     id: raw.id != null ? String(raw.id) : null,

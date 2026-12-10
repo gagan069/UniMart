@@ -32,7 +32,13 @@ import {
 
 import { startCloudLocalServer } from '../server/cloud/localDevServer.mjs';
 import { getCloudAdmin, resetCloudAdminCache } from '../server/cloud/firebaseAdmin.js';
-import { resetRateLimiter } from '../server/cloud/authGuard.js';
+import {
+  enforceDistributedRateLimit,
+  resetRateLimiter,
+  verifyCsrf
+} from '../server/cloud/authGuard.js';
+import { ensureCloudSchemaMetadata } from '../server/cloud/schemaBootstrap.js';
+import { loadCloudConfig } from '../server/cloud/config.js';
 import { runAdminProvisionCli } from '../scripts/cloud-admin-provision.mjs';
 
 const PROJECT_ID = process.env.GCLOUD_PROJECT || 'demo-unimart-c2';
@@ -122,7 +128,7 @@ async function verifyEmailViaEmulator(clientAuth, email) {
 async function main() {
   console.log(`\n=== UniMart Phase C2 Cloud Authentication Test Suite (project=${PROJECT_ID}) ===`);
   const { server, baseUrl } = await startCloudLocalServer({ host: '127.0.0.1', port: 0 });
-  const { auth: adminAuth } = getCloudAdmin();
+  const { auth: adminAuth, db: adminDb, config: adminConfig } = getCloudAdmin();
 
   const client1 = createFirebaseClient('c2-client-1');
   const client2 = createFirebaseClient('c2-client-2');
@@ -140,9 +146,21 @@ async function main() {
     assert.equal(healthVercelRewrite.status, 200);
     assert.equal(healthVercelRewrite.json.status, 'ok');
 
+    // Before bootstrapping cloudMeta/schema, /api/ready MUST honestly report 503 not_ready
+    const unreadyRes = await apiFetch(baseUrl, '/api/ready');
+    assert.equal(unreadyRes.status, 503);
+    assert.equal(unreadyRes.json.status, 'not_ready');
+    assert.equal(unreadyRes.json.components.schema.ok, false);
+
+    // Bootstrap C3-v1 schema metadata and confirm granular readiness succeeds
+    await ensureCloudSchemaMetadata(adminDb, adminConfig);
     const readyRes = await apiFetch(baseUrl, '/api/ready');
     assert.equal(readyRes.status, 200);
     assert.equal(readyRes.json.database, 'firestore');
+    assert.equal(readyRes.json.schemaVersion, 'C3-v1');
+    assert.equal(readyRes.json.components.schema.ok, true);
+    assert.equal(readyRes.json.components.firestore.ok, true);
+    assert.equal(readyRes.json.components.blob.configured, false);
 
     const unknownApi = await apiFetch(baseUrl, '/api/does-not-exist?foo=1');
     assert.equal(unknownApi.status, 404);
@@ -153,9 +171,9 @@ async function main() {
     assert.equal(wrongMethod.status, 405);
     assert.equal(wrongMethod.headers.get('allow'), 'GET');
 
-    const deferredC3 = await apiFetch(baseUrl, '/api/listings?category=books-notes&page=2');
-    assert.equal(deferredC3.status, 501);
-    assert.equal(deferredC3.json.code, 'CLOUD_C3_PENDING');
+    const deferredC4 = await apiFetch(baseUrl, '/api/conversations');
+    assert.equal(deferredC4.status, 501);
+    assert.equal(deferredC4.json.code, 'CLOUD_C4_PENDING');
 
     const oversized = await apiFetch(baseUrl, '/api/auth/login', {
       method: 'POST',
@@ -164,7 +182,7 @@ async function main() {
     });
     assert.equal(oversized.status, 413);
     assert.equal(oversized.json.code, 'PAYLOAD_TOO_LARGE');
-    pass('Vercel rewrite routing, 404/405/413 JSON errors, /api/health, /api/ready, and C3/C4 501 guards');
+    pass('Vercel rewrite routing, 404/405/413 JSON errors, /api/health, honest /api/ready schema check, and C4 501 guard');
 
     // ── 2. CSRF & Content-Type & Role Injection Protection ──
     const missingCsrf = await apiFetch(baseUrl, '/api/auth/login', {
@@ -590,6 +608,200 @@ async function main() {
     const autoCleared = extractSetCookieValue(expiredSessionRes.res, 'unimart_cloud_session');
     assert.ok(autoCleared?.rawHeader.includes('Max-Age=0'), '/api/auth/session must clear expired/invalid cookies');
     pass('Expired/invalid session cookie rejected and automatically cleared on /api/auth/session');
+
+    // ── 17. C3 Correction 5B: Unverified Student-ID Hold Expiry & Verified-Student Priority Claim ──
+    resetRateLimiter();
+    // 17a. Unverified account claims ID -> Verified legitimate student takes priority WITHOUT deleting unverified Auth user
+    const squatterEmail = 'unverified.squatter@chitkara.edu.in';
+    const realStudentEmail = 'verified.owner@chitkara.edu.in';
+    const contestedId = '2110997777';
+
+    const squatterCred = await createUserWithEmailAndPassword(client1.auth, squatterEmail, 'SquatPass123!');
+    const squatterToken = await squatterCred.user.getIdToken(true);
+    const squatterReg = await apiFetch(baseUrl, '/api/auth/register', {
+      method: 'POST',
+      body: { idToken: squatterToken, name: 'Unverified Squat', student_id: contestedId }
+    });
+    assert.equal(squatterReg.status, 201);
+
+    // Another unverified user is blocked while hold is fresh
+    const unverifiedRivalCred = await createUserWithEmailAndPassword(client2.auth, 'rival.unverified@chitkara.edu.in', 'RivalPass123!');
+    const rivalToken = await unverifiedRivalCred.user.getIdToken(true);
+    const rivalBlocked = await apiFetch(baseUrl, '/api/auth/register', {
+      method: 'POST',
+      body: { idToken: rivalToken, name: 'Rival Unverified', student_id: contestedId }
+    });
+    assert.equal(rivalBlocked.status, 409);
+    assert.equal(rivalBlocked.json.code, 'STUDENT_ID_TAKEN');
+
+    // Now legitimate real student verifies email and claims contestedId cleanly!
+    await createUserWithEmailAndPassword(client2.auth, realStudentEmail, 'RealStudent123!');
+    const realVerifiedToken = await verifyEmailViaEmulator(client2.auth, realStudentEmail);
+    const realClaim = await apiFetch(baseUrl, '/api/auth/register', {
+      method: 'POST',
+      body: { idToken: realVerifiedToken, name: 'Real Student', student_id: contestedId, createSession: true }
+    });
+    assert.equal(realClaim.status, 201);
+    assert.equal(realClaim.json.sessionCreated, true);
+
+    // Squatter's Firebase Auth identity MUST NOT have been deleted!
+    const squatterAuthRecord = await adminAuth.getUser(squatterCred.user.uid);
+    assert.equal(squatterAuthRecord.email, squatterEmail);
+
+    // When squatter later verifies email and tries to log in, they get 409 PROFILE_INCOMPLETE and can recover with a fresh ID
+    await signInWithEmailAndPassword(client1.auth, squatterEmail, 'SquatPass123!');
+    const squatterVerifiedToken = await verifyEmailViaEmulator(client1.auth, squatterEmail);
+    const squatterLogin = await apiFetch(baseUrl, '/api/auth/login', {
+      method: 'POST',
+      body: { idToken: squatterVerifiedToken }
+    });
+    assert.equal(squatterLogin.status, 409);
+    assert.equal(squatterLogin.json.code, 'PROFILE_INCOMPLETE');
+    assert.equal(squatterLogin.json.profileRequired, true);
+
+    // Squatter CANNOT overwrite the now-verified real student's claim
+    const squatterHijack = await apiFetch(baseUrl, '/api/auth/profile/complete', {
+      method: 'POST',
+      body: { idToken: squatterVerifiedToken, name: 'Recovered Student', student_id: contestedId }
+    });
+    assert.equal(squatterHijack.status, 409);
+    assert.equal(squatterHijack.json.code, 'STUDENT_ID_TAKEN');
+
+    // Squatter recovers cleanly with their own unused Student ID
+    const squatterRecover = await apiFetch(baseUrl, '/api/auth/profile/complete', {
+      method: 'POST',
+      body: { idToken: squatterVerifiedToken, name: 'Recovered Student', student_id: '2110997778', createSession: true }
+    });
+    assert.equal(squatterRecover.status, 201);
+
+    // 17b. Expired unverified hold can also be reclaimed cleanly by another registrant
+    const expiredHoldId = '2110997779';
+    await adminDb.doc(`studentIds/${expiredHoldId}`).set({
+      uid: 'expired-unverified-uid',
+      email: 'expired.hold@chitkara.edu.in',
+      verified: false,
+      claimedAtMs: Date.now() - 3600_000,
+      holdExpiresAtMs: Date.now() - 1000,
+      createdAt: new Date(Date.now() - 3600_000).toISOString()
+    });
+    const expClaimerCred = await createUserWithEmailAndPassword(client2.auth, 'expired.claimer@chitkara.edu.in', 'ExpPass123!');
+    const expClaimerToken = await expClaimerCred.user.getIdToken(true);
+    const expReclaim = await apiFetch(baseUrl, '/api/auth/register', {
+      method: 'POST',
+      body: { idToken: expClaimerToken, name: 'Expiry Reclaimer', student_id: expiredHoldId }
+    });
+    assert.equal(expReclaim.status, 201);
+    pass('C3 Correction 5B: Unverified Student-ID hold expiry, verified priority takeover, Auth preservation & verified-profile lock');
+
+    // ── 18. C3 Correction 5A: Distributed Firestore-Backed Rate Limiting Across Independent Instances ──
+    const distKey = `c3:dist-test:${Date.now()}`;
+    await enforceDistributedRateLimit({ db: adminDb, key: distKey, maxAttempts: 3, windowSeconds: 60 });
+    await enforceDistributedRateLimit({ db: adminDb, key: distKey, maxAttempts: 3, windowSeconds: 60 });
+    // Simulate a completely separate cold serverless instance by wiping local memory map!
+    resetRateLimiter();
+    await enforceDistributedRateLimit({ db: adminDb, key: distKey, maxAttempts: 3, windowSeconds: 60 });
+    resetRateLimiter();
+    let distBlocked = false;
+    try {
+      await enforceDistributedRateLimit({ db: adminDb, key: distKey, maxAttempts: 3, windowSeconds: 60 });
+    } catch (err) {
+      distBlocked = err?.statusCode === 429 && err?.code === 'RATE_LIMITED';
+    }
+    assert.equal(distBlocked, true, 'Distributed Firestore rate limit must enforce limits across cold/independent instances');
+    pass('C3 Correction 5A: Distributed Firestore rate limiting enforced across independent serverless instances');
+
+    // ── 19. C3 Correction 5C: Production CSRF Hardening & Bounded Revoked-Session Cleanup ──
+    const prodConfig = loadCloudConfig({
+      VERCEL: '1',
+      VERCEL_URL: 'unimart-cloud-preview.vercel.app',
+      UNIMART_CLOUD_ALLOWED_ORIGINS: 'https://unimart-cloud.vercel.app',
+      UNIMART_CLOUD_REQUIRE_ORIGIN_IN_PROD: 'true'
+    });
+    // Spoofed X-Forwarded-Host MUST NOT be trusted
+    assert.throws(
+      () =>
+        verifyCsrf(
+          {
+            headers: {
+              'x-requested-with': 'UniMart',
+              'content-type': 'application/json',
+              'x-forwarded-host': 'evil.example.com',
+              origin: 'https://evil.example.com'
+            }
+          },
+          prodConfig
+        ),
+      (err) => err?.code === 'CSRF_ORIGIN_MISMATCH'
+    );
+    // Origin: null MUST be rejected
+    assert.throws(
+      () =>
+        verifyCsrf(
+          {
+            headers: {
+              'x-requested-with': 'UniMart',
+              'content-type': 'application/json',
+              origin: 'null'
+            }
+          },
+          prodConfig
+        ),
+      (err) => err?.code === 'CSRF_ORIGIN_MISMATCH'
+    );
+    // Sec-Fetch-Site: cross-site MUST be rejected
+    assert.throws(
+      () =>
+        verifyCsrf(
+          {
+            headers: {
+              'x-requested-with': 'UniMart',
+              'content-type': 'application/json',
+              'sec-fetch-site': 'cross-site'
+            }
+          },
+          prodConfig
+        ),
+      (err) => err?.code === 'CSRF_FETCH_SITE_REJECTED'
+    );
+    // Missing Origin AND Referer in production MUST be rejected unless Sec-Fetch-Site: same-origin
+    assert.throws(
+      () =>
+        verifyCsrf(
+          {
+            headers: {
+              'x-requested-with': 'UniMart',
+              'content-type': 'application/json'
+            }
+          },
+          prodConfig
+        ),
+      (err) => err?.code === 'CSRF_ORIGIN_REQUIRED'
+    );
+    // Explicitly trusted production Origin succeeds
+    verifyCsrf(
+      {
+        headers: {
+          'x-requested-with': 'UniMart',
+          'content-type': 'application/json',
+          origin: 'https://unimart-cloud.vercel.app'
+        }
+      },
+      prodConfig
+    );
+
+    // Bounded cleanup of expired revokedSessions on logout
+    const staleRevokedId = `expired_tombstone_${Date.now()}`;
+    await adminDb.doc(`revokedSessions/${staleRevokedId}`).set({
+      uid: 'stale-uid',
+      revokedAtMs: Date.now() - 86400_000,
+      expiresAtMs: Date.now() - 5000
+    });
+    const realCookieVal = extractSetCookieValue(realClaim.res, 'unimart_cloud_session')?.value;
+    assert.ok(realCookieVal);
+    await apiFetch(baseUrl, '/api/auth/logout', { method: 'POST', cookie: realCookieVal, body: {} });
+    const afterCleanupSnap = await adminDb.doc(`revokedSessions/${staleRevokedId}`).get();
+    assert.equal(afterCleanupSnap.exists, false, 'Expired revokedSessions tombstone must be cleaned up opportunistically on logout');
+    pass('C3 Correction 5C: Production CSRF hardening (no X-Forwarded-Host trust, strict missing-Origin policy) & bounded revokedSessions cleanup');
 
     console.log(`\nALL ${passed}/${passed} PHASE C2 CLOUD AUTHENTICATION & SECURITY SUITES PASSED!\n`);
   } finally {

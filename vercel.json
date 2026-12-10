@@ -1,5 +1,11 @@
 {
   "rewrites": [
+    { "source": "/api/media", "destination": "/api/media" },
+    { "source": "/api/media/(.*)", "destination": "/api/media?__path=media/$1" },
+    { "source": "/api/admin/media/(.*)", "destination": "/api/media?__path=admin/media/$1" },
+    { "source": "/api/listings/([^/]+)/photos/([^/]+)", "destination": "/api/media?__path=listings/$1/photos/$2" },
+    { "source": "/api/listings/([^/]+)/pending-edit/photos/([^/]+)", "destination": "/api/media?__path=listings/$1/pending-edit/photos/$2" },
+    { "source": "/api/admin/listings/([^/]+)/pending-edit/photos/([^/]+)", "destination": "/api/media?__path=admin/listings/$1/pending-edit/photos/$2" },
     { "source": "/api", "destination": "/api/index" },
     { "source": "/api/(.*)", "destination": "/api/index?__path=$1" },
     { "source": "/((?!api(?:/|$)).*)", "destination": "/index.html" }

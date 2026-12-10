@@ -1,11 +1,11 @@
 rules_version = '2';
 
-// UniMart Cloud Mode — Cloud Firestore Security Rules (C2 Foundation)
-// Default-deny policy:
-//   - All direct client reads and writes are denied during C2.
-//   - All authentication, profile completion, session management, moderation,
-//     and administrative operations execute exclusively through protected
-//     Vercel serverless handlers via Firebase Admin SDK.
+// UniMart Cloud Mode — Cloud Firestore Security Rules (Phase C2 + C3)
+// Strict default-deny policy:
+//   - All direct client reads and writes remain denied throughout Phase C3.
+//   - All authentication, profile completion, session management, listings,
+//     media upload metadata, moderation, wishlists, and notifications execute
+//     exclusively through protected Vercel serverless handlers via Firebase Admin SDK.
 //   - Future Phase C4 may open narrowly scoped read-only rules ONLY for
 //     authenticated, email-verified, active-status participants on their own
 //     conversation streams and inbox signals.

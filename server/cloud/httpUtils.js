@@ -58,6 +58,10 @@ export class ApiError extends Error {
   static serviceUnavailable(code, message) {
     return new ApiError(503, code, message);
   }
+
+  static insufficientStorage(code, message) {
+    return new ApiError(507, code, message);
+  }
 }
 
 function defaultHttpErrorLabel(status) {
@@ -74,6 +78,7 @@ function defaultHttpErrorLabel(status) {
     case 429: return 'Too Many Requests';
     case 501: return 'Not Implemented';
     case 503: return 'Service Unavailable';
+    case 507: return 'Insufficient Storage';
     default: return 'Internal Server Error';
   }
 }
@@ -96,6 +101,73 @@ export function sendJson(res, statusCode, payload, extraHeaders = {}) {
     res.statusCode = statusCode;
   }
   res.end(JSON.stringify(payload));
+}
+
+export function sendBinary(res, statusCode, buffer, headers = {}) {
+  const bytes = Buffer.isBuffer(buffer) ? buffer : Buffer.from(buffer);
+  if (!res.headersSent) {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Content-Length', String(bytes.length));
+    for (const [key, val] of Object.entries(headers || {})) {
+      if (val !== undefined && val !== null) {
+        res.setHeader(key, val);
+      }
+    }
+    res.statusCode = statusCode;
+  }
+  res.end(bytes);
+}
+
+export async function readRawBody(req, maxBytes = 2_200_000) {
+  if (req.body !== undefined && req.body !== null) {
+    if (Buffer.isBuffer(req.body)) {
+      if (req.body.length > maxBytes) throw ApiError.payloadTooLarge();
+      return req.body;
+    }
+    if (typeof req.body === 'string') {
+      const buf = Buffer.from(req.body, 'utf8');
+      if (buf.length > maxBytes) throw ApiError.payloadTooLarge();
+      return buf;
+    }
+    if (typeof req.body === 'object') {
+      const buf = Buffer.from(JSON.stringify(req.body), 'utf8');
+      if (buf.length > maxBytes) throw ApiError.payloadTooLarge();
+      return buf;
+    }
+  }
+
+  const contentLength = Number(req.headers?.['content-length']);
+  if (Number.isFinite(contentLength) && contentLength > maxBytes) {
+    throw ApiError.payloadTooLarge();
+  }
+
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let totalBytes = 0;
+    let settled = false;
+
+    req.on('data', (chunk) => {
+      if (settled) return;
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      totalBytes += buf.length;
+      if (totalBytes > maxBytes) {
+        settled = true;
+        reject(ApiError.payloadTooLarge());
+        return;
+      }
+      chunks.push(buf);
+    });
+    req.on('end', () => {
+      if (settled) return;
+      settled = true;
+      resolve(Buffer.concat(chunks));
+    });
+    req.on('error', (err) => {
+      if (settled) return;
+      settled = true;
+      reject(err);
+    });
+  });
 }
 
 export function appendSetCookie(res, cookieValue) {
@@ -273,8 +345,8 @@ export function normalizePathname(rawPath) {
 }
 
 export function parseIncomingRequestUrl(req) {
-  const host = req.headers?.['x-forwarded-host'] || req.headers?.host || 'localhost';
-  const proto = req.headers?.['x-forwarded-proto'] || 'http';
+  const host = req.headers?.host || 'localhost';
+  const proto = 'http';
   const parsed = new URL(req.url || '/', `${proto}://${host}`);
 
   // When routed via Vercel rewrite `/api/(.*)` -> `/api?__path=$1`,

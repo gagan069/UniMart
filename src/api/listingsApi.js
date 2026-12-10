@@ -1,7 +1,60 @@
-import { IS_DEMO_MODE } from '../lib/demoMode.js';
+import { IS_DEMO_MODE, IS_CLOUD_MODE } from '../lib/demoMode.js';
 import { apiRequest } from './httpClient.js';
 import { normalizeBackendListing } from './listingMapper.js';
 import { listingsApi as demoListingsApi } from './listingsDemoApi.js';
+
+function normalizePhotoIdForMode(rawId) {
+  if (rawId === undefined || rawId === null) return null;
+  const str = String(rawId).trim();
+  if (!str) return null;
+  if (IS_CLOUD_MODE) return str;
+  return /^\d+$/.test(str) ? Number(str) : str;
+}
+
+function dataUrlToBlob(dataUrl) {
+  const commaIdx = dataUrl.indexOf(',');
+  if (commaIdx <= 0) {
+    throw new Error('Malformed image data URL.');
+  }
+  const header = dataUrl.slice(5, commaIdx).toLowerCase();
+  const mime = header.split(';', 2)[0].trim() || 'image/jpeg';
+  const base64 = dataUrl.slice(commaIdx + 1);
+  const binaryStr = atob(base64);
+  const bytes = new Uint8Array(binaryStr.length);
+  for (let i = 0; i < binaryStr.length; i += 1) {
+    bytes[i] = binaryStr.charCodeAt(i);
+  }
+  return new Blob([bytes], { type: mime });
+}
+
+async function uploadSingleCloudPhoto(photo) {
+  let blob;
+  if (typeof photo === 'string' && photo.startsWith('data:')) {
+    blob = dataUrlToBlob(photo);
+  } else if (typeof photo === 'string') {
+    const response = await fetch(photo, { credentials: 'same-origin' });
+    if (!response.ok) {
+      throw new Error('Unable to load selected photo data.');
+    }
+    blob = await response.blob();
+  } else if (photo && (photo.data || photo.dataUrl)) {
+    const raw = photo.data || photo.dataUrl;
+    blob = typeof raw === 'string' && raw.startsWith('data:') ? dataUrlToBlob(raw) : raw;
+  } else {
+    throw new Error('Unsupported photo upload input.');
+  }
+
+  const contentType = blob.type && blob.type.startsWith('image/') ? blob.type : 'image/jpeg';
+  const res = await apiRequest('/api/media/upload', {
+    method: 'POST',
+    headers: { 'Content-Type': contentType },
+    body: blob
+  });
+  if (!res?.uploadId) {
+    throw new Error('Photo upload did not return an upload identifier.');
+  }
+  return { uploadId: String(res.uploadId) };
+}
 
 async function assetOrUrlToDataUrl(url) {
   const response = await fetch(url, { credentials: 'same-origin' });
@@ -17,7 +70,32 @@ async function assetOrUrlToDataUrl(url) {
   });
 }
 
-async function toFullPhotoUploads(photos = []) {
+async function toFullPhotoUploads(photos = [], existingListing = null) {
+  if (IS_CLOUD_MODE) {
+    const metaList = Array.isArray(existingListing?.photoMeta) ? existingListing.photoMeta : [];
+    const results = [];
+    for (const photo of photos) {
+      if (!photo) continue;
+      if (typeof photo === 'object' && photo.uploadId) {
+        results.push({ uploadId: String(photo.uploadId) });
+      } else if (typeof photo === 'object' && photo.existingPhotoId != null) {
+        results.push({ existingPhotoId: String(photo.existingPhotoId) });
+      } else if (typeof photo === 'string' && !photo.startsWith('data:')) {
+        const matched = metaList.find(
+          (m) => m && (m.url === photo || m.thumbUrl === photo || m.thumbnailUrl === photo)
+        );
+        if (matched?.id != null) {
+          results.push({ existingPhotoId: String(matched.id) });
+        } else {
+          results.push(await uploadSingleCloudPhoto(photo));
+        }
+      } else {
+        results.push(await uploadSingleCloudPhoto(photo));
+      }
+    }
+    return results;
+  }
+
   const results = [];
   for (const photo of photos) {
     if (!photo) continue;
@@ -34,26 +112,40 @@ async function toFullPhotoUploads(photos = []) {
 }
 
 async function toPendingEditPhotoSlots(photos = [], existingListing = null) {
-  const metaList = Array.isArray(existingListing?.photoMeta) ? existingListing.photoMeta : [];
+  const liveMeta = Array.isArray(existingListing?.photoMeta) ? existingListing.photoMeta : [];
+  const pendingMeta = Array.isArray(existingListing?.pendingEdit?.photoMeta)
+    ? existingListing.pendingEdit.photoMeta
+    : [];
+  const metaList = [...liveMeta, ...pendingMeta];
   const slots = [];
   for (const photo of photos) {
     if (!photo) continue;
     if (typeof photo === 'string') {
       if (photo.startsWith('data:')) {
-        slots.push({ data: photo });
+        slots.push(IS_CLOUD_MODE ? await uploadSingleCloudPhoto(photo) : { data: photo });
       } else {
-        const matched = metaList.find((m) => m && (m.url === photo || m.thumbUrl === photo));
+        const matched = metaList.find(
+          (m) => m && (m.url === photo || m.thumbUrl === photo || m.thumbnailUrl === photo)
+        );
         if (matched?.id != null) {
-          slots.push({ existingPhotoId: Number(matched.id) });
+          slots.push({ existingPhotoId: normalizePhotoIdForMode(matched.id) });
+        } else if (IS_CLOUD_MODE) {
+          slots.push(await uploadSingleCloudPhoto(photo));
         } else {
           const dataUrl = await assetOrUrlToDataUrl(photo);
           slots.push({ data: dataUrl });
         }
       }
+    } else if (photo.uploadId) {
+      slots.push({ uploadId: String(photo.uploadId) });
     } else if (photo.existingPhotoId != null) {
-      slots.push({ existingPhotoId: Number(photo.existingPhotoId) });
+      slots.push({ existingPhotoId: normalizePhotoIdForMode(photo.existingPhotoId) });
     } else if (photo.data || photo.dataUrl) {
-      slots.push({ data: photo.data || photo.dataUrl });
+      slots.push(
+        IS_CLOUD_MODE
+          ? await uploadSingleCloudPhoto(photo.data || photo.dataUrl)
+          : { data: photo.data || photo.dataUrl }
+      );
     }
   }
   return slots;
@@ -65,6 +157,8 @@ function buildPublicQueryString(query = {}) {
   if (query.search && String(query.search).trim()) params.set('q', String(query.search).trim());
   const cat = query.category ?? query.category_id;
   if (cat && cat !== 'All') params.set('category', String(cat));
+  const subcat = query.subcategory ?? query.subcategory_id;
+  if (subcat && subcat !== 'All') params.set('subcategory', String(subcat));
   const rawConditions = Array.isArray(query.conditions)
     ? query.conditions.map((c) => String(c).trim()).filter(Boolean)
     : query.condition && String(query.condition).trim()
@@ -181,6 +275,7 @@ export const listingsApi = {
         : null,
       meetupSpot: (data.meetupSpot || data.notes || data.meetup_spot || '').trim(),
       hasNotes: Boolean(data.hasNotes ?? data.has_notes),
+      ...(IS_CLOUD_MODE && data.clientRequestId ? { clientRequestId: String(data.clientRequestId) } : {}),
       photos
     };
 
@@ -234,7 +329,7 @@ export const listingsApi = {
     // 2. Rejected listing resubmission (edits + photos -> back to pending review)
     if (status === 'rejected') {
       const photos = Array.isArray(updates.photos)
-        ? await toFullPhotoUploads(updates.photos)
+        ? await toFullPhotoUploads(updates.photos, existing)
         : undefined;
       const body = {
         expectedListingVersion,

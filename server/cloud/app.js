@@ -1,40 +1,39 @@
 /**
- * UniMart Cloud Mode — Consolidated API Application Router
+ * UniMart Cloud Mode — Consolidated JSON API Application Router (Phase C2 + C3)
  *
- * Mounts all Phase C2 Health & Authentication routes on one CloudRouter instance
- * shared identically by Vercel Serverless (`api/index.js`) and local Cloud dev (`localDevServer.mjs`).
+ * Mounts all Health, Authentication, Marketplace Listing, Admin Moderation, Wishlist,
+ * and Seller Notification routes on one CloudRouter (`api/index.js`).
  *
- * Future C3 (marketplace/moderation/wishlist/notifications) and C4 (messaging) endpoints
- * return explicit structured JSON 501 responses during C2 rather than silent fallbacks or HTML.
+ * Media upload & photo streaming routes run on the isolated `api/media.js` function.
+ * Phase C4 Messaging endpoints explicitly return structured JSON 501 responses until C4.
  */
 
 import { CloudRouter, applyNoStoreHeaders, sendJson } from './httpUtils.js';
 import { registerCloudAuthAndHealthRoutes } from './handlers/authHandlers.js';
+import { registerCloudListingRoutes } from './handlers/listingHandlers.js';
+import { registerCloudAdminModerationRoutes } from './handlers/adminModerationHandlers.js';
+import { registerCloudWishlistRoutes } from './handlers/wishlistHandlers.js';
+import { registerCloudNotificationRoutes } from './handlers/notificationHandlers.js';
 
-function registerDeferredPhaseNotices(router) {
-  const pendingNotice = (phase, domain) => async ({ res }) => {
+function registerDeferredC4MessagingNotices(router) {
+  const pendingC4 = async ({ res }) => {
     applyNoStoreHeaders(res);
     sendJson(res, 501, {
       error: 'Not Implemented',
-      code: `CLOUD_${phase}_PENDING`,
-      message: `Cloud Mode ${domain} APIs are scheduled for Phase ${phase} and are not enabled in Phase C2.`
+      code: 'CLOUD_C4_PENDING',
+      message: 'Cloud Mode cross-device messaging is scheduled for Phase C4 and is not yet enabled.'
     });
   };
 
-  // C3 deferred marketplace, moderation, wishlist & notifications endpoints
-  router.register('GET', '/api/listings', pendingNotice('C3', 'marketplace catalog'));
-  router.register('POST', '/api/listings', pendingNotice('C3', 'marketplace listings'));
-  router.register('GET', '/api/listings/mine', pendingNotice('C3', 'seller listings'));
-  router.register('GET', '/api/listings/{id}', pendingNotice('C3', 'listing details'));
-  router.register('GET', '/api/wishlist', pendingNotice('C3', 'wishlist'));
-  router.register('GET', '/api/notifications', pendingNotice('C3', 'notifications'));
-  router.register('GET', '/api/admin/summary', pendingNotice('C3', 'admin moderation'));
-  router.register('GET', '/api/admin/listings', pendingNotice('C3', 'admin moderation'));
-
-  // C4 deferred messaging endpoints
-  router.register('GET', '/api/conversations/unread-count', pendingNotice('C4', 'messaging'));
-  router.register('GET', '/api/conversations', pendingNotice('C4', 'messaging'));
-  router.register('POST', '/api/conversations', pendingNotice('C4', 'messaging'));
+  router.register('GET', '/api/conversations/unread-count', pendingC4);
+  router.register('GET', '/api/conversations', pendingC4);
+  router.register('POST', '/api/conversations', pendingC4);
+  router.register('GET', '/api/conversations/{id}', pendingC4);
+  router.register('GET', '/api/conversations/{id}/messages', pendingC4);
+  router.register('POST', '/api/conversations/{id}/messages', pendingC4);
+  router.register('POST', '/api/conversations/{id}/read', pendingC4);
+  router.register('PUT', '/api/conversations/{id}/messages/{messageId}/reaction', pendingC4);
+  router.register('DELETE', '/api/conversations/{id}/messages/{messageId}/reaction', pendingC4);
 }
 
 let sharedRouter = null;
@@ -42,7 +41,11 @@ let sharedRouter = null;
 export function createCloudRouter() {
   const router = new CloudRouter();
   registerCloudAuthAndHealthRoutes(router);
-  registerDeferredPhaseNotices(router);
+  registerCloudListingRoutes(router);
+  registerCloudAdminModerationRoutes(router);
+  registerCloudWishlistRoutes(router);
+  registerCloudNotificationRoutes(router);
+  registerDeferredC4MessagingNotices(router);
   return router;
 }
 

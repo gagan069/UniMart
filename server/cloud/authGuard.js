@@ -1,5 +1,5 @@
 /**
- * UniMart Cloud Mode — Server-Authoritative Auth, Session Cookie, CSRF & Rate-Limit Guards
+ * UniMart Cloud Mode — Server-Authoritative Auth, Session Cookie, CSRF & Distributed Rate-Limit Guards
  *
  * Security invariants enforced independently of Firestore security rules:
  *   1. Firebase Admin SDK cryptographic verification of ID tokens & session cookies
@@ -7,90 +7,141 @@
  *   2. Exact @chitkara.edu.in domain check and verified email enforcement.
  *   3. Firestore authoritative profile check: profileComplete === true, accountStatus === 'active',
  *      and single authoritative role source (`users/{uid}.role`).
- *   4. Single-session ordinary-logout revocation (`revokedSessions/{sha256(cookie)}`)
- *      distinct from global revocation (`revokeRefreshTokens` + `sessionsRevokedAtMs`).
- *   5. Same-origin CSRF check (`X-Requested-With: UniMart` + Origin/Referer host match).
+ *   4. Single-session ordinary-logout revocation (`revokedSessions/{sha256(cookie)}`) with
+ *      bounded opportunistic cleanup, distinct from global revocation (`revokeRefreshTokens` + `sessionsRevokedAtMs`).
+ *   5. Production-hardened CSRF guard: explicitly trusted origins only (NEVER trusts client-supplied
+ *      `X-Forwarded-Host`), rejects `Origin: null` and cross-site `Sec-Fetch-Site`, requires
+ *      `X-Requested-With: UniMart`, and defines explicit missing Origin/Referer policy.
+ *   6. Distributed Firestore-backed rate limits + cheap per-instance burst pre-guard.
  */
 
 import crypto from 'node:crypto';
 import { getCloudAdmin } from './firebaseAdmin.js';
 import { ApiError, clearSessionCookie, readCookie } from './httpUtils.js';
 import { normalizeChitkaraEmail, toPublicUserMap } from './validators.js';
+import {
+  enforceDistributedRateLimit,
+  enforceMemoryRateLimit,
+  resetMemoryRateLimiter,
+  cleanupExpiredRateLimits
+} from './rateLimiter.js';
 
-const rateBuckets = new Map();
-
-export function resetRateLimiter() {
-  rateBuckets.clear();
-}
-
-export function enforceRateLimit(key, maxAttempts, windowSeconds, message) {
-  const now = Date.now();
-  const cutoff = now - windowSeconds * 1000;
-  let timestamps = rateBuckets.get(key) || [];
-  timestamps = timestamps.filter((t) => t > cutoff);
-  if (timestamps.length >= maxAttempts) {
-    const oldest = timestamps[0];
-    const retryAfter = Math.max(1, Math.ceil((oldest + windowSeconds * 1000 - now) / 1000));
-    rateBuckets.set(key, timestamps);
-    throw ApiError.tooManyRequests(message || 'Too many requests. Please wait briefly.', retryAfter);
-  }
-  timestamps.push(now);
-  rateBuckets.set(key, timestamps);
-  // Bounded memory guard for long-lived instances
-  if (rateBuckets.size > 5000) {
-    const firstKey = rateBuckets.keys().next().value;
-    if (firstKey) rateBuckets.delete(firstKey);
-  }
-}
+export {
+  enforceDistributedRateLimit,
+  enforceMemoryRateLimit as enforceRateLimit,
+  resetMemoryRateLimiter as resetRateLimiter,
+  cleanupExpiredRateLimits
+};
 
 export function hashSessionCookie(rawCookie) {
   return crypto.createHash('sha256').update(String(rawCookie), 'utf8').digest('hex');
 }
 
-function extractOrigin(req) {
-  const origin = req.headers?.origin;
-  if (typeof origin === 'string' && origin.trim()) {
-    return origin.trim().replace(/\/+$/, '').toLowerCase();
+export async function cleanupExpiredRevokedSessions(db, { nowMs = Date.now(), limit = 10 } = {}) {
+  try {
+    const snap = await db
+      .collection('revokedSessions')
+      .where('expiresAtMs', '<=', nowMs)
+      .limit(limit)
+      .get();
+    if (snap.empty) return 0;
+    const batch = db.batch();
+    for (const doc of snap.docs) {
+      batch.delete(doc.ref);
+    }
+    await batch.commit();
+    return snap.size;
+  } catch {
+    return 0;
   }
-  const referer = req.headers?.referer;
-  if (typeof referer === 'string' && referer.trim()) {
-    try {
-      const parsed = new URL(referer.trim());
-      return parsed.origin.toLowerCase();
-    } catch {
-      return null;
+}
+
+function isLocalDevHost(host) {
+  if (!host || typeof host !== 'string') return false;
+  const trimmed = host.trim().toLowerCase();
+  return /^(localhost|127\.0\.0\.1|\[::1\])(:\d{1,5})?$/.test(trimmed);
+}
+
+function buildTrustedOrigins(req, config) {
+  const trusted = new Set();
+  for (const origin of config.allowedOrigins || []) {
+    trusted.add(origin);
+  }
+  for (const origin of config.vercelPlatformOrigins || []) {
+    trusted.add(origin);
+  }
+  // NEVER trust client-supplied `x-forwarded-host`!
+  // Only allow local loopback `Host` header in non-production / emulator mode.
+  if (!config.isProd || config.isEmulator) {
+    const hostHeader = String(req.headers?.host || '').trim().toLowerCase();
+    if (isLocalDevHost(hostHeader)) {
+      trusted.add(`http://${hostHeader}`);
+      trusted.add(`https://${hostHeader}`);
     }
   }
-  return null;
+  return trusted;
 }
 
 export function verifyCsrf(req, config, { requireJsonContentType = true } = {}) {
+  // 1. Custom non-simple header blocks HTML form submissions and simple cross-origin requests
   const requestedWith = String(req.headers?.['x-requested-with'] || '').trim();
   if (requestedWith.toLowerCase() !== 'unimart') {
     throw ApiError.forbidden('CSRF_HEADER_REQUIRED', 'Missing required X-Requested-With security header.');
   }
 
+  // 2. Enforce JSON Content-Type where expected
   if (requireJsonContentType) {
     const ct = String(req.headers?.['content-type'] || '').toLowerCase();
-    if (!ct.includes('application/json')) {
+    const mediaType = ct.split(';', 2)[0].trim();
+    if (mediaType !== 'application/json') {
       throw ApiError.unsupportedMediaType('Content-Type must be application/json.');
     }
   }
 
-  const requestOrigin = extractOrigin(req);
-  if (requestOrigin) {
-    const host = String(req.headers?.['x-forwarded-host'] || req.headers?.host || '').trim().toLowerCase();
-    const expectedSameOrigins = new Set(config.allowedOrigins || []);
-    if (host) {
-      expectedSameOrigins.add(`http://${host}`);
-      expectedSameOrigins.add(`https://${host}`);
-    }
-    if (process.env.VERCEL_URL) {
-      expectedSameOrigins.add(`https://${String(process.env.VERCEL_URL).trim().toLowerCase()}`);
-    }
-    if (!expectedSameOrigins.has(requestOrigin)) {
+  const trustedOrigins = buildTrustedOrigins(req, config);
+  const rawOrigin = req.headers?.origin;
+  const rawReferer = req.headers?.referer;
+  const secFetchSite = String(req.headers?.['sec-fetch-site'] || '').trim().toLowerCase();
+
+  // 3. Reject cross-site Fetch Metadata headers whenever present
+  if (secFetchSite && secFetchSite !== 'same-origin' && secFetchSite !== 'none') {
+    throw ApiError.forbidden('CSRF_FETCH_SITE_REJECTED', 'Cross-site state-changing request rejected.');
+  }
+
+  // 4. Explicit Origin / Referer verification against trusted origins ONLY
+  if (typeof rawOrigin === 'string' && rawOrigin.trim() !== '') {
+    const normOrigin = rawOrigin.trim().replace(/\/+$/, '').toLowerCase();
+    if (normOrigin === 'null' || !trustedOrigins.has(normOrigin)) {
       throw ApiError.forbidden('CSRF_ORIGIN_MISMATCH', 'Cross-origin request rejected.');
     }
+    return;
+  }
+
+  if (typeof rawReferer === 'string' && rawReferer.trim() !== '') {
+    let refererOrigin = null;
+    try {
+      const parsed = new URL(rawReferer.trim());
+      if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+        refererOrigin = parsed.origin.toLowerCase();
+      }
+    } catch {
+      refererOrigin = null;
+    }
+    if (!refererOrigin || !trustedOrigins.has(refererOrigin)) {
+      throw ApiError.forbidden('CSRF_REFERER_MISMATCH', 'Cross-origin referer rejected.');
+    }
+    return;
+  }
+
+  // 5. Both Origin and Referer are absent:
+  // In production (non-emulator), browsers send Origin on same-origin POST/PUT/PATCH/DELETE.
+  // Require explicit Origin/Referer in production unless `Sec-Fetch-Site: same-origin` is asserted
+  // or operator explicitly sets UNIMART_CLOUD_REQUIRE_ORIGIN_IN_PROD=false.
+  if (config.isProd && !config.isEmulator && config.requireOriginInProd && secFetchSite !== 'same-origin') {
+    throw ApiError.forbidden(
+      'CSRF_ORIGIN_REQUIRED',
+      'Missing Origin or Referer header on production state-changing request.'
+    );
   }
 }
 
@@ -127,7 +178,6 @@ export async function verifyIncomingIdToken(
     throw ApiError.unauthorized('INVALID_ID_TOKEN', 'Invalid or tampered Firebase authentication token.');
   }
 
-  // Explicitly verify project audience & issuer match when projectId is known
   const expectedProjectId = config.projectId || decoded.aud;
   if (expectedProjectId && decoded.aud !== expectedProjectId) {
     throw ApiError.unauthorized('INVALID_TOKEN_AUDIENCE', 'Authentication token audience mismatch.');
@@ -210,7 +260,6 @@ export async function resolveAuthenticatedSession(req, res, { optional = false, 
 
   const [userSnap, revokedSnap] = await db.getAll(userRef, revokedRef);
 
-  // 1. Check single-browser ordinary-logout revocation tombstone
   if (revokedSnap.exists) {
     if (clearInvalidCookie && res) {
       clearSessionCookie(res, config.cookieName, config.cookieSecure);
@@ -219,7 +268,6 @@ export async function resolveAuthenticatedSession(req, res, { optional = false, 
     throw ApiError.unauthorized('SESSION_REVOKED', 'This session was logged out. Please sign in again.');
   }
 
-  // 2. Check completed student profile exists
   if (!userSnap.exists || userSnap.data()?.profileComplete !== true) {
     if (clearInvalidCookie && res) {
       clearSessionCookie(res, config.cookieName, config.cookieSecure);
@@ -233,9 +281,6 @@ export async function resolveAuthenticatedSession(req, res, { optional = false, 
 
   const userDoc = userSnap.data();
 
-  // 3. Check global revocation watermark (defense-in-depth alongside Firebase tokensValidAfterTime)
-  // Note: Firebase JWT auth_time is rounded to whole seconds, so compare at second precision
-  // or check issued-at (`iat`) in milliseconds against `sessionsRevokedAtMs`.
   const cookieIssuedAtMs = Number(decoded.iat || 0) * 1000;
   const revokedAtMs = Number(userDoc.sessionsRevokedAtMs || 0);
   if (revokedAtMs > 0 && cookieIssuedAtMs <= revokedAtMs) {
@@ -246,7 +291,6 @@ export async function resolveAuthenticatedSession(req, res, { optional = false, 
     throw ApiError.unauthorized('SESSION_REVOKED', 'All sessions for this account were revoked. Please sign in again.');
   }
 
-  // 4. Verify active account status
   if (userDoc.accountStatus !== 'active') {
     if (clearInvalidCookie && res) {
       clearSessionCookie(res, config.cookieName, config.cookieSecure);
@@ -255,7 +299,6 @@ export async function resolveAuthenticatedSession(req, res, { optional = false, 
     throw ApiError.forbidden('ACCOUNT_SUSPENDED', 'Your account has been suspended by campus administration.');
   }
 
-  // 5. Verify email verified + exact university domain
   if (decoded.email_verified !== true) {
     if (clearInvalidCookie && res) {
       clearSessionCookie(res, config.cookieName, config.cookieSecure);
@@ -289,7 +332,6 @@ export async function requireVerified(req, res) {
 
 export async function requireAdmin(req, res) {
   const session = await requireVerified(req, res);
-  // Single authoritative role source: Firestore `users/{uid}.role`
   if (session.userDoc.role !== 'admin') {
     throw ApiError.forbidden('ADMIN_REQUIRED', 'Campus administrator privileges are required.');
   }

@@ -41,7 +41,7 @@ const ListingCard = memo(function ListingCard({
     categories.find((c) => c.id === itemCatId)?.subcategories?.find((s) => s.id === item.subcategory_id)?.name
   );
 
-  const detailUrl = `/listing/${item.id}`;
+  const detailUrl = `/listing/${encodeURIComponent(item.id)}`;
   const currentBrowseRoute = `${location.pathname}${location.search}`;
   const isWishlisted = useSelector(selectIsWishlisted(item.id));
   const pendingToggleIds = useSelector(selectWishlistPendingIds);
