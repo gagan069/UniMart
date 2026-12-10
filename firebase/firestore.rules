@@ -1,17 +1,47 @@
 rules_version = '2';
 
-// UniMart Cloud Mode — Cloud Firestore Security Rules (Phase C2 + C3)
+// UniMart Cloud Mode — Cloud Firestore Security Rules (Phase C2 + C3 + C4)
 // Strict default-deny policy:
-//   - All direct client reads and writes remain denied throughout Phase C3.
-//   - All authentication, profile completion, session management, listings,
-//     media upload metadata, moderation, wishlists, and notifications execute
-//     exclusively through protected Vercel serverless handlers via Firebase Admin SDK.
-//   - Future Phase C4 may open narrowly scoped read-only rules ONLY for
-//     authenticated, email-verified, active-status participants on their own
-//     conversation streams and inbox signals.
+//   - All direct client reads and writes remain DENIED across users, studentIds,
+//     listings, conversations, messages, idempotency, mediaUploads, wishlist,
+//     notifications, revokedSessions, rateLimits, and cloudMeta.
+//   - All authoritative marketplace and messaging operations execute exclusively
+//     through protected Vercel serverless handlers via Firebase Admin SDK.
+//   - ONLY exception (C4): an explicitly authenticated, verified, active student
+//     with a valid non-revoked session-linked custom token may `get` their OWN
+//     lightweight realtime change signal at `/users/{uid}/chatSignals/inbox`, which
+//     contains ONLY opaque revision/sequence/timestamp watermarks (ZERO message bodies,
+//     emails, student IDs, or conversation titles).
 
 service cloud.firestore {
   match /databases/{database}/documents {
+    function hasValidRealtimeSession(uid) {
+      let userPath = /databases/$(database)/documents/users/$(uid);
+      return request.auth != null
+        && request.auth.uid == uid
+        && request.auth.token.emailVerified == true
+        && request.auth.token.emailDomain == 'chitkara.edu.in'
+        && request.auth.token.rtSessionHash is string
+        && request.auth.token.rtIssuedAtMs is int
+        && request.auth.token.rtExpiresAtMs is int
+        && request.time.toMillis() < request.auth.token.rtExpiresAtMs
+        && !exists(/databases/$(database)/documents/revokedSessions/$(request.auth.token.rtSessionHash))
+        && exists(userPath)
+        && get(userPath).data.profileComplete == true
+        && get(userPath).data.emailVerified == true
+        && get(userPath).data.accountStatus == 'active'
+        && (
+          !(get(userPath).data.sessionsRevokedAtMs is int)
+          || get(userPath).data.sessionsRevokedAtMs == 0
+          || request.auth.token.rtIssuedAtMs > get(userPath).data.sessionsRevokedAtMs
+        );
+    }
+
+    match /users/{uid}/chatSignals/inbox {
+      allow get: if hasValidRealtimeSession(uid);
+      allow list, write: if false;
+    }
+
     match /{document=**} {
       allow read, write: if false;
     }

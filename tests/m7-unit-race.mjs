@@ -8,7 +8,17 @@ const assetLoaderSource = `
       return { shortCircuit: true, format: 'module', source: 'export default "stub-asset";' };
     }
     if (url.endsWith('/src/lib/demoMode.js')) {
-      return { shortCircuit: true, format: 'module', source: 'export const IS_DEMO_MODE = false;' };
+      return {
+        shortCircuit: true,
+        format: 'module',
+        source: [
+          'export const IS_DEMO_MODE = false;',
+          'export const IS_PUBLIC_SHOWCASE = false;',
+          'export const IS_CLOUD_MODE = false;',
+          'export const IS_CLOUD_GOOGLE_AUTH_ENABLED = false;',
+          'export const APP_MODE = "backend";'
+        ].join(' ')
+      };
     }
     return nextLoad(url, context);
   }

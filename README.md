@@ -161,6 +161,25 @@ npm run preview
 
 ---
 
+## Cloud Mode Architecture (Firebase Spark + Vercel Hobby, ₹0 Budget)
+
+On branch `firebase-backend`, UniMart supports an explicit third deployment target (`VITE_APP_MODE=cloud`, served via `api/index.js` + `api/media.js` on Vercel Hobby) without altering Ordinary Java/MySQL Mode or Demo/Showcase Modes:
+
+| Dimension | Ordinary Mode (Java 21 + MySQL `V007`) | Cloud Mode (`VITE_APP_MODE=cloud`) |
+|---|---|---|
+| **Hosting & API** | Local `HttpServer` (`:8080`) + Vite proxy | Vercel Hobby SPA + 2 Serverless Functions (`api/index.js`, `api/media.js`) |
+| **Authentication** | PBKDF2 (`600k` iters), MySQL `sessions`, SMTP 6-digit OTP | Firebase Auth Spark (native verification/reset links, optional Google SSO), HttpOnly `createSessionCookie`, `revokedSessions`, `sessionsRevokedAtMs`, strict `@chitkara.edu.in` + admin CLI |
+| **Primary Database** | MySQL 8.0 (`13` normalized tables, `V001`–`V007`) | Cloud Firestore Standard Spark (ACID multi-doc transactions, deterministic IDs, `C4-v1` schema metadata) |
+| **Product Photos** | Local filesystem (`uploads/`) | Private Vercel Blob Hobby (`staged/` -> `attached/` with server-authorized streaming, `uploading` lease recovery, `800 MB` soft quota) |
+| **Messaging Sync** | Adaptive REST polling (`2s` / `5s` / `12s`) | Hybrid **Firestore Change-Signal Listener** (`users/{uid}/chatSignals/inbox`, ZERO message bodies) + authenticated incremental REST (`afterSeq` / `updatedAfterMs`) + conservative fallback (`15s`/`30s`/`60s`–`120s`) |
+
+### Local Cloud Mode Emulator Testing
+- Copy `.env.cloud.example` to `.env.cloud` for local tests (never commit real secrets or `BLOB_READ_WRITE_TOKEN`).
+- Build Cloud Mode pointing to Auth (`:9099`) & Firestore (`:8085`) emulators and execute the full C2/C3/C4 integration and multi-browser CDP suites via `firebase emulators:exec --config firebase.json --only auth,firestore`.
+- See [docs/MESSAGING_ARCHITECTURE.md](docs/MESSAGING_ARCHITECTURE.md#6-cloud-mode-messaging--hybrid-realtime-architecture-phase-c4) for complete Firestore collections, transaction boundaries, listener security rules, Spark/Hobby free-tier quota projections (10 / 25 / 50 active students), and remaining **C5 live provisioning prerequisites** (owner Firebase Spark project, Firebase Auth providers & authorized domains, Firestore rules deployment, and live Private Vercel Blob token).
+
+---
+
 ## Troubleshooting & Limitations
 
 - **Database Connection Failures (`/api/ready` returns HTTP `503`)**: Ensure MySQL 8.0 is running on `127.0.0.1:3306`, verify `backend/.env` credentials, and apply migrations `V001` through `V007` using [database/README.md](database/README.md).

@@ -49,6 +49,7 @@ import { startCloudLocalServer } from '../server/cloud/localDevServer.mjs';
 import { getCloudAdmin, resetCloudAdminCache } from '../server/cloud/firebaseAdmin.js';
 import { resetRateLimiter } from '../server/cloud/authGuard.js';
 import { ensureCloudSchemaMetadata } from '../server/cloud/schemaBootstrap.js';
+import { reclaimUnattachedUpload } from '../server/cloud/mediaCleanup.js';
 import { runAdminProvisionCli } from '../scripts/cloud-admin-provision.mjs';
 
 let passed = 0;
@@ -172,11 +173,11 @@ async function main() {
     const ready = await apiReq(baseUrl, '/api/ready');
     assert.equal(ready.status, 200);
     assert.equal(ready.json.status, 'ready');
-    assert.equal(ready.json.schemaVersion, 'C3-v1');
+    assert.equal(ready.json.schemaVersion, 'C4-v1');
     assert.equal(ready.json.components.blob.configured, true);
     assert.equal(ready.json.components.blob.driver, 'local-test-adapter');
     assert.equal(ready.json.components.blob.liveConnectivityVerified, false);
-    pass('Readiness reports C3-v1 schema + honest local-test-adapter driver (liveConnectivityVerified=false)');
+    pass('Readiness reports C4-v1 schema + honest local-test-adapter driver (liveConnectivityVerified=false)');
 
     // Create 3 independent verified users: Seller, Buyer, Admin
     const seller = await createVerifiedSession({
@@ -875,6 +876,44 @@ async function main() {
     const sweptDoc = await db.doc(`mediaUploads/${orphanUpload.json.uploadId}`).get();
     assert.equal(sweptDoc.data()?.status, 'orphan_deleted');
 
+    // Verify recoverable durable `uploading` lease reservation & idempotent single-decrement (C3 closeout 24B)
+    const quotaBeforeCrash = (await db.doc('cloudMeta/storageQuota').get()).data();
+    const crashedUploadId = 'upl_crash_recovery_test';
+    const crashedBytes = 4096;
+    await db.runTransaction(async (tx) => {
+      const qSnap = await tx.get(db.doc('cloudMeta/storageQuota'));
+      const cur = qSnap.data() || {};
+      tx.set(
+        db.doc('cloudMeta/storageQuota'),
+        {
+          totalBytes: Number(cur.totalBytes || 0) + crashedBytes,
+          stagedBlobCount: Number(cur.stagedBlobCount || 0) + 2
+        },
+        { merge: true }
+      );
+      tx.set(db.doc(`mediaUploads/${crashedUploadId}`), {
+        id: crashedUploadId,
+        ownerUid: seller.uid,
+        status: 'uploading',
+        listingId: null,
+        storageKey: `staged/${seller.uid}/${crashedUploadId}.jpg`,
+        thumbnailStorageKey: `staged/${seller.uid}/${crashedUploadId}-thumb.jpg`,
+        totalBytes: crashedBytes,
+        blobCount: 2,
+        quotaReserved: true,
+        quotaReclaimed: false,
+        expiresAtMs: Date.now() - 1000
+      });
+    });
+    const r1 = await reclaimUnattachedUpload(db, config, crashedUploadId);
+    const r2 = await reclaimUnattachedUpload(db, config, crashedUploadId);
+    assert.equal(r1.sweptCount, 1);
+    assert.equal(r1.reclaimedBytes, crashedBytes);
+    assert.equal(r2.sweptCount, 0, 'Idempotent reclamation must NEVER decrement quota twice');
+    const quotaAfterRecovery = (await db.doc('cloudMeta/storageQuota').get()).data();
+    assert.equal(quotaAfterRecovery.totalBytes, quotaBeforeCrash.totalBytes);
+    assert.equal(quotaAfterRecovery.stagedBlobCount, quotaBeforeCrash.stagedBlobCount);
+
     // Verify storage quota cap rejection (507 STORAGE_QUOTA_EXCEEDED)
     process.env.UNIMART_CLOUD_MAX_STORAGE_BYTES = '2048';
     resetCloudAdminCache();
@@ -918,11 +957,11 @@ async function main() {
     await terminateClientFirestore(clientFs);
     pass('Direct Firestore client reads/writes denied across listings, mediaUploads, wishlist & notifications');
 
-    // ── 13. Deferred C4 Messaging Boundary Still Structured 501 ──
+    // ── 13. Authenticated C4 Messaging Inbox Now Active (200 JSON) ──
     const c4Conv = await apiReq(baseUrl, '/api/conversations', { cookie: buyer.cookie });
-    assert.equal(c4Conv.status, 501);
-    assert.equal(c4Conv.json.code, 'CLOUD_C4_PENDING');
-    pass('Deferred C4 messaging routes remain explicit structured 501 CLOUD_C4_PENDING');
+    assert.equal(c4Conv.status, 200);
+    assert.ok(Array.isArray(c4Conv.json.items));
+    pass('Authenticated C4 messaging endpoint responds cleanly with 200 empty inbox');
 
     resetRateLimiter();
     console.log('\n[C3 TELEMETRY]', JSON.stringify(telemetry));

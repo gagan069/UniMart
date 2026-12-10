@@ -10,7 +10,7 @@ import { getCloudAdmin } from '../firebaseAdmin.js';
 import { deletePrivateBlobs, getPrivateBlob, putPrivateBlob, resolveBlobDriver } from '../blobStorage.js';
 import { decodeDataUrlPayload, validateAndProcessProductImage } from '../imageProcessor.js';
 import {
-  adjustStorageQuota,
+  reclaimUnattachedUpload,
   sweepExpiredStagedUploads
 } from '../mediaCleanup.js';
 import {
@@ -102,8 +102,18 @@ export function registerCloudMediaRoutes(router) {
     const totalBytes = validated.bytes.length + validated.thumbnailBytes.length;
     const blobDeltaCount = 2;
 
-    // Reserve bounded storage quota atomically BEFORE writing to Blob storage
+    // Pre-assign uploadId and deterministic keys, then atomically write BOTH
+    // `cloudMeta/storageQuota` and the durable `uploading`-lease reservation doc
+    // BEFORE calling external Blob storage (recoverable on abrupt crash/partial upload).
+    const uploadId = `upl_${crypto.randomBytes(12).toString('hex')}`;
+    const storageKey = `staged/${session.uid}/${uploadId}.${validated.extension}`;
+    const thumbnailStorageKey = `staged/${session.uid}/${uploadId}-thumb.jpg`;
+    const reserveNowMs = Date.now();
+    const reserveNowIso = new Date(reserveNowMs).toISOString();
+    const uploadLeaseExpiresAtMs = reserveNowMs + 5 * 60 * 1000; // 5-min upload lease
+
     const quotaRef = db.doc('cloudMeta/storageQuota');
+    const uploadRef = db.doc(`mediaUploads/${uploadId}`);
     await db.runTransaction(async (tx) => {
       const snap = await tx.get(quotaRef);
       const cur = snap.exists ? snap.data() : {};
@@ -127,31 +137,15 @@ export function registerCloudMediaRoutes(router) {
           stagedBlobCount: Number(cur.stagedBlobCount || 0) + blobDeltaCount,
           maxTotalBytes: maxBytes,
           maxBlobCount: maxBlobs,
-          updatedAtMs: Date.now()
+          updatedAtMs: reserveNowMs
         },
         { merge: true }
       );
-    });
 
-    const uploadId = `upl_${crypto.randomBytes(12).toString('hex')}`;
-    const storageKey = `staged/${session.uid}/${uploadId}.${validated.extension}`;
-    const thumbnailStorageKey = `staged/${session.uid}/${uploadId}-thumb.jpg`;
-    const writtenKeys = [];
-
-    try {
-      await putPrivateBlob(storageKey, validated.bytes, validated.mimeType, config);
-      writtenKeys.push(storageKey);
-      await putPrivateBlob(thumbnailStorageKey, validated.thumbnailBytes, 'image/jpeg', config);
-      writtenKeys.push(thumbnailStorageKey);
-
-      const nowMs = Date.now();
-      const nowIso = new Date(nowMs).toISOString();
-      const expiresAtMs = nowMs + config.stagedUploadTtlMs;
-
-      await db.doc(`mediaUploads/${uploadId}`).set({
+      tx.set(uploadRef, {
         id: uploadId,
         ownerUid: session.uid,
-        status: 'staging',
+        status: 'uploading',
         listingId: null,
         photoId: null,
         storageKey,
@@ -160,15 +154,49 @@ export function registerCloudMediaRoutes(router) {
         fileSize: validated.bytes.length,
         thumbFileSize: validated.thumbnailBytes.length,
         totalBytes,
+        blobCount: blobDeltaCount,
+        quotaReserved: true,
+        quotaReclaimed: false,
         width: validated.width,
         height: validated.height,
-        createdAt: nowIso,
-        createdAtMs: nowMs,
-        expiresAtMs
+        createdAt: reserveNowIso,
+        createdAtMs: reserveNowMs,
+        expiresAtMs: uploadLeaseExpiresAtMs
+      });
+    });
+
+    try {
+      await putPrivateBlob(storageKey, validated.bytes, validated.mimeType, config);
+      await putPrivateBlob(thumbnailStorageKey, validated.thumbnailBytes, 'image/jpeg', config);
+
+      const stagedNowMs = Date.now();
+      const stagedExpiresAtMs = stagedNowMs + config.stagedUploadTtlMs;
+
+      // Conditional promotion: only transition to `staging` if reservation is still `uploading`
+      const promoted = await db.runTransaction(async (tx) => {
+        const fresh = await tx.get(uploadRef);
+        if (!fresh.exists || fresh.data()?.status !== 'uploading') {
+          return false;
+        }
+        tx.set(
+          uploadRef,
+          {
+            status: 'staging',
+            uploadedAtMs: stagedNowMs,
+            expiresAtMs: stagedExpiresAtMs
+          },
+          { merge: true }
+        );
+        return true;
       });
 
-      // Bounded opportunistic sweep of up to 3 expired staging uploads
-      await sweepExpiredStagedUploads(db, config, { nowMs, limit: 3 });
+      if (!promoted) {
+        await deletePrivateBlobs([storageKey, thumbnailStorageKey], config);
+        throw ApiError.conflict('UPLOAD_RESERVATION_EXPIRED', 'Photo upload timed out before completion. Please retry.');
+      }
+
+      // Bounded opportunistic sweep of up to 3 expired staging/uploading reservations
+      await sweepExpiredStagedUploads(db, config, { nowMs: stagedNowMs, limit: 3 });
 
       sendJson(res, 201, {
         uploadId,
@@ -179,16 +207,12 @@ export function registerCloudMediaRoutes(router) {
           thumbFileSize: validated.thumbnailBytes.length,
           width: validated.width,
           height: validated.height,
-          expiresAt: new Date(expiresAtMs).toISOString()
+          expiresAt: new Date(stagedExpiresAtMs).toISOString()
         }
       });
     } catch (err) {
-      // Compensating cleanup on Blob or Firestore failure
-      await deletePrivateBlobs(writtenKeys, config);
-      await adjustStorageQuota(db, {
-        deltaBytes: -totalBytes,
-        deltaStagedBlobs: -blobDeltaCount
-      });
+      // Idempotent single-decrement reclamation across partial original/thumbnail failures
+      await reclaimUnattachedUpload(db, config, uploadId);
       if (err instanceof ApiError) throw err;
       throw ApiError.serviceUnavailable('STORAGE_UNAVAILABLE', 'Failed to store product photo cleanly.');
     }

@@ -295,7 +295,7 @@ async function main() {
     })()`);
     await adminB.client.waitForCondition(`Boolean(document.getElementById('admin-modal-confirm-btn'))`, 5000);
     await adminB.client.evalExpr(`document.getElementById('admin-modal-confirm-btn')?.click()`);
-    const approvedToast = await adminB.client.waitForCondition(`/approved/i.test(document.body.innerText)`, 8000);
+    const approvedToast = await adminB.client.waitForCondition(`/approved and live in catalog/i.test(document.body.innerText)`, 8000);
     assert.ok(approvedToast);
     passStep('6–8. Admin signed in, reviewed, and approved listing on /admin');
 
@@ -477,12 +477,16 @@ async function main() {
     assert.equal(finalDoc.data().isDeleted, true);
     passStep('25–26. Admin removed listing, origin public/photo access revoked (404), Firestore soft-delete preserved');
 
-    // Verify ZERO background polling to /api/conversations/* across ALL browser profiles!
-    const totalC4Polls = browsers.reduce((sum, b) => sum + b.c4PollingUrls.length, 0);
-    assert.equal(totalC4Polls, 0, `Expected 0 background C4 chat polling calls, saw ${totalC4Polls}`);
+    // Verify ZERO 2-second REST polling loops across ALL browser profiles (only initial summary allowed)!
+    const nonSummaryChatUrls = browsers.flatMap((b) =>
+      b.c4PollingUrls.filter((u) => !u.includes('/api/conversations/unread-count'))
+    );
+    const totalSummaryUrls = browsers.reduce((sum, b) => sum + b.c4PollingUrls.length, 0);
+    assert.equal(nonSummaryChatUrls.length, 0, `Expected 0 chat thread fetches outside chat UI, saw ${nonSummaryChatUrls.join(', ')}`);
+    assert.ok(totalSummaryUrls <= 25, `Expected bounded 1-per-pageload initial summary sync only (<=25 across 4 browsers / ~15 navigations), saw ${totalSummaryUrls}`);
     const totalPageErrors = browsers.reduce((sum, b) => sum + (b.client.pageErrors?.length || 0), 0);
     assert.equal(totalPageErrors, 0, `Expected 0 uncaught runtime page errors across all 4 browser profiles`);
-    passStep('C4 Deferred Messaging & Runtime Hygiene', '0 background /api/conversations polls, 0 page errors across 4 browsers');
+    passStep('Realtime Sync & Runtime Hygiene', `${totalSummaryUrls} initial summary call(s), 0 background thread polls, 0 page errors across 4 browsers`);
 
     console.log(`\nALL ${stepNum} MULTI-USER CLOUD MODE BROWSER JOURNEY CHECKS PASSED!\n`);
   } finally {

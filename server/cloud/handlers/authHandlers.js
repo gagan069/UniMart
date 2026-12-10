@@ -44,7 +44,7 @@ import {
   validateFullName,
   validateStudentId
 } from '../validators.js';
-import { CLOUD_SCHEMA_VERSION, MAX_AUTH_BODY_BYTES } from '../config.js';
+import { CLOUD_SCHEMA_VERSION, MAX_AUTH_BODY_BYTES, REALTIME_TOKEN_TTL_MS } from '../config.js';
 
 function buildAuthConfig(config) {
   return {
@@ -108,6 +108,7 @@ export function registerCloudAuthAndHealthRoutes(router) {
       firestore: { ok: false },
       schema: { ok: false, expectedVersion: CLOUD_SCHEMA_VERSION, actualVersion: null },
       auth: { ok: false, provider: 'firebase', googleAuthEnabled: false },
+      messaging: { ok: false, mode: 'firestore-hybrid-signal', schemaRequired: CLOUD_SCHEMA_VERSION },
       blob: { configured: false, driver: 'unconfigured', privateAccessOnly: true, liveConnectivityVerified: false }
     };
 
@@ -134,6 +135,11 @@ export function registerCloudAuthAndHealthRoutes(router) {
         ok: schemaOk,
         expectedVersion: CLOUD_SCHEMA_VERSION,
         actualVersion
+      };
+      components.messaging = {
+        ok: Boolean(schemaOk && components.firestore.ok),
+        mode: 'firestore-hybrid-signal',
+        schemaRequired: CLOUD_SCHEMA_VERSION
       };
 
       const overallReady = components.firebaseAdmin.ok && components.firestore.ok && components.schema.ok;
@@ -548,6 +554,58 @@ export function registerCloudAuthAndHealthRoutes(router) {
   router.register('POST', '/api/auth/login', handleVerifiedTokenLogin(false));
   router.register('POST', '/api/auth/google', handleVerifiedTokenLogin(true));
 
+  // ── Session-Linked Realtime Listener Custom Token (Phase C4) ───────────────
+  router.register('POST', '/api/auth/realtime-token', async ({ req, res }) => {
+    applyNoStoreHeaders(res);
+    const { auth, db, config } = getCloudAdmin();
+    verifyCsrf(req, config, { requireJsonContentType: false });
+    const session = await requireVerified(req, res);
+
+    await enforceDistributedRateLimit({
+      db,
+      key: `cloud:auth:rt-token:${session.uid}`,
+      maxAttempts: 30,
+      windowSeconds: 60,
+      message: 'Too many realtime synchronization token requests. Please wait a moment.'
+    });
+
+    const nowMs = Date.now();
+    const rtIssuedAtMs = Number(session.decoded.iat || 0) * 1000;
+    const cookieExpMs = Number(session.decoded.exp || 0) * 1000;
+    const maxTokenExpiryMs = nowMs + REALTIME_TOKEN_TTL_MS;
+    const rtExpiresAtMs = cookieExpMs > nowMs ? Math.min(cookieExpMs, maxTokenExpiryMs) : maxTokenExpiryMs;
+
+    const signalRef = db.doc(`users/${session.uid}/chatSignals/inbox`);
+    const [token, existingSignal] = await Promise.all([
+      auth.createCustomToken(session.uid, {
+        rtSessionHash: session.cookieHash,
+        rtIssuedAtMs,
+        rtExpiresAtMs,
+        emailDomain: 'chitkara.edu.in',
+        emailVerified: true
+      }),
+      signalRef.get()
+    ]);
+
+    if (!existingSignal.exists) {
+      await signalRef.set(
+        {
+          revision: 0,
+          lastEventAtMs: 0,
+          lastAuthEventAtMs: nowMs,
+          recentChanges: {}
+        },
+        { merge: true }
+      );
+    }
+
+    sendJson(res, 200, {
+      token,
+      uid: session.uid,
+      expiresAtMs: rtExpiresAtMs
+    });
+  });
+
   // ── Logout (Ordinary Single-Browser vs. Explicit Global All-Devices) ───────
   router.register('POST', '/api/auth/logout', async ({ req, res }) => {
     applyNoStoreHeaders(res);
@@ -566,6 +624,11 @@ export function registerCloudAuthAndHealthRoutes(router) {
         const nowMs = Date.now();
         const cookieHash = hashSessionCookie(rawCookie);
         const expiresAtMs = Number(decoded.exp || 0) * 1000 || nowMs + config.rememberMeSessionMaxAgeSeconds * 1000;
+        // Touch user's chatSignals/inbox doc so active Firestore security rules immediately re-evaluate
+        // against `revokedSessions/{cookieHash}` / `sessionsRevokedAtMs`!
+        const signalTouch = db
+          .doc(`users/${decoded.uid}/chatSignals/inbox`)
+          .set({ lastAuthEventAtMs: nowMs }, { merge: true });
 
         if (allDevices) {
           await Promise.all([
@@ -579,6 +642,7 @@ export function registerCloudAuthAndHealthRoutes(router) {
               revokedAtMs: nowMs,
               expiresAtMs
             }),
+            signalTouch,
             cleanupExpiredRevokedSessions(db, { nowMs, limit: 10 })
           ]);
         } else {
@@ -588,6 +652,7 @@ export function registerCloudAuthAndHealthRoutes(router) {
               revokedAtMs: nowMs,
               expiresAtMs
             }),
+            signalTouch,
             cleanupExpiredRevokedSessions(db, { nowMs, limit: 10 })
           ]);
         }

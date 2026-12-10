@@ -5,12 +5,14 @@
  * Never imports VITE_* secrets, never falls back to hardcoded external URLs or friend credentials.
  */
 
-export const CLOUD_SCHEMA_VERSION = 'C3-v1';
+export const CLOUD_SCHEMA_VERSION = 'C4-v1';
 
 export const DEFAULT_SESSION_MAX_AGE_SECONDS = 12 * 60 * 60; // 12 hours
 export const REMEMBER_ME_SESSION_MAX_AGE_SECONDS = 14 * 24 * 60 * 60; // 14 days (Firebase max)
 export const MAX_RECENT_AUTH_AGE_SECONDS = 300; // 5 minutes for session cookie minting
+export const REALTIME_TOKEN_TTL_MS = 55 * 60 * 1000; // 55-min max TTL for listener custom token
 export const MAX_AUTH_BODY_BYTES = 16 * 1024; // 16 KB cap for auth JSON requests
+export const MAX_MESSAGE_JSON_BODY_BYTES = 16 * 1024; // 16 KB cap for messaging JSON requests
 export const MAX_LISTING_JSON_BODY_BYTES = 64 * 1024; // 64 KB cap for metadata-only listing JSON
 export const MAX_PHOTO_UPLOAD_BODY_BYTES = 2_200_000; // 2.2 MB cap (< Vercel 4.5 MB limit)
 export const MAX_DECODED_PHOTO_BYTES = 1_500_000; // 1.5 MB decoded image cap

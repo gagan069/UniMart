@@ -1,7 +1,7 @@
 /**
  * UniMart Cloud Mode — Cloud Schema & Quota Metadata Bootstrap Helper
  *
- * Initializes required `cloudMeta/schema` (`C3-v1`) and `cloudMeta/storageQuota` documents
+ * Initializes required `cloudMeta/schema` (`C4-v1`) and `cloudMeta/storageQuota` documents
  * in Cloud Firestore without overwriting existing counters or schema timestamps.
  */
 
@@ -20,7 +20,7 @@ export async function ensureCloudSchemaMetadata(db, config) {
       tx.set(schemaRef, {
         schemaVersion: CLOUD_SCHEMA_VERSION,
         database: 'firestore',
-        phases: ['C1.1', 'C2', 'C3'],
+        phases: ['C1.1', 'C2', 'C3', 'C4'],
         initializedAt: nowIso,
         updatedAt: nowIso
       });
@@ -29,7 +29,7 @@ export async function ensureCloudSchemaMetadata(db, config) {
         schemaRef,
         {
           schemaVersion: CLOUD_SCHEMA_VERSION,
-          phases: ['C1.1', 'C2', 'C3'],
+          phases: ['C1.1', 'C2', 'C3', 'C4'],
           updatedAt: nowIso
         },
         { merge: true }

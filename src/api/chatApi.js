@@ -128,16 +128,25 @@ export const chatApi = {
     return apiRequest(`/api/conversations/${encodeURIComponent(String(conversationId))}`, { signal });
   },
 
-  async getMessages(conversationId, { limit, beforeSeq, afterSeq, signal } = {}) {
+  async getMessages(conversationId, { limit, beforeSeq, afterSeq, updatedAfterMs, signal } = {}) {
     const params = new URLSearchParams();
     if (limit != null) params.set('limit', String(limit));
     if (beforeSeq != null) params.set('beforeSeq', String(beforeSeq));
     if (afterSeq != null) params.set('afterSeq', String(afterSeq));
+    if (updatedAfterMs != null) params.set('updatedAfterMs', String(updatedAfterMs));
     const qs = params.toString();
     return apiRequest(
       `/api/conversations/${encodeURIComponent(String(conversationId))}/messages${qs ? `?${qs}` : ''}`,
       { signal }
     );
+  },
+
+  async getRealtimeToken({ signal } = {}) {
+    return apiRequest('/api/auth/realtime-token', {
+      method: 'POST',
+      body: JSON.stringify({}),
+      signal
+    });
   },
 
   /**

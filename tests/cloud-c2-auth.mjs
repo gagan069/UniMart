@@ -152,14 +152,15 @@ async function main() {
     assert.equal(unreadyRes.json.status, 'not_ready');
     assert.equal(unreadyRes.json.components.schema.ok, false);
 
-    // Bootstrap C3-v1 schema metadata and confirm granular readiness succeeds
+    // Bootstrap C4-v1 schema metadata and confirm granular readiness succeeds
     await ensureCloudSchemaMetadata(adminDb, adminConfig);
     const readyRes = await apiFetch(baseUrl, '/api/ready');
     assert.equal(readyRes.status, 200);
     assert.equal(readyRes.json.database, 'firestore');
-    assert.equal(readyRes.json.schemaVersion, 'C3-v1');
+    assert.equal(readyRes.json.schemaVersion, 'C4-v1');
     assert.equal(readyRes.json.components.schema.ok, true);
     assert.equal(readyRes.json.components.firestore.ok, true);
+    assert.equal(readyRes.json.components.messaging.ok, true);
     assert.equal(readyRes.json.components.blob.configured, false);
 
     const unknownApi = await apiFetch(baseUrl, '/api/does-not-exist?foo=1');
@@ -171,9 +172,9 @@ async function main() {
     assert.equal(wrongMethod.status, 405);
     assert.equal(wrongMethod.headers.get('allow'), 'GET');
 
-    const deferredC4 = await apiFetch(baseUrl, '/api/conversations');
-    assert.equal(deferredC4.status, 501);
-    assert.equal(deferredC4.json.code, 'CLOUD_C4_PENDING');
+    const unauthConv = await apiFetch(baseUrl, '/api/conversations');
+    assert.equal(unauthConv.status, 401);
+    assert.equal(unauthConv.json.code, 'UNAUTHENTICATED');
 
     const oversized = await apiFetch(baseUrl, '/api/auth/login', {
       method: 'POST',
@@ -182,7 +183,7 @@ async function main() {
     });
     assert.equal(oversized.status, 413);
     assert.equal(oversized.json.code, 'PAYLOAD_TOO_LARGE');
-    pass('Vercel rewrite routing, 404/405/413 JSON errors, /api/health, honest /api/ready schema check, and C4 501 guard');
+    pass('Vercel rewrite routing, 404/405/413 JSON errors, /api/health, honest /api/ready schema check, and unauth guard');
 
     // ── 2. CSRF & Content-Type & Role Injection Protection ──
     const missingCsrf = await apiFetch(baseUrl, '/api/auth/login', {
