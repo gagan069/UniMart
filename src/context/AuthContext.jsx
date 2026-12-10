@@ -3,14 +3,17 @@ import { authApi } from '../api/authApi.js';
 import { getTable } from '../api/db.js';
 import { SEEDED_USERS } from '../lib/mockUsers.js';
 import { isAdmin as checkIsAdmin } from '../lib/permissions.js';
-import { IS_DEMO_MODE } from '../lib/demoMode.js';
+import { IS_DEMO_MODE, IS_CLOUD_MODE, APP_MODE } from '../lib/demoMode.js';
 import { AuthContext } from './authContextState.js';
 
 const DEMO_SESSION_KEY = 'unimart_active_session_user_v1';
-const BACKEND_SYNC_CHANNEL = 'unimart_auth_sync_v1';
-const BACKEND_SYNC_PING_KEY = 'unimart_auth_ping_v1';
+const BACKEND_SYNC_CHANNEL = IS_CLOUD_MODE ? 'unimart_cloud_auth_sync_v1' : 'unimart_auth_sync_v1';
+const BACKEND_SYNC_PING_KEY = IS_CLOUD_MODE ? 'unimart_cloud_auth_ping_v1' : 'unimart_auth_ping_v1';
 const DEFAULT_BACKEND_CONFIG = {
-  emailDeliveryConfigured: false,
+  authProvider: IS_CLOUD_MODE ? 'firebase' : 'local',
+  verificationMode: IS_CLOUD_MODE ? 'link' : 'otp',
+  passwordResetMode: IS_CLOUD_MODE ? 'link' : 'otp',
+  emailDeliveryConfigured: IS_CLOUD_MODE,
   googleAuthConfigured: false,
   passwordMinLength: 8
 };
@@ -173,6 +176,9 @@ export function AuthProvider({ children }) {
       }
       if (sessionPayload?.config) {
         setAuthConfig({
+          authProvider: sessionPayload.config.authProvider || (IS_CLOUD_MODE ? 'firebase' : 'local'),
+          verificationMode: sessionPayload.config.verificationMode || (IS_CLOUD_MODE ? 'link' : 'otp'),
+          passwordResetMode: sessionPayload.config.passwordResetMode || (IS_CLOUD_MODE ? 'link' : 'otp'),
           emailDeliveryConfigured: Boolean(sessionPayload.config.emailDeliveryConfigured),
           googleAuthConfigured: Boolean(sessionPayload.config.googleAuthConfigured),
           passwordMinLength: Number(sessionPayload.config.passwordMinLength) || 8
@@ -215,6 +221,9 @@ export function AuthProvider({ children }) {
           if (!mounted || authMutationVersionRef.current !== mountVersion) return;
           if (sessionPayload?.config) {
             setAuthConfig({
+              authProvider: sessionPayload.config.authProvider || (IS_CLOUD_MODE ? 'firebase' : 'local'),
+              verificationMode: sessionPayload.config.verificationMode || (IS_CLOUD_MODE ? 'link' : 'otp'),
+              passwordResetMode: sessionPayload.config.passwordResetMode || (IS_CLOUD_MODE ? 'link' : 'otp'),
               emailDeliveryConfigured: Boolean(sessionPayload.config.emailDeliveryConfigured),
               googleAuthConfigured: Boolean(sessionPayload.config.googleAuthConfigured),
               passwordMinLength: Number(sessionPayload.config.passwordMinLength) || 8
@@ -403,8 +412,61 @@ export function AuthProvider({ children }) {
     }
   }, []);
 
-  const resendVerification = useCallback(async ({ email }) => {
-    return authApi.resendVerification({ email });
+  const resendVerification = useCallback(async ({ email, password } = {}) => {
+    return authApi.resendVerification({ email, password });
+  }, []);
+
+  const checkVerificationAndLogin = useCallback(async ({ rememberMe = true } = {}) => {
+    authMutationVersionRef.current += 1;
+    setLoading(true);
+    try {
+      const res = await authApi.checkVerificationAndLogin({ rememberMe });
+      if (res?.data) {
+        setUser(res.data);
+        setAuthStatus('authenticated');
+        setAuthError(null);
+        broadcastBackendAuthChange('login');
+      }
+      return res;
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  const completeProfile = useCallback(async ({ name, student_id, department, rememberMe = true }) => {
+    authMutationVersionRef.current += 1;
+    setLoading(true);
+    try {
+      const res = await authApi.completeProfile({ name, student_id, department, rememberMe });
+      if (res?.sessionCreated && res?.data) {
+        setUser(res.data);
+        setAuthStatus('authenticated');
+        setAuthError(null);
+        broadcastBackendAuthChange('login');
+      }
+      return res;
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  const loginWithGoogle = useCallback(async (options = {}) => {
+    authMutationVersionRef.current += 1;
+    setLoading(true);
+    try {
+      const res = await authApi.loginWithGoogle(options);
+      if (res?.data) {
+        setUser(res.data);
+        setAuthStatus('authenticated');
+        setAuthError(null);
+        if (!IS_DEMO_MODE) {
+          broadcastBackendAuthChange('login');
+        }
+      }
+      return res?.data || null;
+    } finally {
+      setLoading(false);
+    }
   }, []);
 
   const forgotPassword = useCallback(async ({ email }) => {
@@ -422,11 +484,11 @@ export function AuthProvider({ children }) {
     return res;
   }, []);
 
-  const logout = useCallback(async () => {
+  const logout = useCallback(async (options = {}) => {
     authMutationVersionRef.current += 1;
     setLoading(true);
     try {
-      await authApi.logout();
+      await authApi.logout(options);
       setUser(null);
       setAuthStatus('unauthenticated');
       if (!IS_DEMO_MODE) {
@@ -465,12 +527,17 @@ export function AuthProvider({ children }) {
       authStatus,
       authError,
       authConfig,
+      appMode: APP_MODE,
       isDemoMode: IS_DEMO_MODE,
+      isCloudMode: IS_CLOUD_MODE,
       role: user?.role || 'guest',
       isAdmin: checkIsAdmin(user),
       login,
+      loginWithGoogle,
       register,
+      completeProfile,
       verifyEmail,
+      checkVerificationAndLogin,
       resendVerification,
       forgotPassword,
       resetPassword,
@@ -486,8 +553,11 @@ export function AuthProvider({ children }) {
       authError,
       authConfig,
       login,
+      loginWithGoogle,
       register,
+      completeProfile,
       verifyEmail,
+      checkVerificationAndLogin,
       resendVerification,
       forgotPassword,
       resetPassword,

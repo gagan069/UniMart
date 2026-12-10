@@ -1,5 +1,5 @@
 import { sanitizeInternalPath } from './pendingAuthIntent.js';
-import { IS_DEMO_MODE } from './demoMode.js';
+import { IS_DEMO_MODE, IS_CLOUD_MODE } from './demoMode.js';
 
 const CART_PREFIX = 'unimart_cart_v1_';
 const NOTIF_PREFIX = 'unimart_notifs_v1_';
@@ -7,11 +7,11 @@ export const MAX_NOTIFICATIONS = 30;
 
 /**
  * Stable non-empty account identifier string for storage scoping.
- * Scopes separately between Demo Mode accounts and Backend Mode MySQL user IDs.
+ * Scopes separately across Demo Mode, Cloud Mode (Firebase UIDs), and Java/MySQL Backend Mode.
  */
 export function getAccountKey(user) {
   if (!user || user.id === undefined || user.id === null || user.id === '') return null;
-  const prefix = IS_DEMO_MODE ? 'demo_' : 'backend_';
+  const prefix = IS_DEMO_MODE ? 'demo_' : IS_CLOUD_MODE ? 'cloud_' : 'backend_';
   const raw = String(user.id).replace(/[^a-zA-Z0-9_-]/g, '_');
   return raw ? `${prefix}${raw}` : null;
 }

@@ -6,7 +6,7 @@ import { SEEDED_USERS, findUserByCredentials, findUserByEmail, resetUserPassword
 import { generateOTP, sendOTPEmail } from './lib/emailService.js';
 import { signInWithGoogleOAuth, initializeGoogleId } from './lib/googleAuth.js';
 import { authApi } from './api/authApi.js';
-import { IS_DEMO_MODE, IS_PUBLIC_SHOWCASE } from './lib/demoMode.js';
+import { IS_DEMO_MODE, IS_PUBLIC_SHOWCASE, IS_CLOUD_MODE } from './lib/demoMode.js';
 import DemoShowcaseBanner from './components/DemoShowcaseBanner.jsx';
 import { useFocusTrap } from './hooks/useFocusTrap.js';
 import {
@@ -93,7 +93,7 @@ export default function LoginPage({
   const [alertInfo, setAlertInfo] = useState(null);
   const [guestNotice, setGuestNotice] = useState(false);
 
-  // ── Backend Email Verification step state ───────────────────────────────────
+  // ── Backend Email Verification & Cloud Profile Completion step state ────────
   const [verifyState, setVerifyState] = useState(null); // null | { email, emailSent, deliveryStatus, message }
   const [verifyOtpInputs, setVerifyOtpInputs] = useState(['', '', '', '', '', '']);
   const [verifyLoading, setVerifyLoading] = useState(false);
@@ -103,7 +103,19 @@ export default function LoginPage({
   const [verifySuccess, setVerifySuccess] = useState('');
   const verifyOtpRefs = useRef([]);
 
+  // Cloud Mode student profile completion step (first-time Google Sign-In or interrupted registration)
+  const [profileCompletion, setProfileCompletion] = useState(null); // null | { email, message }
+  const [profileFullName, setProfileFullName] = useState('');
+  const [profileStudentId, setProfileStudentId] = useState('');
+  const [profileDepartment, setProfileDepartment] = useState('');
+  const [profileLoading, setProfileLoading] = useState(false);
+  const [profileError, setProfileError] = useState('');
+
   const minPasswordLength = IS_DEMO_MODE ? 6 : (auth?.authConfig?.passwordMinLength || 8);
+  const isCloudLinkVerification =
+    !IS_DEMO_MODE && (IS_CLOUD_MODE || auth?.authConfig?.verificationMode === 'link');
+  const isCloudLinkReset =
+    !IS_DEMO_MODE && (IS_CLOUD_MODE || auth?.authConfig?.passwordResetMode === 'link');
 
   useEffect(() => {
     if (verifyCooldown <= 0) return undefined;
@@ -184,10 +196,24 @@ export default function LoginPage({
 
   const openAuth = (mode) => {
     setVerifyState(null);
+    setProfileCompletion(null);
+    setProfileError('');
     setModalMode(IS_PUBLIC_SHOWCASE ? 'login' : mode);
     setAlertInfo(null);
     setFieldErrors({});
     setIsModalOpen(true);
+  };
+
+  const openProfileCompletion = ({ email: userEmail = '', name: prefillName = '', message = '' } = {}) => {
+    setVerifyState(null);
+    setProfileCompletion({
+      email: (userEmail || '').trim().toLowerCase(),
+      message: message || 'Complete your Chitkara student profile to finish signing in.'
+    });
+    setProfileFullName(prefillName || '');
+    setProfileStudentId('');
+    setProfileDepartment('');
+    setProfileError('');
   };
 
   // ── Forgot Password handlers ────────────────────────────────────────────────
@@ -242,7 +268,14 @@ export default function LoginPage({
       }
       setForgotLoading(true);
       try {
-        await auth.forgotPassword({ email: trimEmail });
+        const res = await auth.forgotPassword({ email: trimEmail });
+        if (isCloudLinkReset) {
+          setForgotSuccess(
+            res?.message ||
+              'If an active @chitkara.edu.in account exists for this email, a password reset link has been sent to your inbox.'
+          );
+          return;
+        }
         setOtpInputs(['', '', '', '', '', '']);
         setForgotStep('otp');
       } catch (err) {
@@ -408,6 +441,31 @@ export default function LoginPage({
     e.preventDefault();
     if (!verifyState?.email) return;
     setVerifyError('');
+
+    if (isCloudLinkVerification) {
+      setVerifyLoading(true);
+      try {
+        const res = await auth.checkVerificationAndLogin({ rememberMe });
+        setVerifySuccess('Email verified! Redirecting to UniMart...');
+        setTimeout(() => {
+          completeAuthRedirect(res.data);
+        }, 450);
+      } catch (err) {
+        if (err?.code === 'PROFILE_INCOMPLETE') {
+          openProfileCompletion({
+            email: err?.details?.prefill?.email || verifyState.email,
+            name: err?.details?.prefill?.name || '',
+            message: err.message
+          });
+          return;
+        }
+        setVerifyError(err?.message || 'Your email is not verified yet. Click the link in your inbox and try again.');
+      } finally {
+        setVerifyLoading(false);
+      }
+      return;
+    }
+
     const code = verifyOtpInputs.join('');
     if (code.length < 6) {
       setVerifyError('Please enter the 6-digit verification code.');
@@ -440,19 +498,69 @@ export default function LoginPage({
     }
   };
 
+  const handleCompleteProfileSubmit = async (e) => {
+    e.preventDefault();
+    setProfileError('');
+    const trimmedName = profileFullName.trim();
+    const lowerName = trimmedName.toLowerCase();
+    const trimmedStudentId = profileStudentId.trim();
+
+    if (trimmedName.length < 2 || trimmedName.length > 60) {
+      setProfileError('Full Name must be between 2 and 60 characters.');
+      return;
+    }
+    if (lowerName === 'admin' || lowerName === 'campus admin' || lowerName === 'administrator') {
+      setProfileError('This display name is reserved for campus administrators.');
+      return;
+    }
+    if (!/^\d{4,15}$/.test(trimmedStudentId)) {
+      setProfileError('Student ID must be 4 to 15 digits (numbers only).');
+      return;
+    }
+
+    setProfileLoading(true);
+    try {
+      const outcome = await auth.completeProfile({
+        name: trimmedName,
+        student_id: trimmedStudentId,
+        department: profileDepartment.trim() || null,
+        rememberMe
+      });
+      if (outcome?.sessionCreated && outcome?.data) {
+        setProfileCompletion(null);
+        completeAuthRedirect(outcome.data);
+        return;
+      }
+      setProfileCompletion(null);
+      openVerificationView(outcome?.data?.email || profileCompletion?.email || email, {
+        emailSent: false,
+        deliveryStatus: 'required',
+        message: outcome?.message || 'Profile saved. Verify your email via the link in your inbox before signing in.'
+      });
+    } catch (err) {
+      setProfileError(err?.message || 'Unable to save student profile. Check your Student ID and try again.');
+    } finally {
+      setProfileLoading(false);
+    }
+  };
+
   const handleResendVerification = async () => {
     if (!verifyState?.email || verifyResending || verifyCooldown > 0) return;
     setVerifyError('');
     setVerifyResending(true);
     try {
-      const res = await auth.resendVerification({ email: verifyState.email });
+      const res = await auth.resendVerification({ email: verifyState.email, password });
+      if (res?.alreadyVerified) {
+        setVerifySuccess(res.message);
+        return;
+      }
       setVerifyState((prev) =>
         prev
           ? {
               ...prev,
               emailSent: true,
               deliveryStatus: 'sent',
-              message: res?.message || `Verification code sent to ${prev.email}.`
+              message: res?.message || `Verification ${isCloudLinkVerification ? 'link' : 'code'} sent to ${prev.email}.`
             }
           : prev
       );
@@ -461,7 +569,7 @@ export default function LoginPage({
       if (err?.retryAfterSeconds) {
         setVerifyCooldown(err.retryAfterSeconds);
       }
-      setVerifyError(err?.message || 'Unable to resend verification code.');
+      setVerifyError(err?.message || `Unable to resend verification ${isCloudLinkVerification ? 'link' : 'code'}.`);
     } finally {
       setVerifyResending(false);
     }
@@ -685,6 +793,14 @@ export default function LoginPage({
         });
         return;
       }
+      if (!IS_DEMO_MODE && err?.code === 'PROFILE_INCOMPLETE') {
+        openProfileCompletion({
+          email: err?.details?.prefill?.email || trimmedEmail,
+          name: err?.details?.prefill?.name || '',
+          message: err.message
+        });
+        return;
+      }
       setAlertInfo({
         type: 'danger',
         message: err?.message || 'Unable to sign in right now.'
@@ -768,8 +884,45 @@ export default function LoginPage({
     if (!IS_DEMO_MODE && !auth?.authConfig?.googleAuthConfigured) {
       setAlertInfo({
         type: 'info',
-        message: 'Google Sign-In is disabled on this server until GOOGLE_CLIENT_ID and backend verification are configured.'
+        message: IS_CLOUD_MODE
+          ? 'Google Sign-In is disabled in Cloud Mode until enabled by the site administrator.'
+          : 'Google Sign-In is disabled on this server until GOOGLE_CLIENT_ID and backend verification are configured.'
       });
+      return;
+    }
+
+    if (IS_CLOUD_MODE) {
+      setIsGoogleLoading(true);
+      setAlertInfo({
+        type: 'info',
+        message: 'Opening Google Sign-In account picker...'
+      });
+      try {
+        const sessionUser = await auth.loginWithGoogle({ rememberMe });
+        setIsGoogleLoading(false);
+        setAlertInfo({
+          type: 'success',
+          message: `Welcome, ${sessionUser.name}! Signed in via Google (${sessionUser.role.toUpperCase()}). Redirecting...`
+        });
+        setTimeout(() => {
+          completeAuthRedirect(sessionUser);
+        }, 600);
+      } catch (err) {
+        setIsGoogleLoading(false);
+        if (err?.code === 'PROFILE_INCOMPLETE') {
+          openProfileCompletion({
+            email: err?.details?.prefill?.email || '',
+            name: err?.details?.prefill?.name || '',
+            message: err.message
+          });
+          return;
+        }
+        const msg = err?.message || 'Google sign-in failed.';
+        setAlertInfo({
+          type: err?.code === 'GOOGLE_CANCELLED' || msg.includes('cancel') ? 'info' : 'danger',
+          message: msg
+        });
+      }
       return;
     }
 
@@ -799,7 +952,7 @@ export default function LoginPage({
   }, [handleGoogleSuccess]);
 
   useEffect(() => {
-    if (IS_PUBLIC_SHOWCASE || (!IS_DEMO_MODE && !auth?.authConfig?.googleAuthConfigured)) {
+    if (IS_PUBLIC_SHOWCASE || IS_CLOUD_MODE || (!IS_DEMO_MODE && !auth?.authConfig?.googleAuthConfigured)) {
       return;
     }
     // Initialize Google One Tap / Identity Services in demo mode or when server verification is configured
@@ -1132,26 +1285,131 @@ export default function LoginPage({
             <div className="text-center mb-4">
               <div className="unimart-brand-icon mx-auto mb-2">
                 <span className="material-symbols-outlined">
-                  {verifyState && !IS_DEMO_MODE ? 'mark_email_read' : 'local_mall'}
+                  {profileCompletion && !IS_DEMO_MODE
+                    ? 'badge'
+                    : verifyState && !IS_DEMO_MODE
+                      ? 'mark_email_read'
+                      : 'local_mall'}
                 </span>
               </div>
               <h4 className="fw-bold mb-1" style={{ letterSpacing: '-0.02em', color: 'var(--unimart-text-dark)' }}>
-                {verifyState && !IS_DEMO_MODE
-                  ? 'Verify College Email'
-                  : modalMode === 'login'
-                    ? 'Sign In to UNIMART'
-                    : 'Create an Account'}
+                {profileCompletion && !IS_DEMO_MODE
+                  ? 'Complete Student Profile'
+                  : verifyState && !IS_DEMO_MODE
+                    ? 'Verify College Email'
+                    : modalMode === 'login'
+                      ? 'Sign In to UNIMART'
+                      : 'Create an Account'}
               </h4>
               <p className="text-muted small mb-0">
-                {verifyState && !IS_DEMO_MODE
-                  ? <>Verification required for <strong>{verifyState.email}</strong></>
-                  : modalMode === 'login'
-                    ? 'Access your campus marketplace items and chats.'
-                    : 'Join fellow students to buy and sell on campus.'}
+                {profileCompletion && !IS_DEMO_MODE
+                  ? <>Student details required for <strong>{profileCompletion.email}</strong></>
+                  : verifyState && !IS_DEMO_MODE
+                    ? <>Verification required for <strong>{verifyState.email}</strong></>
+                    : modalMode === 'login'
+                      ? 'Access your campus marketplace items and chats.'
+                      : 'Join fellow students to buy and sell on campus.'}
               </p>
             </div>
 
-            {verifyState && !IS_DEMO_MODE ? (
+            {profileCompletion && !IS_DEMO_MODE ? (
+              <div className="unimart-verify-panel">
+                {profileCompletion.message && (
+                  <div className="alert alert-light border py-2 px-3 small rounded-3 mb-3 d-flex align-items-start gap-2">
+                    <span className="material-symbols-outlined mt-1" style={{ fontSize: '18px' }}>info</span>
+                    <span>{profileCompletion.message}</span>
+                  </div>
+                )}
+                {profileError && (
+                  <div className="unimart-forgot-alert error mb-3">
+                    <span className="material-symbols-outlined" style={{ fontSize: '17px' }}>error</span>
+                    <span>{profileError}</span>
+                  </div>
+                )}
+                <form onSubmit={handleCompleteProfileSubmit} noValidate>
+                  <div className="mb-3">
+                    <label htmlFor="profile-complete-name" className="form-label small fw-semibold text-dark mb-1">
+                      Full Name <span className="text-danger">*</span>
+                    </label>
+                    <div className="unimart-input-group">
+                      <input
+                        id="profile-complete-name"
+                        type="text"
+                        required
+                        className="unimart-form-field"
+                        placeholder="e.g. Aarav Sharma"
+                        value={profileFullName}
+                        onChange={(e) => setProfileFullName(e.target.value)}
+                      />
+                      <span className="material-symbols-outlined unimart-input-icon">person</span>
+                    </div>
+                  </div>
+                  <div className="mb-3">
+                    <label htmlFor="profile-complete-student-id" className="form-label small fw-semibold text-dark mb-1">
+                      Student ID <span className="text-danger">*</span>
+                    </label>
+                    <div className="unimart-input-group">
+                      <input
+                        id="profile-complete-student-id"
+                        type="text"
+                        required
+                        className="unimart-form-field"
+                        placeholder="4 to 15 digits"
+                        value={profileStudentId}
+                        onChange={(e) => setProfileStudentId(e.target.value)}
+                      />
+                      <span className="material-symbols-outlined unimart-input-icon">badge</span>
+                    </div>
+                  </div>
+                  <div className="mb-3">
+                    <label htmlFor="profile-complete-department" className="form-label small fw-semibold text-dark mb-1">
+                      Department (Optional)
+                    </label>
+                    <div className="unimart-input-group">
+                      <input
+                        id="profile-complete-department"
+                        type="text"
+                        className="unimart-form-field"
+                        placeholder="e.g. Computer Science & Engineering"
+                        value={profileDepartment}
+                        onChange={(e) => setProfileDepartment(e.target.value)}
+                      />
+                      <span className="material-symbols-outlined unimart-input-icon">school</span>
+                    </div>
+                  </div>
+                  <button
+                    id="profile-complete-submit-btn"
+                    type="submit"
+                    className="unimart-register-pill-btn w-100"
+                    disabled={profileLoading}
+                  >
+                    {profileLoading ? (
+                      <>
+                        <span className="spinner-border spinner-border-sm text-white" role="status"></span>
+                        <span>Saving profile...</span>
+                      </>
+                    ) : (
+                      <>
+                        <span>Save Profile &amp; Continue</span>
+                        <span className="material-symbols-outlined" style={{ fontSize: '18px' }}>verified_user</span>
+                      </>
+                    )}
+                  </button>
+                </form>
+                <button
+                  type="button"
+                  className="unimart-forgot-back-btn mt-2"
+                  onClick={() => {
+                    setProfileCompletion(null);
+                    setProfileError('');
+                    setModalMode('login');
+                  }}
+                >
+                  <span className="material-symbols-outlined" style={{ fontSize: '16px' }}>arrow_back</span>
+                  Back to Sign In
+                </button>
+              </div>
+            ) : verifyState && !IS_DEMO_MODE ? (
               <div className="unimart-verify-panel">
                 {verifyState.message && (
                   <div className={`alert ${verifyState.emailSent ? 'alert-light border' : 'alert-warning'} py-2 px-3 small rounded-3 mb-3 d-flex align-items-start gap-2`}>
@@ -1175,66 +1433,92 @@ export default function LoginPage({
                   </div>
                 )}
 
-                <form onSubmit={handleVerifyEmailSubmit} noValidate>
-                  <div className="mb-3">
-                    <label className="form-label small fw-semibold text-dark mb-2 d-block text-center">
-                      Enter 6-digit verification code
-                    </label>
-                    <div className="unimart-otp-boxes" onPaste={handleVerifyOtpPaste}>
-                      {verifyOtpInputs.map((val, i) => (
-                        <input
-                          key={i}
-                          id={`verify-otp-digit-${i + 1}`}
-                          type="text"
-                          inputMode="numeric"
-                          maxLength={1}
-                          aria-label={`Verification digit ${i + 1}`}
-                          className={`unimart-otp-box ${val ? 'filled' : ''}`}
-                          value={val}
-                          ref={(el) => { verifyOtpRefs.current[i] = el; }}
-                          onChange={(e) => handleVerifyOtpInput(i, e.target.value)}
-                          onKeyDown={(e) => handleVerifyOtpKeyDown(i, e)}
-                          autoFocus={i === 0}
-                        />
-                      ))}
+                {isCloudLinkVerification ? (
+                  <form onSubmit={handleVerifyEmailSubmit} noValidate>
+                    <p className="small text-muted mb-3">
+                      Open your <strong>@chitkara.edu.in</strong> inbox (and check Spam/Junk), click the signed verification link from UniMart, then continue below. If the link expired, request a fresh link.
+                    </p>
+                    <button
+                      id="verify-email-submit-btn"
+                      type="submit"
+                      className="unimart-register-pill-btn w-100"
+                      disabled={verifyLoading}
+                    >
+                      {verifyLoading ? (
+                        <>
+                          <span className="spinner-border spinner-border-sm text-white" role="status"></span>
+                          <span>Checking verification...</span>
+                        </>
+                      ) : (
+                        <>
+                          <span>I&apos;ve Verified My Email — Continue</span>
+                          <span className="material-symbols-outlined" style={{ fontSize: '18px' }}>verified</span>
+                        </>
+                      )}
+                    </button>
+                  </form>
+                ) : (
+                  <form onSubmit={handleVerifyEmailSubmit} noValidate>
+                    <div className="mb-3">
+                      <label className="form-label small fw-semibold text-dark mb-2 d-block text-center">
+                        Enter 6-digit verification code
+                      </label>
+                      <div className="unimart-otp-boxes" onPaste={handleVerifyOtpPaste}>
+                        {verifyOtpInputs.map((val, i) => (
+                          <input
+                            key={i}
+                            id={`verify-otp-digit-${i + 1}`}
+                            type="text"
+                            inputMode="numeric"
+                            maxLength={1}
+                            aria-label={`Verification digit ${i + 1}`}
+                            className={`unimart-otp-box ${val ? 'filled' : ''}`}
+                            value={val}
+                            ref={(el) => { verifyOtpRefs.current[i] = el; }}
+                            onChange={(e) => handleVerifyOtpInput(i, e.target.value)}
+                            onKeyDown={(e) => handleVerifyOtpKeyDown(i, e)}
+                            autoFocus={i === 0}
+                          />
+                        ))}
+                      </div>
                     </div>
-                  </div>
 
-                  <button
-                    id="verify-email-submit-btn"
-                    type="submit"
-                    className="unimart-register-pill-btn w-100"
-                    disabled={verifyLoading}
-                  >
-                    {verifyLoading ? (
-                      <>
-                        <span className="spinner-border spinner-border-sm text-white" role="status"></span>
-                        <span>Verifying...</span>
-                      </>
-                    ) : (
-                      <>
-                        <span>Verify Email &amp; Sign In</span>
-                        <span className="material-symbols-outlined" style={{ fontSize: '18px' }}>verified</span>
-                      </>
-                    )}
-                  </button>
-                </form>
+                    <button
+                      id="verify-email-submit-btn"
+                      type="submit"
+                      className="unimart-register-pill-btn w-100"
+                      disabled={verifyLoading}
+                    >
+                      {verifyLoading ? (
+                        <>
+                          <span className="spinner-border spinner-border-sm text-white" role="status"></span>
+                          <span>Verifying...</span>
+                        </>
+                      ) : (
+                        <>
+                          <span>Verify Email &amp; Sign In</span>
+                          <span className="material-symbols-outlined" style={{ fontSize: '18px' }}>verified</span>
+                        </>
+                      )}
+                    </button>
+                  </form>
+                )}
 
                 <button
                   id="verify-resend-btn"
                   type="button"
                   className="unimart-forgot-back-btn mt-2"
-                  disabled={verifyResending || verifyCooldown > 0 || !auth?.authConfig?.emailDeliveryConfigured}
+                  disabled={verifyResending || verifyCooldown > 0 || (!isCloudLinkVerification && !auth?.authConfig?.emailDeliveryConfigured)}
                   onClick={handleResendVerification}
                 >
                   <span className="material-symbols-outlined" style={{ fontSize: '16px' }}>refresh</span>
-                  {!auth?.authConfig?.emailDeliveryConfigured
+                  {!isCloudLinkVerification && !auth?.authConfig?.emailDeliveryConfigured
                     ? 'Email delivery unavailable (SMTP unconfigured)'
                     : verifyCooldown > 0
-                      ? `Resend code in ${verifyCooldown}s`
+                      ? `Resend ${isCloudLinkVerification ? 'link' : 'code'} in ${verifyCooldown}s`
                       : verifyResending
-                        ? 'Sending code...'
-                        : 'Resend verification code'}
+                        ? `Sending ${isCloudLinkVerification ? 'link' : 'code'}...`
+                        : `Resend verification ${isCloudLinkVerification ? 'link' : 'code'}`}
                 </button>
 
                 <button
@@ -1581,16 +1865,18 @@ export default function LoginPage({
               <span className="material-symbols-outlined" style={{ fontSize: '20px' }}>close</span>
             </button>
 
-            {/* Step indicator */}
-            <div className="unimart-forgot-steps">
-              {['email', 'otp', 'reset'].map((s, i) => (
-                <div key={s} className={`unimart-forgot-step-dot ${forgotStep === s ? 'active' : (['otp','reset'].includes(forgotStep) && i === 0) || (forgotStep === 'reset' && i === 1) ? 'done' : ''}`}>
-                  <span className="material-symbols-outlined" style={{ fontSize: '14px' }}>
-                    {((['otp','reset'].includes(forgotStep) && i === 0) || (forgotStep === 'reset' && i === 1)) ? 'check' : i === 0 ? 'mail' : i === 1 ? 'pin' : 'lock_reset'}
-                  </span>
-                </div>
-              ))}
-            </div>
+            {/* Step indicator (OTP flow only) */}
+            {!isCloudLinkReset && (
+              <div className="unimart-forgot-steps">
+                {['email', 'otp', 'reset'].map((s, i) => (
+                  <div key={s} className={`unimart-forgot-step-dot ${forgotStep === s ? 'active' : (['otp','reset'].includes(forgotStep) && i === 0) || (forgotStep === 'reset' && i === 1) ? 'done' : ''}`}>
+                    <span className="material-symbols-outlined" style={{ fontSize: '14px' }}>
+                      {((['otp','reset'].includes(forgotStep) && i === 0) || (forgotStep === 'reset' && i === 1)) ? 'check' : i === 0 ? 'mail' : i === 1 ? 'pin' : 'lock_reset'}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
 
             {/* Header */}
             <div className="text-center mb-3">
@@ -1605,7 +1891,10 @@ export default function LoginPage({
                 {forgotStep === 'reset' && 'Set New Password'}
               </h5>
               <p className="text-muted small mb-0" style={{ fontSize: '0.82rem' }}>
-                {forgotStep === 'email' && "Enter your registered college email and we'll send you a 6-digit OTP."}
+                {forgotStep === 'email' &&
+                  (isCloudLinkReset
+                    ? "Enter your registered college email and we'll send you a secure password-reset link."
+                    : "Enter your registered college email and we'll send you a 6-digit OTP.")}
                 {forgotStep === 'otp' && (
                   <>
                     OTP sent to <strong>{forgotEmail}</strong>.<br />
@@ -1624,10 +1913,22 @@ export default function LoginPage({
               </div>
             )}
             {forgotSuccess && (
-              <div className="unimart-forgot-alert success">
-                <span className="material-symbols-outlined" style={{ fontSize: '17px' }}>check_circle</span>
-                <span>{forgotSuccess}</span>
-              </div>
+              <>
+                <div className="unimart-forgot-alert success">
+                  <span className="material-symbols-outlined" style={{ fontSize: '17px' }}>check_circle</span>
+                  <span>{forgotSuccess}</span>
+                </div>
+                {isCloudLinkReset && (
+                  <button
+                    type="button"
+                    className="unimart-forgot-back-btn mt-2"
+                    onClick={() => { closeForgotPassword(); openAuth('login'); }}
+                  >
+                    <span className="material-symbols-outlined" style={{ fontSize: '16px' }}>arrow_back</span>
+                    Back to Sign In
+                  </button>
+                )}
+              </>
             )}
 
             {/* Demo mode OTP banner */}
@@ -1671,9 +1972,9 @@ export default function LoginPage({
                   disabled={forgotLoading}
                 >
                   {forgotLoading ? (
-                    <><span className="spinner-border spinner-border-sm text-white" role="status"></span><span>Sending OTP...</span></>
+                    <><span className="spinner-border spinner-border-sm text-white" role="status"></span><span>{isCloudLinkReset ? 'Sending link...' : 'Sending OTP...'}</span></>
                   ) : (
-                    <><span>Send OTP to Email</span><span className="material-symbols-outlined" style={{ fontSize: '18px' }}>send</span></>
+                    <><span>{isCloudLinkReset ? 'Send Password Reset Link' : 'Send OTP to Email'}</span><span className="material-symbols-outlined" style={{ fontSize: '18px' }}>send</span></>
                   )}
                 </button>
                 <button
