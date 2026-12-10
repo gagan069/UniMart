@@ -25,6 +25,8 @@ const FORBIDDEN_CLIENT_PRIVILEGED_FIELDS = [
   'roles',
   'isAdmin',
   'is_admin',
+  'canUseStudentMode',
+  'can_use_student_mode',
   'accountStatus',
   'account_status',
   'uid',
@@ -99,13 +101,17 @@ export function normalizeOptionalDepartment(rawDepartment) {
 
 export function toPublicUserMap(userDoc) {
   if (!userDoc) return null;
+  const isAdminRole = userDoc.role === 'admin';
+  const canUseStudentMode = Boolean(isAdminRole && userDoc.canUseStudentMode);
   return {
     id: String(userDoc.id),
     name: userDoc.name,
     email: userDoc.email,
     student_id: userDoc.studentId ?? null,
     department: userDoc.department ?? null,
-    role: userDoc.role === 'admin' ? 'admin' : 'student',
+    role: isAdminRole ? 'admin' : 'student',
+    can_use_student_mode: canUseStudentMode,
+    canUseStudentMode,
     account_status: userDoc.accountStatus || 'active',
     email_verified: Boolean(userDoc.emailVerified),
     email_verified_at: userDoc.emailVerifiedAt || null,

@@ -152,4 +152,7 @@
   .unimart-saved-main {
     padding-bottom: calc(92px + var(--unimart-safe-bottom, 0px)) !important;
   }
+  .unimart-meetup-seller-card {
+    padding: 0.8rem 0.85rem;
+  }
 }

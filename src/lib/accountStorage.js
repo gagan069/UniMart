@@ -3,6 +3,7 @@ import { IS_DEMO_MODE, IS_CLOUD_MODE } from './demoMode.js';
 
 const CART_PREFIX = 'unimart_cart_v1_';
 const NOTIF_PREFIX = 'unimart_notifs_v1_';
+const WORKSPACE_MODE_PREFIX = 'unimart_workspace_mode_v1_';
 export const MAX_NOTIFICATIONS = 30;
 
 /**
@@ -150,4 +151,31 @@ export function formatNotificationTime(isoString) {
   const diffHr = Math.floor(diffMin / 60);
   if (diffHr < 24) return `${diffHr}h ago`;
   return new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short' }).format(date);
+}
+
+/**
+ * Account-scoped UI workspace mode preference ('student' | 'admin') for dual-mode admins.
+ * Strictly a client presentation preference — never an authorization credential.
+ */
+export function readWorkspaceMode(user) {
+  const acct = getAccountKey(user);
+  if (!acct) return null;
+  try {
+    const val = localStorage.getItem(`${WORKSPACE_MODE_PREFIX}${acct}`);
+    return val === 'student' || val === 'admin' ? val : null;
+  } catch {
+    return null;
+  }
+}
+
+export function writeWorkspaceMode(user, mode) {
+  const acct = getAccountKey(user);
+  if (!acct) return false;
+  if (mode !== 'student' && mode !== 'admin') return false;
+  try {
+    localStorage.setItem(`${WORKSPACE_MODE_PREFIX}${acct}`, mode);
+    return true;
+  } catch {
+    return false;
+  }
 }

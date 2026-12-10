@@ -429,7 +429,18 @@ export function assertAdminCanModerate(listing, adminSession) {
 
 export function assertNoListingCreationPrivilegedFields(body) {
   if (!body || typeof body !== 'object') return;
-  const forbidden = ['status', 'seller_id', 'sellerId', 'role', 'approved', 'isAdmin', 'lastApprovedAt', 'deletedAt'];
+  const forbidden = [
+    'status',
+    'seller_id',
+    'sellerId',
+    'role',
+    'approved',
+    'isAdmin',
+    'canUseStudentMode',
+    'can_use_student_mode',
+    'lastApprovedAt',
+    'deletedAt'
+  ];
   for (const key of forbidden) {
     if (body[key] !== undefined && body[key] !== null && String(body[key]).trim() !== '') {
       // Allow UI form sending status: 'pending' or seller_id matching caller? No — let's check what frontend sends!

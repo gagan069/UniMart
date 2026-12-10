@@ -12,6 +12,7 @@ import { CATEGORY_THEME_MAP, resolveCategoryId, formatListingPrice } from '../..
 
 export default function AdminListingInspector({
   item,
+  isOwnListing = false,
   isModerating = false,
   onClose,
   onExpandPreview,
@@ -263,7 +264,12 @@ export default function AdminListingInspector({
 
       {/* Stable Moderation Footer */}
       <div className="adm-inspector-footer">
-        {isPending ? (
+        {isOwnListing ? (
+          <div className="adm-self-guard-note" role="status">
+            <span className="material-symbols-outlined" style={{ fontSize: '16px' }}>shield_lock</span>
+            <span>Your listing — self-moderation disabled. Another campus admin must review it.</span>
+          </div>
+        ) : isPending ? (
           <>
             <button
               type="button"

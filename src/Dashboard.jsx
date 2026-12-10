@@ -71,7 +71,7 @@ const CATEGORY_DEFS = [
 
 export default function Dashboard({ onGoToLogin }) {
   const { theme, toggleTheme } = useTheme();
-  const { user, logout } = useAuth() || {};
+  const { user, logout, isStudentModeActive = false } = useAuth() || {};
   const dispatch = useDispatch();
   const location = useLocation();
   const navigate = useNavigate();
@@ -245,7 +245,7 @@ export default function Dashboard({ onGoToLogin }) {
   });
 
   // Listings & wishlist from Redux store using centralized memoized selectors
-  const visibleListings = useSelector(selectVisibleListings(user));
+  const visibleListings = useSelector(selectVisibleListings(user, { studentMode: isStudentModeActive }));
   const myListingsRedux = useSelector(selectMyListings(user?.id));
   const rawListings = useSelector(selectAllListings);
   const reduxListingsStatus = useSelector(selectListingsStatus);
@@ -329,9 +329,9 @@ export default function Dashboard({ onGoToLogin }) {
   // Fetch Demo Mode listings cleanly per user role
   useEffect(() => {
     if (!IS_DEMO_MODE) return undefined;
-    dispatch(fetchListings({ currentUser: user }));
+    dispatch(fetchListings({ currentUser: user, studentMode: isStudentModeActive }));
     return undefined;
-  }, [dispatch, user]);
+  }, [dispatch, user, isStudentModeActive]);
 
   // Fetch Backend Mode public catalog cleanly (does not duplicate on user session hydration)
   useEffect(() => {
@@ -1130,7 +1130,6 @@ export default function Dashboard({ onGoToLogin }) {
             handlePhotoFiles={listingForm.handlePhotoFiles}
             isDragging={listingForm.isDragging}
             setIsDragging={listingForm.setIsDragging}
-            handleAddSamplePhoto={listingForm.handleAddSamplePhoto}
             handleMovePhoto={listingForm.handleMovePhoto}
             handleRemovePhoto={listingForm.handleRemovePhoto}
             handlePublishListing={listingForm.handlePublishListing}

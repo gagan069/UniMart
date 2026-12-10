@@ -42,7 +42,7 @@ export default function SavedPage() {
   const navigate = useNavigate();
   const dispatch = useDispatch();
   const { theme, toggleTheme } = useTheme();
-  const { user, logout } = useAuth() || {};
+  const { user, logout, isStudentModeActive = false } = useAuth() || {};
   const { openChatWithItem, closeChat, isOpen: isChatOpen, isMinimized: isChatMinimized } = useChat();
   const {
     adminAlert,
@@ -61,7 +61,7 @@ export default function SavedPage() {
   }
 
   const allListings = useSelector(selectAllListings);
-  const visibleListings = useSelector(selectVisibleListings(user));
+  const visibleListings = useSelector(selectVisibleListings(user, { studentMode: isStudentModeActive }));
   const listingsStatus = useSelector(selectListingsStatus);
   const savedIds = useSelector(selectWishlistItems);
   const wishlistEntries = useSelector(selectWishlistEntries);
@@ -88,11 +88,11 @@ export default function SavedPage() {
 
   useEffect(() => {
     if (IS_DEMO_MODE && listingsStatus === 'idle') {
-      dispatch(fetchListings({ currentUser: user }));
+      dispatch(fetchListings({ currentUser: user, studentMode: isStudentModeActive }));
     } else if (!IS_DEMO_MODE && user?.id) {
       dispatch(fetchWishlist(user.id));
     }
-  }, [dispatch, listingsStatus, user]);
+  }, [dispatch, listingsStatus, user, isStudentModeActive]);
 
   // Separate accessible saved listings from unavailable/restricted IDs without leaking restricted data
   const { displaySavedItems, unavailableSavedIds } = useMemo(() => {
@@ -419,7 +419,6 @@ export default function SavedPage() {
             handlePhotoFiles={listingForm.handlePhotoFiles}
             isDragging={listingForm.isDragging}
             setIsDragging={listingForm.setIsDragging}
-            handleAddSamplePhoto={listingForm.handleAddSamplePhoto}
             handleMovePhoto={listingForm.handleMovePhoto}
             handleRemovePhoto={listingForm.handleRemovePhoto}
             handlePublishListing={listingForm.handlePublishListing}

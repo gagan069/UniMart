@@ -442,10 +442,7 @@ body {
 /* ================= CLEAN POPUP MODAL ================= */
 .unimart-popup-overlay {
   position: fixed;
-  top: 0;
-  left: 0;
-  width: 100vw;
-  height: 100vh;
+  inset: 0;
   background: rgba(18, 10, 14, 0.55);
   backdrop-filter: blur(8px);
   display: flex;

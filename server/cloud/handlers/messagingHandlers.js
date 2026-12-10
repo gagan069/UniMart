@@ -480,7 +480,9 @@ export function registerCloudMessagingRoutes(router) {
     const body = await readJsonBody(req, MAX_MESSAGE_JSON_BODY_BYTES);
     rejectParticipantInjection(body);
 
-    if (session.userDoc.role === 'admin') {
+    const isDualModeAdmin =
+      session.userDoc.role === 'admin' && session.userDoc.canUseStudentMode === true;
+    if (session.userDoc.role === 'admin' && !isDualModeAdmin) {
       throw ApiError.forbidden(
         'ADMIN_CONVERSATION_FORBIDDEN',
         'Administrator accounts cannot initiate buyer-seller marketplace conversations.'

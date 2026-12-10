@@ -12,6 +12,7 @@ const AdminSidebar = memo(function AdminSidebar({
   onSignOut,
   theme,
   user,
+  canDualMode = false,
   isMobileOpen,
   onCloseMobile
 }) {
@@ -144,10 +145,11 @@ const AdminSidebar = memo(function AdminSidebar({
         <button
           type="button"
           className="adm-nav-item"
+          id="adm-sidebar-marketplace-btn"
           onClick={onReturnMarketplace}
         >
           <span className="material-symbols-outlined adm-nav-icon" aria-hidden="true">storefront</span>
-          <span className="adm-nav-label">Marketplace</span>
+          <span className="adm-nav-label">{canDualMode ? 'Student Mode' : 'Marketplace'}</span>
         </button>
 
         <button

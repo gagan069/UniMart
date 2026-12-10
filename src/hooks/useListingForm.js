@@ -8,7 +8,6 @@ import {
   updateListing as updateListingAction,
   getActionErrorMessage
 } from '../store/slices/listingsSlice.js';
-import imgCalcBook from '../assets/products/calculus.jpg';
 
 const INITIAL_FORM_DATA = {
   title: '',
@@ -367,22 +366,6 @@ export function useListingForm({ user, productList = [], dispatch, setAdminAlert
     }
   };
 
-  const handleAddSamplePhoto = (sampleImg) => {
-    if (formData.photos.length >= 4) {
-      setFormErrors((prev) => ({ ...prev, photos: 'Maximum 4 photos allowed.' }));
-      return;
-    }
-    if (formData.photos.includes(sampleImg)) {
-      setFormErrors((prev) => ({ ...prev, photos: 'That sample photo is already added.' }));
-      return;
-    }
-    setFormData((prev) => ({
-      ...prev,
-      photos: [...prev.photos, sampleImg]
-    }));
-    setFormErrors((prev) => ({ ...prev, photos: '' }));
-  };
-
   const handleMovePhoto = (index, direction) => {
     const targetIndex = index + direction;
     if (targetIndex < 0 || targetIndex >= formData.photos.length) return;
@@ -481,7 +464,7 @@ export function useListingForm({ user, productList = [], dispatch, setAdminAlert
     if (formData.photos.length === 0) {
       setFormErrors((prev) => ({
         ...prev,
-        photos: 'Please upload at least 1 photo of your item (or select a campus sample photo below).'
+        photos: 'Please upload at least 1 real photo of your item.'
       }));
       return;
     }
@@ -571,7 +554,7 @@ export function useListingForm({ user, productList = [], dispatch, setAdminAlert
               categoryTheme: categoryTheme,
               notes: finalMeetup,
               hasNotes: Boolean(formData.hasNotes),
-              image: formData.photos[0] || imgCalcBook,
+              image: formData.photos[0] || null,
               photos: formData.photos,
               description: cleanedDesc,
               seller: user?.name || (existingItem?.seller ? existingItem.seller.replace(/\s*\(You\)/i, '').trim() : 'Campus Student'),
@@ -713,7 +696,7 @@ export function useListingForm({ user, productList = [], dispatch, setAdminAlert
       badge: 'Waiting for Approval',
       notes: finalMeetup,
       hasNotes: Boolean(formData.hasNotes),
-      image: formData.photos[0] || imgCalcBook,
+      image: formData.photos[0] || null,
       photos: formData.photos,
       description: cleanedDesc,
       status: 'pending',
@@ -785,7 +768,6 @@ export function useListingForm({ user, productList = [], dispatch, setAdminAlert
     handleMeetupChange,
     handleNextStep,
     handlePhotoFiles,
-    handleAddSamplePhoto,
     handleMovePhoto,
     handleRemovePhoto,
     handleEditListingClick,

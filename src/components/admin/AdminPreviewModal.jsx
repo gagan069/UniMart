@@ -13,6 +13,7 @@ import {
 export default function AdminPreviewModal({
   isOpen,
   item,
+  isOwnListing = false,
   onClose,
   onApprove,
   onReject
@@ -343,7 +344,12 @@ export default function AdminPreviewModal({
             Close
           </button>
 
-          {isPending && (
+          {isOwnListing ? (
+            <div className="adm-self-guard-note" role="status">
+              <span className="material-symbols-outlined" style={{ fontSize: '16px' }}>shield_lock</span>
+              <span>Self-moderation disabled — another campus admin must review your listing.</span>
+            </div>
+          ) : isPending ? (
             <div className="adm-preview-footer-actions">
               <button
                 type="button"
@@ -365,7 +371,7 @@ export default function AdminPreviewModal({
                 <span>{isEdit ? 'Apply & Approve' : 'Approve & Publish'}</span>
               </button>
             </div>
-          )}
+          ) : null}
         </div>
 
         {enlargedPhoto && (

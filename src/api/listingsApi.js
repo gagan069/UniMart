@@ -225,10 +225,10 @@ export const listingsApi = {
       return demoListingsApi.getListings(params);
     }
 
-    const { currentUser, signal: optSignal, ...query } = params || {};
+    const { currentUser, studentMode = false, signal: optSignal, ...query } = params || {};
     const signal = options?.signal || optSignal;
 
-    if (currentUser?.role === 'admin') {
+    if (currentUser?.role === 'admin' && !studentMode) {
       const adminPage = await listingsApi.getAdminListings(
         { status: 'all', page: 1, pageSize: 50, ...query },
         { signal }

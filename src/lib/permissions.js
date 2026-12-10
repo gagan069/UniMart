@@ -3,10 +3,15 @@
  * Centralizes role-based access control (RBAC) across the platform.
  */
 
-import { IS_DEMO_MODE } from './demoMode.js';
-
 export function isAdmin(user) {
   return Boolean(user && user.role === 'admin');
+}
+
+export function canUseDualMode(user) {
+  return Boolean(
+    isAdmin(user) &&
+      (user.canUseStudentMode === true || user.can_use_student_mode === true)
+  );
 }
 
 export function isStudent(user) {
@@ -15,6 +20,20 @@ export function isStudent(user) {
 
 export function isGuest(user) {
   return !user;
+}
+
+export function isListingOwner(user, listing) {
+  if (!user || !listing) return false;
+  const sellerId = listing.seller_id ?? listing.sellerId;
+  if (
+    sellerId === undefined ||
+    sellerId === null ||
+    user.id === undefined ||
+    user.id === null
+  ) {
+    return false;
+  }
+  return String(sellerId) === String(user.id);
 }
 
 /**
@@ -26,14 +45,5 @@ export function isGuest(user) {
 export function canManageListing(user, listing) {
   if (!user || !listing) return false;
   if (isAdmin(user)) return true;
-  if (!IS_DEMO_MODE) {
-    return Boolean(
-      listing.seller_id !== undefined &&
-      listing.seller_id !== null &&
-      user.id !== undefined &&
-      user.id !== null &&
-      String(listing.seller_id) === String(user.id)
-    );
-  }
-  return Boolean(listing.seller_id && user.id && String(listing.seller_id) === String(user.id));
+  return isListingOwner(user, listing);
 }

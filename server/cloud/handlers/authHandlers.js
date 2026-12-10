@@ -356,6 +356,9 @@ export function registerCloudAuthAndHealthRoutes(router) {
 
       // Case 3: Atomic Student ID claim + student profile creation/completion
       const preservedRole = existingUser?.role === 'admin' ? 'admin' : 'student';
+      const preservedCanUseStudentMode = Boolean(
+        preservedRole === 'admin' && existingUser?.canUseStudentMode
+      );
       const preservedStatus = existingUser?.accountStatus === 'suspended' ? 'suspended' : 'active';
       if (preservedStatus !== 'active') {
         throw ApiError.forbidden('ACCOUNT_SUSPENDED', 'Your account has been suspended by campus administration.');
@@ -368,6 +371,7 @@ export function registerCloudAuthAndHealthRoutes(router) {
         studentId,
         department,
         role: preservedRole, // strictly server-controlled
+        canUseStudentMode: preservedCanUseStudentMode,
         accountStatus: 'active',
         profileComplete: true,
         emailVerified: Boolean(emailVerified),

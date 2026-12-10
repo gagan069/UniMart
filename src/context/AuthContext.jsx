@@ -2,7 +2,8 @@ import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { authApi } from '../api/authApi.js';
 import { getTable } from '../api/db.js';
 import { SEEDED_USERS } from '../lib/mockUsers.js';
-import { isAdmin as checkIsAdmin } from '../lib/permissions.js';
+import { isAdmin as checkIsAdmin, canUseDualMode } from '../lib/permissions.js';
+import { getAccountKey, readWorkspaceMode, writeWorkspaceMode } from '../lib/accountStorage.js';
 import { IS_DEMO_MODE, IS_CLOUD_MODE, APP_MODE } from '../lib/demoMode.js';
 import { AuthContext } from './authContextState.js';
 
@@ -155,7 +156,9 @@ export function AuthProvider({ children }) {
         prev.account_status === nextUser.account_status &&
         prev.student_id === nextUser.student_id &&
         prev.department === nextUser.department &&
-        Boolean(prev.emailVerified) === Boolean(nextUser.emailVerified)
+        Boolean(prev.emailVerified) === Boolean(nextUser.emailVerified) &&
+        Boolean(prev.canUseStudentMode ?? prev.can_use_student_mode) ===
+          Boolean(nextUser.canUseStudentMode ?? nextUser.can_use_student_mode)
       ) {
         return prev;
       }
@@ -520,6 +523,33 @@ export function AuthProvider({ children }) {
     [logout]
   );
 
+  const [workspaceChoice, setWorkspaceChoice] = useState({ accountKey: null, mode: null });
+  const canDualMode = canUseDualMode(user);
+  const currentAccountKey = getAccountKey(user);
+  const workspaceMode = !checkIsAdmin(user)
+    ? 'student'
+    : !canDualMode
+      ? 'admin'
+      : workspaceChoice.accountKey === currentAccountKey &&
+          (workspaceChoice.mode === 'student' || workspaceChoice.mode === 'admin')
+        ? workspaceChoice.mode
+        : readWorkspaceMode(user) || 'student';
+  const isStudentModeActive = checkIsAdmin(user)
+    ? canDualMode
+      ? workspaceMode === 'student'
+      : false
+    : Boolean(user);
+
+  const setWorkspaceMode = useCallback((nextMode) => {
+    const activeUser = userRef.current;
+    if (!canUseDualMode(activeUser)) return false;
+    if (nextMode !== 'student' && nextMode !== 'admin') return false;
+    const key = getAccountKey(activeUser);
+    writeWorkspaceMode(activeUser, nextMode);
+    setWorkspaceChoice({ accountKey: key, mode: nextMode });
+    return true;
+  }, []);
+
   const authValue = useMemo(
     () => ({
       user,
@@ -532,6 +562,10 @@ export function AuthProvider({ children }) {
       isCloudMode: IS_CLOUD_MODE,
       role: user?.role || 'guest',
       isAdmin: checkIsAdmin(user),
+      canDualMode,
+      workspaceMode,
+      isStudentModeActive,
+      setWorkspaceMode,
       login,
       loginWithGoogle,
       register,
@@ -552,6 +586,10 @@ export function AuthProvider({ children }) {
       authStatus,
       authError,
       authConfig,
+      canDualMode,
+      workspaceMode,
+      isStudentModeActive,
+      setWorkspaceMode,
       login,
       loginWithGoogle,
       register,

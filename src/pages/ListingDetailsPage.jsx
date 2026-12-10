@@ -5,7 +5,7 @@ import { useTheme } from '../context/themeContextState.js';
 import { useAuth } from '../context/authContextState.js';
 import { useChat } from '../context/chatContextState.js';
 import { useCart } from '../context/cartContextState.js';
-import { canManageListing, isAdmin as checkIsAdmin } from '../lib/permissions.js';
+import { canManageListing, isListingOwner } from '../lib/permissions.js';
 import { IS_DEMO_MODE } from '../lib/demoMode.js';
 import { categories } from '../lib/categories.js';
 import { listingsApi } from '../api/listingsApi.js';
@@ -77,7 +77,7 @@ export default function ListingDetailsPage() {
   const dispatch = useDispatch();
 
   const { theme, toggleTheme } = useTheme();
-  const { user, authStatus, logout } = useAuth() || {};
+  const { user, authStatus, logout, isStudentModeActive = false } = useAuth() || {};
   const { openChatWithItem, closeChat, isOpen: isChatOpen, isMinimized: isChatMinimized } = useChat();
   const {
     adminAlert,
@@ -96,7 +96,7 @@ export default function ListingDetailsPage() {
 
   const reduxItem = useSelector(selectListingById(id));
   const rawListings = useSelector(selectAllListings);
-  const visibleListings = useSelector(selectVisibleListings(user));
+  const visibleListings = useSelector(selectVisibleListings(user, { studentMode: isStudentModeActive }));
   const reduxListingsStatus = useSelector(selectListingsStatus);
   const reduxListingsError = useSelector(selectListingsError);
   const wishlistIds = useSelector(selectWishlistItems);
@@ -151,7 +151,7 @@ export default function ListingDetailsPage() {
     }
 
     prevAuthKeyRef.current = currentAuthKey;
-        dispatch(fetchListings({ currentUser: user }));
+        dispatch(fetchListings({ currentUser: user, studentMode: isStudentModeActive }));
       }
       return undefined;
     }
@@ -224,7 +224,7 @@ export default function ListingDetailsPage() {
       });
 
     return () => controller.abort();
-  }, [dispatch, id, reduxListingsStatus, authStatus, currentAuthKey, user, detailRefreshNonce]);
+  }, [dispatch, id, reduxListingsStatus, authStatus, currentAuthKey, user, isStudentModeActive, detailRefreshNonce]);
 
   const backTarget = sanitizeInternalPath(
     location.state?.from || peekPendingAuthIntent()?.returnFrom,
@@ -562,7 +562,7 @@ export default function ListingDetailsPage() {
     : null;
   const savings = isAllowed ? getListingSavings(item) : { amount: 0, percent: 0 };
   const isOwner = isAllowed && isUserListingOwner(item, user);
-  const canOwnerManage = isAllowed && canManageListing(user, item) && !checkIsAdmin(user);
+  const canOwnerManage = isAllowed && isListingOwner(user, item);
   const isSold = isAllowed && item.status === 'sold';
   const isNonPublicStatus = isAllowed && (item.status === 'pending' || item.status === 'rejected');
   const isCartDisabled = isSold || isNonPublicStatus;
@@ -1013,7 +1013,6 @@ export default function ListingDetailsPage() {
             handlePhotoFiles={listingForm.handlePhotoFiles}
             isDragging={listingForm.isDragging}
             setIsDragging={listingForm.setIsDragging}
-            handleAddSamplePhoto={listingForm.handleAddSamplePhoto}
             handleMovePhoto={listingForm.handleMovePhoto}
             handleRemovePhoto={listingForm.handleRemovePhoto}
             handlePublishListing={listingForm.handlePublishListing}

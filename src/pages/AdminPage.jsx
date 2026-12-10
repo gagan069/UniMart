@@ -32,6 +32,7 @@ import { categories } from '../lib/categories.js';
 import { CATEGORY_THEME_MAP, resolveCategoryId, formatListingPrice } from '../lib/constants.js';
 import { IS_DEMO_MODE } from '../lib/demoMode.js';
 import { formatAdminTimestamp } from '../lib/adminReviewUtils.js';
+import { isListingOwner } from '../lib/permissions.js';
 import { resetDatabase } from '../api/db.js';
 import { appendNotificationForUserId } from '../lib/accountStorage.js';
 import '../Dashboard.css';
@@ -96,7 +97,7 @@ function StatusTag({ item }) {
 }
 
 export default function AdminPage() {
-  const { user, logout } = useAuth();
+  const { user, logout, canDualMode = false, setWorkspaceMode } = useAuth();
   const dispatch = useDispatch();
   const productList = useSelector(selectAllListings);
   const reduxListingsStatus = useSelector(selectListingsStatus);
@@ -275,6 +276,22 @@ export default function AdminPage() {
     };
   }, [confirmModal.isOpen, previewModalItem, triggerAdminRefresh]);
 
+  const isLeavingAdminRef = useRef(false);
+
+  const handleReturnToMarketplace = useCallback(() => {
+    isLeavingAdminRef.current = true;
+    if (canDualMode && setWorkspaceMode) {
+      setWorkspaceMode('student');
+    }
+    navigate('/');
+  }, [canDualMode, setWorkspaceMode, navigate]);
+
+  useEffect(() => {
+    if (canDualMode && !isLeavingAdminRef.current && setWorkspaceMode) {
+      setWorkspaceMode('admin');
+    }
+  }, [canDualMode, setWorkspaceMode]);
+
   useEffect(() => {
     if (!selectedId || confirmModal.isOpen || previewModalItem || isMobileNavOpen) return;
     const onKeyDown = (e) => {
@@ -426,21 +443,42 @@ export default function AdminPage() {
     setStatusFilter(activeView === 'pending' ? 'Pending' : 'All');
   }, [activeView]);
 
-  // Action Triggers with Confirmation Modal (guarded against rapid duplicate opens)
+  // Action Triggers with Confirmation Modal (guarded against rapid duplicate opens & self-moderation)
   const requestApprove = useCallback((item) => {
     if (isModeratingRef.current) return;
+    if (isListingOwner(user, item)) {
+      showToast({
+        type: 'warning',
+        text: 'Self-moderation blocked: another campus admin must approve or reject your listing.'
+      });
+      return;
+    }
     setConfirmModal({ isOpen: true, type: 'approve', item });
-  }, []);
+  }, [user, showToast]);
 
   const requestReject = useCallback((item) => {
     if (isModeratingRef.current) return;
+    if (isListingOwner(user, item)) {
+      showToast({
+        type: 'warning',
+        text: 'Self-moderation blocked: another campus admin must approve or reject your listing.'
+      });
+      return;
+    }
     setConfirmModal({ isOpen: true, type: 'reject', item });
-  }, []);
+  }, [user, showToast]);
 
   const requestRemove = useCallback((item) => {
     if (isModeratingRef.current) return;
+    if (isListingOwner(user, item)) {
+      showToast({
+        type: 'warning',
+        text: 'Self-moderation blocked: manage or delete your own listing from Student Mode -> My Listings.'
+      });
+      return;
+    }
     setConfirmModal({ isOpen: true, type: 'remove', item });
-  }, []);
+  }, [user, showToast]);
 
   const closeConfirmModal = useCallback(() => {
     if (isModeratingRef.current) return;
@@ -747,12 +785,13 @@ export default function AdminPage() {
           sold: soldCount
         }}
         onSelectView={handleSelectSidebarView}
-        onReturnMarketplace={() => navigate('/')}
+        onReturnMarketplace={handleReturnToMarketplace}
         onResetDemo={handleResetDemoClick}
         onToggleTheme={toggleTheme}
         onSignOut={handleSignOut}
         theme={theme}
         user={user}
+        canDualMode={canDualMode}
         isMobileOpen={isMobileNavOpen}
         onCloseMobile={() => setIsMobileNavOpen(false)}
       />
@@ -775,7 +814,7 @@ export default function AdminPage() {
               <button
                 type="button"
                 className="adm-breadcrumb-link"
-                onClick={() => navigate('/')}
+                onClick={handleReturnToMarketplace}
               >
                 UniMart
               </button>
@@ -824,11 +863,11 @@ export default function AdminPage() {
             <button
               type="button"
               className="adm-btn adm-btn-outline adm-topbar-mkt-btn"
-              onClick={() => navigate('/')}
+              onClick={handleReturnToMarketplace}
               id="return-to-marketplace-btn"
             >
               <span className="material-symbols-outlined" style={{ fontSize: '16px' }}>storefront</span>
-              <span className="adm-topbar-mkt-label">Marketplace</span>
+              <span className="adm-topbar-mkt-label">{canDualMode ? 'Student Mode' : 'Marketplace'}</span>
             </button>
           </div>
         </header>
@@ -1065,32 +1104,40 @@ export default function AdminPage() {
 
                                 <td className="col-actions text-end">
                                   <div className="adm-row-actions">
-                                    <button
-                                      type="button"
-                                      className="adm-btn adm-btn-sm adm-btn-success"
-                                      disabled={isModerating}
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        requestApprove(item);
-                                      }}
-                                      title={`Approve ${item.title}`}
-                                      id={`admin-approve-btn-${item.id}`}
-                                    >
-                                      Approve
-                                    </button>
-                                    <button
-                                      type="button"
-                                      className="adm-btn adm-btn-sm adm-btn-outline"
-                                      disabled={isModerating}
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        requestReject(item);
-                                      }}
-                                      title={`Reject ${item.title}`}
-                                      id={`admin-reject-btn-${item.id}`}
-                                    >
-                                      Reject
-                                    </button>
+                                    {isListingOwner(user, item) ? (
+                                      <span className="adm-self-guard-badge" title="Another campus admin must review your own listing">
+                                        Your listing · locked
+                                      </span>
+                                    ) : (
+                                      <>
+                                        <button
+                                          type="button"
+                                          className="adm-btn adm-btn-sm adm-btn-success"
+                                          disabled={isModerating}
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            requestApprove(item);
+                                          }}
+                                          title={`Approve ${item.title}`}
+                                          id={`admin-approve-btn-${item.id}`}
+                                        >
+                                          Approve
+                                        </button>
+                                        <button
+                                          type="button"
+                                          className="adm-btn adm-btn-sm adm-btn-outline"
+                                          disabled={isModerating}
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            requestReject(item);
+                                          }}
+                                          title={`Reject ${item.title}`}
+                                          id={`admin-reject-btn-${item.id}`}
+                                        >
+                                          Reject
+                                        </button>
+                                      </>
+                                    )}
                                   </div>
                                 </td>
                               </tr>
@@ -1165,24 +1212,30 @@ export default function AdminPage() {
                             >
                               Inspect
                             </button>
-                            <button
-                              type="button"
-                              className="adm-btn adm-btn-sm adm-btn-outline"
-                              disabled={isModerating}
-                              onClick={() => requestReject(item)}
-                              id={`admin-reject-btn-${item.id}`}
-                            >
-                              Reject
-                            </button>
-                            <button
-                              type="button"
-                              className="adm-btn adm-btn-sm adm-btn-success"
-                              disabled={isModerating}
-                              onClick={() => requestApprove(item)}
-                              id={`admin-approve-btn-${item.id}`}
-                            >
-                              Approve
-                            </button>
+                            {isListingOwner(user, item) ? (
+                              <span className="adm-self-guard-badge">Your listing · locked</span>
+                            ) : (
+                              <>
+                                <button
+                                  type="button"
+                                  className="adm-btn adm-btn-sm adm-btn-outline"
+                                  disabled={isModerating}
+                                  onClick={() => requestReject(item)}
+                                  id={`admin-reject-btn-${item.id}`}
+                                >
+                                  Reject
+                                </button>
+                                <button
+                                  type="button"
+                                  className="adm-btn adm-btn-sm adm-btn-success"
+                                  disabled={isModerating}
+                                  onClick={() => requestApprove(item)}
+                                  id={`admin-approve-btn-${item.id}`}
+                                >
+                                  Approve
+                                </button>
+                              </>
+                            )}
                           </div>
 
                           {isEdit && isDiffOpen && (
@@ -1349,34 +1402,42 @@ export default function AdminPage() {
 
                               <td className="col-actions text-end">
                                 <div className="adm-row-actions">
-                                  {canQuickApprove && (
-                                    <button
-                                      type="button"
-                                      className="adm-btn adm-btn-sm adm-btn-success"
-                                      disabled={isModerating}
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        requestApprove(item);
-                                      }}
-                                      title={`Approve ${item.title}`}
-                                      id={`admin-table-approve-btn-${item.id}`}
-                                    >
-                                      Approve
-                                    </button>
+                                  {isListingOwner(user, item) ? (
+                                    <span className="adm-self-guard-badge" title="Manage your own listing in Student Mode -> My Listings">
+                                      Your listing · locked
+                                    </span>
+                                  ) : (
+                                    <>
+                                      {canQuickApprove && (
+                                        <button
+                                          type="button"
+                                          className="adm-btn adm-btn-sm adm-btn-success"
+                                          disabled={isModerating}
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            requestApprove(item);
+                                          }}
+                                          title={`Approve ${item.title}`}
+                                          id={`admin-table-approve-btn-${item.id}`}
+                                        >
+                                          Approve
+                                        </button>
+                                      )}
+                                      <button
+                                        type="button"
+                                        className="adm-btn adm-btn-sm adm-btn-danger-outline"
+                                        disabled={isModerating}
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          requestRemove(item);
+                                        }}
+                                        title={`Remove ${item.title}`}
+                                        id={`admin-remove-btn-${item.id}`}
+                                      >
+                                        Remove
+                                      </button>
+                                    </>
                                   )}
-                                  <button
-                                    type="button"
-                                    className="adm-btn adm-btn-sm adm-btn-danger-outline"
-                                    disabled={isModerating}
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      requestRemove(item);
-                                    }}
-                                    title={`Remove ${item.title}`}
-                                    id={`admin-remove-btn-${item.id}`}
-                                  >
-                                    Remove
-                                  </button>
                                 </div>
                               </td>
                             </tr>
@@ -1428,26 +1489,32 @@ export default function AdminPage() {
                             >
                               Inspect
                             </button>
-                            {canQuickApprove && (
-                              <button
-                                type="button"
-                                className="adm-btn adm-btn-sm adm-btn-success"
-                                disabled={isModerating}
-                                onClick={() => requestApprove(item)}
-                                id={`admin-table-approve-btn-${item.id}`}
-                              >
-                                Approve
-                              </button>
+                            {isListingOwner(user, item) ? (
+                              <span className="adm-self-guard-badge">Your listing · locked</span>
+                            ) : (
+                              <>
+                                {canQuickApprove && (
+                                  <button
+                                    type="button"
+                                    className="adm-btn adm-btn-sm adm-btn-success"
+                                    disabled={isModerating}
+                                    onClick={() => requestApprove(item)}
+                                    id={`admin-table-approve-btn-${item.id}`}
+                                  >
+                                    Approve
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  className="adm-btn adm-btn-sm adm-btn-danger-outline"
+                                  disabled={isModerating}
+                                  onClick={() => requestRemove(item)}
+                                  id={`admin-remove-btn-${item.id}`}
+                                >
+                                  Remove
+                                </button>
+                              </>
                             )}
-                            <button
-                              type="button"
-                              className="adm-btn adm-btn-sm adm-btn-danger-outline"
-                              disabled={isModerating}
-                              onClick={() => requestRemove(item)}
-                              id={`admin-remove-btn-${item.id}`}
-                            >
-                              Remove
-                            </button>
                           </div>
                         </article>
                       );
@@ -1482,6 +1549,7 @@ export default function AdminPage() {
               <AdminListingInspector
                 key={selectedItem.id}
                 item={selectedItem}
+                isOwnListing={isListingOwner(user, selectedItem)}
                 isModerating={isModerating}
                 onClose={handleCloseInspector}
                 onExpandPreview={handleOpenPreview}
@@ -1511,6 +1579,7 @@ export default function AdminPage() {
             key={`${previewModalItem.id}_${previewModalItem.hasPendingEdit ? 'edit' : 'new'}`}
             isOpen={Boolean(previewModalItem)}
             item={previewModalItem}
+            isOwnListing={isListingOwner(user, previewModalItem)}
             onClose={handleClosePreview}
             onApprove={handleApproveFromPreview}
             onReject={handleRejectFromPreview}

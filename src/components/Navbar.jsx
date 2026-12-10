@@ -4,6 +4,7 @@ import { useSelector } from 'react-redux';
 import { isAdmin as checkIsAdmin } from '../lib/permissions.js';
 import { IS_DEMO_MODE } from '../lib/demoMode.js';
 import { selectWishlistCount } from '../store/selectors.js';
+import { useAuth } from '../context/authContextState.js';
 import { useChat } from '../context/chatContextState.js';
 import { useCart } from '../context/cartContextState.js';
 import { formatNotificationTime } from '../lib/accountStorage.js';
@@ -59,6 +60,20 @@ const Navbar = memo(function Navbar({
   }
 
   const savedCount = useSelector(selectWishlistCount);
+  const {
+    canDualMode = false,
+    workspaceMode = 'student',
+    setWorkspaceMode
+  } = useAuth() || {};
+  const roleBadgeLabel = !user
+    ? 'Guest'
+    : checkIsAdmin(user)
+      ? canDualMode
+        ? workspaceMode === 'admin'
+          ? 'Admin Mode'
+          : 'Student Mode'
+        : 'Admin'
+      : 'Student';
   const {
     isOpen: isChatOpen,
     unreadTotal = 0,
@@ -638,7 +653,7 @@ const Navbar = memo(function Navbar({
                     {!user ? 'Not signed in' : (user.student_id || user.studentId || (checkIsAdmin(user) ? 'ADMIN-001' : 'Student Account'))}
                   </span>
                   <span className="unimart-chip-role">
-                    {!user ? 'Guest' : checkIsAdmin(user) ? 'Admin' : 'Student'}
+                    {roleBadgeLabel}
                   </span>
                 </div>
               </div>
@@ -659,7 +674,7 @@ const Navbar = memo(function Navbar({
                           {user.student_id || user.studentId || (checkIsAdmin(user) ? 'ADMIN-001' : 'Student Account')}
                         </span>
                         <span className="fw-semibold" style={{ fontSize: '0.74rem', color: '#70182c' }}>
-                          {checkIsAdmin(user) ? 'Admin' : 'Student'}
+                          {roleBadgeLabel}
                         </span>
                       </div>
                     </div>
@@ -693,8 +708,41 @@ const Navbar = memo(function Navbar({
                     </button>
                   </div>
 
-                  {/* Admin route link if admin */}
-                  {checkIsAdmin(user) && (
+                  {/* Workspace Mode Switcher for authorized dual-mode admins, or direct Admin Dashboard link */}
+                  {checkIsAdmin(user) && canDualMode ? (
+                    <div className="unimart-mode-switch-card px-3 py-2 border-bottom">
+                      <div className="unimart-mode-switch-title">Workspace Mode</div>
+                      <div className="unimart-mode-switch-pills" role="group" aria-label="Switch workspace mode">
+                        <button
+                          type="button"
+                          id="nav-mode-student-btn"
+                          className={`unimart-mode-switch-pill ${workspaceMode === 'student' ? 'is-active' : ''}`}
+                          aria-pressed={workspaceMode === 'student'}
+                          onClick={() => {
+                            setWorkspaceMode?.('student');
+                            setIsUserMenuOpen(false);
+                          }}
+                        >
+                          <span className="material-symbols-outlined" style={{ fontSize: '15px' }}>storefront</span>
+                          <span>Student Mode</span>
+                        </button>
+                        <button
+                          type="button"
+                          id="nav-mode-admin-btn"
+                          className={`unimart-mode-switch-pill ${workspaceMode === 'admin' ? 'is-active' : ''}`}
+                          aria-pressed={workspaceMode === 'admin'}
+                          onClick={() => {
+                            setWorkspaceMode?.('admin');
+                            setIsUserMenuOpen(false);
+                            navigate('/admin');
+                          }}
+                        >
+                          <span className="material-symbols-outlined" style={{ fontSize: '15px' }}>admin_panel_settings</span>
+                          <span>Admin Mode</span>
+                        </button>
+                      </div>
+                    </div>
+                  ) : checkIsAdmin(user) ? (
                     <div className="py-1 border-bottom">
                       <button
                         type="button"
@@ -709,7 +757,7 @@ const Navbar = memo(function Navbar({
                         <span>Admin Dashboard</span>
                       </button>
                     </div>
-                  )}
+                  ) : null}
 
                   {/* Sign Out */}
                   <div className="p-2">
@@ -760,7 +808,7 @@ const Navbar = memo(function Navbar({
                     {user.name}
                   </div>
                   <div className="text-muted text-truncate" style={{ fontSize: '0.76rem' }}>
-                    {user.student_id || user.studentId || (checkIsAdmin(user) ? 'ADMIN-001' : 'Student Account')} • {checkIsAdmin(user) ? 'Admin' : 'Student'}
+                    {user.student_id || user.studentId || (checkIsAdmin(user) ? 'ADMIN-001' : 'Student Account')} • {roleBadgeLabel}
                   </div>
                   <div className="text-muted text-truncate" style={{ fontSize: '0.72rem' }}>
                     {user.email}
@@ -805,7 +853,40 @@ const Navbar = memo(function Navbar({
                 <span>Saved Items ({savedCount})</span>
               </button>
 
-              {checkIsAdmin(user) && (
+              {checkIsAdmin(user) && canDualMode ? (
+                <div className="unimart-mode-switch-card unimart-mode-switch-mobile">
+                  <div className="unimart-mode-switch-title">Workspace Mode</div>
+                  <div className="unimart-mode-switch-pills" role="group" aria-label="Switch workspace mode">
+                    <button
+                      type="button"
+                      id="mobile-mode-student-btn"
+                      className={`unimart-mode-switch-pill ${workspaceMode === 'student' ? 'is-active' : ''}`}
+                      aria-pressed={workspaceMode === 'student'}
+                      onClick={() => {
+                        setWorkspaceMode?.('student');
+                        setIsUserMenuOpen(false);
+                      }}
+                    >
+                      <span className="material-symbols-outlined" style={{ fontSize: '16px' }}>storefront</span>
+                      <span>Student Mode</span>
+                    </button>
+                    <button
+                      type="button"
+                      id="mobile-mode-admin-btn"
+                      className={`unimart-mode-switch-pill ${workspaceMode === 'admin' ? 'is-active' : ''}`}
+                      aria-pressed={workspaceMode === 'admin'}
+                      onClick={() => {
+                        setWorkspaceMode?.('admin');
+                        setIsUserMenuOpen(false);
+                        navigate('/admin');
+                      }}
+                    >
+                      <span className="material-symbols-outlined" style={{ fontSize: '16px' }}>admin_panel_settings</span>
+                      <span>Admin Mode</span>
+                    </button>
+                  </div>
+                </div>
+              ) : checkIsAdmin(user) ? (
                 <button
                   type="button"
                   className="btn btn-light border rounded-pill py-2 px-3 d-flex align-items-center justify-content-center gap-2 text-danger fw-semibold"
@@ -817,7 +898,7 @@ const Navbar = memo(function Navbar({
                   <span className="material-symbols-outlined" style={{ fontSize: '18px' }}>admin_panel_settings</span>
                   <span>Admin Dashboard</span>
                 </button>
-              )}
+              ) : null}
 
               <button
                 type="button"

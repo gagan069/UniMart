@@ -959,6 +959,158 @@ async function main() {
     await deleteClientApp(cliApp).catch(() => {});
     pass('C5 16C: Admin CLI --revoke-sessions & --suspend immediately terminate live Firestore listeners');
 
+    // ── 12. C5 Dual-Mode Admin Participation & Self-Moderation Prevention ──
+    resetRateLimiter();
+
+    const sellerC5 = await createVerifiedSession({
+      baseUrl, clientAuth, email: 'sellerc5.c5@chitkara.edu.in', password: 'SellerC5Pass123!',
+      name: 'Karan Seller C5', studentId: '2110994097', department: 'CSE'
+    });
+    const listingC5 = await createListingWithPhoto(baseUrl, sellerC5.cookie, adminCookie, 'C5 Dual Mode Target Book', 480);
+
+    // 12A: Client cannot inject canUseStudentMode on register or listing create
+    const injProfile = await apiReq(baseUrl, '/api/auth/register', {
+      method: 'POST',
+      body: { idToken: unverTok, name: 'Hack', student_id: '2110994099', canUseStudentMode: true }
+    });
+    assert.equal(injProfile.status, 400);
+    assert.equal(injProfile.json.code, 'PRIVILEGED_FIELD_FORBIDDEN');
+
+    const injListing = await apiReq(baseUrl, '/api/listings', {
+      method: 'POST',
+      cookie: buyer.cookie,
+      body: { title: 'Test', description: 'Valid description for injection test.', category_id: 'books-notes', condition: 'Good', price: 100, meetupSpot: 'Library', canUseStudentMode: true }
+    });
+    assert.equal(injListing.status, 403);
+    assert.equal(injListing.json.code, 'PRIVILEGED_FIELD_FORBIDDEN');
+
+    // 12B: Provision CLI rejects --dual-mode on a non-admin student, succeeds on adminSeed
+    await assert.rejects(
+      () => runAdminProvisionCli(['--email', buyer.email, '--dual-mode', 'on', '--confirm']),
+      /currently a "student"/
+    );
+    const dmRes = await runAdminProvisionCli(['--email', adminSeed.email, '--dual-mode', 'on', '--confirm']);
+    assert.equal(dmRes.canUseStudentMode, true);
+
+    const dmSession = await apiReq(baseUrl, '/api/auth/session', { cookie: adminCookie });
+    assert.equal(dmSession.status, 200);
+    assert.equal(dmSession.json.user.id, adminSeed.uid);
+    assert.equal(dmSession.json.user.role, 'admin');
+    assert.equal(dmSession.json.user.canUseStudentMode, true);
+    assert.equal(dmSession.json.user.can_use_student_mode, true);
+
+    // 12C: Dual-mode admin initiates chat, sends message, reacts, reads, and receives seller reply
+    const dmChatOpen = await apiReq(baseUrl, '/api/conversations', {
+      method: 'POST',
+      cookie: adminCookie,
+      body: { listingId: listingC5.id }
+    });
+    assert.equal(dmChatOpen.status, 201, 'Dual-mode admin must be allowed to initiate chat on student listing');
+    const dmConvId = dmChatOpen.json.conversation.id;
+    const dmMsg = await apiReq(baseUrl, `/api/conversations/${dmConvId}/messages`, {
+      method: 'POST',
+      cookie: adminCookie,
+      body: { body: 'Hi, checking availability via Dual-Mode!', clientMessageId: 'dm-msg-1' }
+    });
+    assert.equal(dmMsg.status, 201);
+    const dmReact = await apiReq(baseUrl, `/api/conversations/${dmConvId}/messages/${dmMsg.json.message.id}/reactions`, {
+      method: 'POST',
+      cookie: sellerC5.cookie,
+      body: { emoji: '👍' }
+    });
+    assert.equal(dmReact.status, 200);
+    const dmRead = await apiReq(baseUrl, `/api/conversations/${dmConvId}/read`, {
+      method: 'POST',
+      cookie: sellerC5.cookie,
+      body: { readSeq: dmMsg.json.message.seq }
+    });
+    assert.equal(dmRead.status, 200);
+
+    // 12D: Dual-mode admin creates own listing, CANNOT self-moderate, second admin approves, buyer initiates chat
+    const dmUp = await apiReq(baseUrl, '/api/media/upload', {
+      method: 'POST',
+      cookie: adminCookie,
+      headers: { 'Content-Type': 'image/jpeg' },
+      body: await sharp({ create: { width: 320, height: 240, channels: 3, background: { r: 40, g: 90, b: 140 } } })
+        .jpeg({ quality: 80 })
+        .toBuffer(),
+      rawBody: true
+    });
+    assert.equal(dmUp.status, 201);
+    const dmCreate = await apiReq(baseUrl, '/api/listings', {
+      method: 'POST',
+      cookie: adminCookie,
+      body: {
+        title: 'Dual Mode Admin Textbook',
+        description: 'Genuine listing created by dual-mode admin in Student Mode.',
+        category_id: 'books-notes',
+        subcategory_id: 'engineering-textbooks',
+        condition: 'Like New',
+        price: 600,
+        meetupSpot: 'Turing Block',
+        photos: [{ uploadId: dmUp.json.uploadId }]
+      }
+    });
+    assert.equal(dmCreate.status, 201);
+    const dmListingId = dmCreate.json.listing.id;
+
+    // Self-moderation must fail 403 SELF_MODERATION_FORBIDDEN
+    const selfMod = await apiReq(baseUrl, `/api/admin/listings/${dmListingId}/approve`, {
+      method: 'POST',
+      cookie: adminCookie,
+      body: { expectedListingVersion: 1 }
+    });
+    assert.equal(selfMod.status, 403);
+    assert.equal(selfMod.json.code, 'SELF_MODERATION_FORBIDDEN');
+
+    // Self-chat must still fail 400 SELF_CHAT_FORBIDDEN
+    const admin2 = await createVerifiedSession({
+      baseUrl, clientAuth, email: 'admin2.c5@chitkara.edu.in', password: 'Admin2Pass123!',
+      name: 'Peer Admin', studentId: '2110994098', department: 'Administration', makeAdmin: true
+    });
+    const peerApprove = await apiReq(baseUrl, `/api/admin/listings/${dmListingId}/approve`, {
+      method: 'POST',
+      cookie: admin2.cookie,
+      body: { expectedListingVersion: 1 }
+    });
+    assert.equal(peerApprove.status, 200);
+
+    const dmSelfChat = await apiReq(baseUrl, '/api/conversations', {
+      method: 'POST',
+      cookie: adminCookie,
+      body: { listingId: dmListingId }
+    });
+    assert.equal(dmSelfChat.status, 400);
+    assert.equal(dmSelfChat.json.code, 'SELF_CHAT_FORBIDDEN');
+
+    // Ordinary buyer initiates chat on dual-mode admin's listing & admin2 stays non-dual-mode blocked
+    const buyerToDm = await apiReq(baseUrl, '/api/conversations', {
+      method: 'POST',
+      cookie: buyer.cookie,
+      body: { listingId: dmListingId }
+    });
+    assert.equal(buyerToDm.status, 201);
+
+    const ordAdminBlocked = await apiReq(baseUrl, '/api/conversations', {
+      method: 'POST',
+      cookie: admin2.cookie,
+      body: { listingId: dmListingId }
+    });
+    assert.equal(ordAdminBlocked.status, 403);
+    assert.equal(ordAdminBlocked.json.code, 'ADMIN_CONVERSATION_FORBIDDEN');
+
+    // Toggling --dual-mode off re-blocks future conversation initiation
+    await runAdminProvisionCli(['--email', adminSeed.email, '--dual-mode', 'off', '--confirm']);
+    const afterOff = await apiReq(baseUrl, '/api/conversations', {
+      method: 'POST',
+      cookie: adminCookie,
+      body: { listingId: dmListingId }
+    });
+    // Still rejects (either 403 ADMIN_CONVERSATION_FORBIDDEN before self-chat check!)
+    assert.equal(afterOff.status, 403);
+    assert.equal(afterOff.json.code, 'ADMIN_CONVERSATION_FORBIDDEN');
+    pass('C5 12: Dual-mode admin conversation, listing creation, peer moderation, self-moderation 403 & toggle off');
+
     resetRateLimiter();
     console.log('\n[C4 TELEMETRY]', JSON.stringify(metrics));
     console.log(`\nALL ${passed}/${passed} PHASE C4 CLOUD MESSAGING INTEGRATION SUITES PASSED!\n`);

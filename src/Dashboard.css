@@ -1680,10 +1680,7 @@
 /* ================= SELL MODAL ================= */
 .unimart-sell-modal-overlay {
   position: fixed;
-  top: 0;
-  left: 0;
-  width: 100vw;
-  height: 100vh;
+  inset: 0;
   background: rgba(18, 10, 14, 0.55);
   backdrop-filter: blur(8px);
   display: flex;
@@ -1691,6 +1688,7 @@
   justify-content: center;
   z-index: 1050;
   padding: 1.5rem;
+  overscroll-behavior: contain;
 }
 
 .unimart-sell-modal-box {
@@ -1703,7 +1701,38 @@
   padding: 2.5rem 2.25rem;
   position: relative;
   max-height: 90vh;
+  max-height: 90dvh;
   overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(112, 24, 44, 0.22) transparent;
+}
+
+.unimart-sell-modal-box--structured {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 0;
+}
+
+.unimart-sell-modal-header {
+  flex-shrink: 0;
+  padding: 1.5rem 1.75rem 0.9rem;
+  border-bottom: 1px solid var(--unimart-maroon-border);
+  background: inherit;
+}
+
+.unimart-sell-modal-title {
+  font-size: 1.25rem;
+  line-height: 1.25;
+}
+
+.unimart-sell-modal-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+  padding: 1.25rem 1.75rem 1.5rem;
   scrollbar-width: thin;
   scrollbar-color: rgba(112, 24, 44, 0.22) transparent;
 }
@@ -1899,33 +1928,6 @@
 
 .unimart-photo-dropzone:hover .unimart-dropzone-icon-wrap {
   transform: scale(1.08);
-}
-
-.unimart-sample-photo-pill {
-  border: 1px solid #e2e8f0;
-  background: #ffffff;
-  color: #334155;
-  border-radius: 999px;
-  padding: 0.35rem 0.8rem;
-  font-size: 0.78rem;
-  font-weight: 500;
-  cursor: pointer;
-  transition: all 0.2s ease;
-  display: inline-flex;
-  align-items: center;
-  gap: 0.3rem;
-}
-
-.unimart-sample-photo-pill:hover:not(:disabled) {
-  background: var(--unimart-maroon-subtle);
-  border-color: var(--unimart-maroon-border);
-  color: var(--unimart-maroon);
-  transform: translateY(-1px);
-}
-
-.unimart-sample-photo-pill:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
 }
 
 .unimart-photo-previews-grid {
@@ -2902,12 +2904,11 @@
   border-color: rgba(225, 29, 72, 0.28);
 }
 
-[data-theme="dark"] .unimart-condition-trigger {
-  background-color: #ffffff;
-  border-color: #dee2e6;
+[data-theme="dark"] .unimart-sell-modal-header {
+  border-bottom-color: rgba(255, 255, 255, 0.12);
 }
 
-.unimart-condition-dropdown {
+[data-theme="dark"] .unimart-condition-dropdown {
   background: #171f2e;
   border-color: rgba(255, 255, 255, 0.15);
   box-shadow: 0 12px 36px rgba(0, 0, 0, 0.5);
@@ -2949,18 +2950,6 @@
 [data-theme="dark"] .unimart-photo-dropzone.dragging {
   border-color: #e11d48;
   background: rgba(225, 29, 72, 0.12);
-}
-
-[data-theme="dark"] .unimart-sample-photo-pill {
-  background: rgba(255, 255, 255, 0.06);
-  border-color: rgba(255, 255, 255, 0.12);
-  color: #cbd5e1;
-}
-
-[data-theme="dark"] .unimart-sample-photo-pill:hover:not(:disabled) {
-  background: rgba(225, 29, 72, 0.2);
-  border-color: rgba(225, 29, 72, 0.4);
-  color: #fb7185;
 }
 
 [data-theme="dark"] .unimart-photo-preview-item {
@@ -3248,8 +3237,9 @@
 }
 
 .unimart-mobile-profile-sheet {
+  position: relative;
   width: 100%;
-  max-height: 82dvh;
+  max-height: 86dvh;
   overflow-y: auto;
   background: #ffffff;
   border-top-left-radius: 22px;
@@ -3257,6 +3247,11 @@
   padding: 0.75rem 1.25rem calc(1.25rem + var(--unimart-safe-bottom, 0px));
   box-shadow: 0 -12px 36px rgba(0, 0, 0, 0.2);
   animation: slideUpSheet 0.22s ease-out;
+}
+
+.unimart-mobile-profile-sheet .unimart-close-btn {
+  position: static;
+  flex-shrink: 0;
 }
 
 [data-theme="dark"] .unimart-mobile-profile-sheet {
@@ -3552,15 +3547,57 @@
 @media (max-width: 767px) {
   .unimart-sell-modal-overlay {
     padding: 0;
-    align-items: flex-end;
+    align-items: stretch;
+    justify-content: stretch;
   }
 
   .unimart-sell-modal-box {
+    width: 100%;
     max-width: 100%;
-    height: 100dvh;
-    max-height: 100dvh;
+    height: 100%;
+    max-height: 100%;
     border-radius: 0;
-    padding: calc(1.25rem + var(--unimart-safe-top, 0px)) 1rem calc(1.5rem + var(--unimart-safe-bottom, 0px));
+    border: none;
+    padding: calc(1.1rem + var(--unimart-safe-top, 0px)) 1rem calc(1.35rem + var(--unimart-safe-bottom, 0px));
+  }
+
+  .unimart-sell-modal-box--structured {
+    padding: 0;
+  }
+
+  .unimart-sell-modal-box--structured .unimart-sell-modal-header {
+    padding: calc(0.75rem + var(--unimart-safe-top, 0px)) 1rem 0.65rem;
+  }
+
+  .unimart-sell-modal-title {
+    font-size: 1.08rem;
+  }
+
+  .unimart-sell-modal-subtitle {
+    font-size: 0.78rem;
+    margin-bottom: 0.55rem !important;
+  }
+
+  .unimart-sell-modal-box--structured .unimart-sell-modal-body {
+    padding: 0.85rem 1rem calc(1.35rem + var(--unimart-safe-bottom, 0px));
+  }
+
+  .unimart-sell-modal-box .form-control,
+  .unimart-sell-modal-box .form-select,
+  .unimart-sell-modal-box .unimart-condition-trigger {
+    font-size: 1rem;
+  }
+
+  .unimart-sell-modal-box .mb-3 {
+    margin-bottom: 0.75rem !important;
+  }
+
+  .unimart-sell-modal-box .mb-4 {
+    margin-bottom: 0.9rem !important;
+  }
+
+  .unimart-condition-dropdown {
+    max-height: 220px;
   }
 
   .unimart-photo-previews-grid {
@@ -3569,13 +3606,43 @@
   }
 
   .unimart-photo-dropzone {
-    padding: 1.35rem 1rem;
+    padding: 1.2rem 0.9rem;
   }
 
   .unimart-review-summary-card {
     flex-direction: column;
     align-items: flex-start !important;
     gap: 0.5rem;
+  }
+
+  .unimart-meetup-modal-box {
+    padding: calc(1.1rem + var(--unimart-safe-top, 0px)) 1rem calc(1.35rem + var(--unimart-safe-bottom, 0px));
+  }
+}
+
+@media (max-width: 399px) {
+  .unimart-dash-nav {
+    padding: 0.55rem 0.7rem;
+  }
+  .unimart-dash-nav .unimart-icon-action-btn {
+    width: 36px;
+    height: 36px;
+  }
+  .unimart-logo-group {
+    font-size: 1.05rem;
+    gap: 0.4rem;
+  }
+}
+
+@media (max-height: 540px) and (max-width: 900px) {
+  .unimart-sell-modal-box--structured .unimart-sell-modal-header {
+    padding: 0.5rem 0.9rem 0.45rem;
+  }
+  .unimart-sell-modal-subtitle {
+    display: none;
+  }
+  .unimart-sell-modal-box--structured .unimart-sell-modal-body {
+    padding: 0.65rem 0.9rem 1rem;
   }
 }
 
@@ -4109,4 +4176,91 @@
   .unimart-meetup-modal-box {
     padding: 1.35rem 1.05rem;
   }
+}
+
+/* Dual-Mode Workspace Switcher (Desktop Dropdown & Mobile Profile Sheet) */
+.unimart-mode-switch-card {
+  background: #fbf8f3;
+}
+
+.unimart-mode-switch-mobile {
+  padding: 0.65rem 0.75rem;
+  border-radius: 14px;
+  border: 1px solid var(--unimart-border, #e7ded3);
+}
+
+.unimart-mode-switch-title {
+  font-size: 0.68rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: #6b5d56;
+  margin-bottom: 0.45rem;
+}
+
+.unimart-mode-switch-pills {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.35rem;
+  background: #efe8dd;
+  padding: 0.22rem;
+  border-radius: 999px;
+}
+
+.unimart-mode-switch-pill {
+  border: none;
+  background: transparent;
+  color: #4a3f3a;
+  font-size: 0.76rem;
+  font-weight: 600;
+  padding: 0.42rem 0.55rem;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.3rem;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.unimart-mode-switch-pill.is-active {
+  background: #70182c;
+  color: #ffffff;
+  box-shadow: 0 2px 6px rgba(112, 24, 44, 0.25);
+}
+
+.unimart-mode-switch-pill:not(.is-active):hover {
+  background: rgba(112, 24, 44, 0.08);
+  color: #70182c;
+}
+
+[data-theme="dark"] .unimart-mode-switch-card {
+  background: #171c26;
+}
+
+[data-theme="dark"] .unimart-mode-switch-mobile {
+  border-color: rgba(255, 255, 255, 0.12);
+}
+
+[data-theme="dark"] .unimart-mode-switch-title {
+  color: #9ca3af;
+}
+
+[data-theme="dark"] .unimart-mode-switch-pills {
+  background: #0f131a;
+}
+
+[data-theme="dark"] .unimart-mode-switch-pill {
+  color: #cbd5e1;
+}
+
+[data-theme="dark"] .unimart-mode-switch-pill.is-active {
+  background: #b91c43;
+  color: #ffffff;
+}
+
+[data-theme="dark"] .unimart-mode-switch-pill:not(.is-active):hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: #f8fafc;
 }

@@ -331,14 +331,27 @@ async function runSuite() {
       await client.evalExpr(`document.querySelector('.unimart-sell-modal-box form button[type="submit"]')?.click()`);
       await wait(200);
 
-      // Step 2: Add 2 sample photos, reorder, capture Step 2 screenshot, submit
-      await client.evalExpr(`(() => {
-        const pills = document.querySelectorAll('.unimart-sample-photo-pill');
-        pills[0]?.click(); pills[1]?.click();
+      // Step 2: Confirm zero sample-photo pills remain, upload 2 real PNG photos via input, reorder, capture Step 2 screenshot, submit
+      const pillsCount = await client.evalExpr(`document.querySelectorAll('.unimart-sample-photo-pill').length`);
+      assert.equal(pillsCount, 0, 'Sample photo pills must be removed from Step 2');
+      await client.evalExpr(`(async () => {
+        const input = document.querySelector('.unimart-sell-modal-box input[type="file"]');
+        const makePng = async (bg) => {
+          const c = document.createElement('canvas');
+          c.width = 160; c.height = 120;
+          const ctx = c.getContext('2d');
+          ctx.fillStyle = bg; ctx.fillRect(0, 0, 160, 120);
+          return await new Promise((res) => c.toBlob((b) => res(new File([b], bg.replace('#','') + '.png', { type: 'image/png' })), 'image/png'));
+        };
+        const dt = new DataTransfer();
+        dt.items.add(await makePng('#70182c'));
+        dt.items.add(await makePng('#1f4e78'));
+        input.files = dt.files;
+        input.dispatchEvent(new Event('change', { bubbles: true }));
       })()`);
-      await wait(150);
+      await wait(600);
       await client.evalExpr(`document.querySelector('.unimart-photo-move-btn')?.click()`);
-      await wait(100);
+      await wait(150);
       if (screenshotsDir) {
         await client.screenshot(path.join(screenshotsDir, 'p8_final_sell_step2_desktop_light_1366.png'));
       }
