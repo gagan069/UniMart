@@ -1,7 +1,9 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react';
 import Step1Details from './Step1Details.jsx';
+
 import Step2Photos from './Step2Photos.jsx';
 import { useFocusTrap } from '../../hooks/useFocusTrap.js';
+
 
 function snapshotForm(data) {
   return JSON.stringify({

@@ -1,35 +1,66 @@
+import { IS_PUBLIC_SHOWCASE } from './demoMode.js';
+
 /**
  * Seeded mock accounts for UNIMART
  */
 
-export const SEEDED_USERS = [
-  {
-    id: 'admin_1',
-    email: 'admin@chitkara.edu.in',
-    password: 'Unimart@123',
-    name: 'Campus Admin',
-    studentId: 'ADMIN-001',
-    role: 'admin'
-  },
-  {
-    id: 'student_a',
-    email: 'satkar0696.becse25@chitkara.edu.in',
-    password: 'student123',
-    name: 'Satkar Singh',
-    studentId: '2110990696',
-    department: 'Computer Science & Engineering',
-    role: 'student'
-  },
-  {
-    id: 'student_b',
-    email: 'priya.k@chitkara.edu.in',
-    password: 'student123',
-    name: 'Priya K.',
-    studentId: '2110990697',
-    department: 'Mathematics',
-    role: 'student'
-  }
-];
+export const SEEDED_USERS = IS_PUBLIC_SHOWCASE
+  ? [
+      {
+        id: 'admin_1',
+        email: 'admin.demo@chitkara.edu.in',
+        password: 'Unimart@123',
+        name: 'Campus Admin',
+        studentId: 'DEMO-ADMIN',
+        role: 'admin'
+      },
+      {
+        id: 'student_a',
+        email: 'student.a.demo@chitkara.edu.in',
+        password: 'student123',
+        name: 'Demo Student A',
+        studentId: '00000001',
+        department: 'Computer Science & Engineering',
+        role: 'student'
+      },
+      {
+        id: 'student_b',
+        email: 'student.b.demo@chitkara.edu.in',
+        password: 'student123',
+        name: 'Demo Student B',
+        studentId: '00000002',
+        department: 'Mathematics',
+        role: 'student'
+      }
+    ]
+  : [
+      {
+        id: 'admin_1',
+        email: 'admin@chitkara.edu.in',
+        password: 'Unimart@123',
+        name: 'Campus Admin',
+        studentId: 'ADMIN-001',
+        role: 'admin'
+      },
+      {
+        id: 'student_a',
+        email: 'satkar0696.becse25@chitkara.edu.in',
+        password: 'student123',
+        name: 'Satkar Singh',
+        studentId: '2110990696',
+        department: 'Computer Science & Engineering',
+        role: 'student'
+      },
+      {
+        id: 'student_b',
+        email: 'priya.k@chitkara.edu.in',
+        password: 'student123',
+        name: 'Priya K.',
+        studentId: '2110990697',
+        department: 'Mathematics',
+        role: 'student'
+      }
+    ];
 
 const RESET_PASSWORDS = new Map();
 

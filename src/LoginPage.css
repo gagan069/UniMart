@@ -15,11 +15,14 @@
   --unimart-text-muted: #5e6573;
 }
 
-*, *::before, *::after {
+*,
+*::before,
+*::after {
   box-sizing: border-box;
 }
 
-html, body {
+html,
+body {
   margin: 0;
   padding: 0;
   width: 100%;
@@ -376,7 +379,7 @@ html, body {
 .unimart-welcome-artwork-frame img {
   width: 100%;
   height: 100%;
-  object-fit: contain;
+  object-fit: cover;
   object-position: center center;
   display: block;
 }
@@ -458,7 +461,7 @@ html, body {
   background: #ffffff;
   border-radius: 26px;
   border: 1px solid var(--unimart-maroon-border);
-  box-shadow: 
+  box-shadow:
     0 24px 60px rgba(112, 24, 44, 0.16),
     0 4px 12px rgba(0, 0, 0, 0.04);
   padding: 2.25rem 2rem 2rem;
@@ -571,7 +574,7 @@ html, body {
   box-shadow: 0 0 0 4px var(--unimart-maroon-ring);
 }
 
-.unimart-form-field:focus ~ .unimart-input-icon {
+.unimart-form-field:focus~.unimart-input-icon {
   color: var(--unimart-maroon);
 }
 
@@ -879,7 +882,7 @@ html, body {
   color: #ffffff;
 }
 
-[data-theme="dark"] .unimart-form-field:focus ~ .unimart-input-icon {
+[data-theme="dark"] .unimart-form-field:focus~.unimart-input-icon {
   color: #fb7185;
 }
 
@@ -994,6 +997,7 @@ html, body {
   text-decoration: none;
   transition: color 0.18s ease, opacity 0.18s ease;
 }
+
 .unimart-forgot-link:hover {
   color: var(--unimart-maroon-dark);
   text-decoration: underline;
@@ -1027,7 +1031,7 @@ html, body {
   position: relative;
 }
 
-.unimart-forgot-steps .unimart-forgot-step-dot + .unimart-forgot-step-dot::before {
+.unimart-forgot-steps .unimart-forgot-step-dot+.unimart-forgot-step-dot::before {
   content: '';
   position: absolute;
   right: 100%;
@@ -1052,8 +1056,8 @@ html, body {
   color: #fff;
 }
 
-.unimart-forgot-steps .unimart-forgot-step-dot.done + .unimart-forgot-step-dot::before,
-.unimart-forgot-steps .unimart-forgot-step-dot.active + .unimart-forgot-step-dot::before {
+.unimart-forgot-steps .unimart-forgot-step-dot.done+.unimart-forgot-step-dot::before,
+.unimart-forgot-steps .unimart-forgot-step-dot.active+.unimart-forgot-step-dot::before {
   background: var(--unimart-maroon);
 }
 
@@ -1070,11 +1074,13 @@ html, body {
   justify-content: center;
   transition: background 0.25s, border-color 0.25s, color 0.25s;
 }
+
 .unimart-forgot-icon-circle.otp {
   background: #eff8ff;
   border-color: #bfdbfe;
   color: #2563eb;
 }
+
 .unimart-forgot-icon-circle.reset {
   background: #f0fdf4;
   border-color: #bbf7d0;
@@ -1092,16 +1098,19 @@ html, body {
   margin-bottom: 0.9rem;
   line-height: 1.45;
 }
+
 .unimart-forgot-alert.error {
   background: #fff1f2;
   border: 1px solid #fecdd3;
   color: #be123c;
 }
+
 .unimart-forgot-alert.success {
   background: #f0fdf4;
   border: 1px solid #bbf7d0;
   color: #15803d;
 }
+
 .unimart-forgot-alert.demo {
   background: #fffbeb;
   border: 1px solid #fde68a;
@@ -1141,11 +1150,13 @@ html, body {
   transition: border-color 0.2s, box-shadow 0.2s, background 0.2s;
   caret-color: var(--unimart-maroon);
 }
+
 .unimart-otp-box:focus {
   border-color: var(--unimart-maroon);
   background: #fff;
   box-shadow: 0 0 0 3px rgba(112, 24, 44, 0.12);
 }
+
 .unimart-otp-box.filled {
   border-color: var(--unimart-maroon);
   background: var(--unimart-maroon-subtle);
@@ -1169,6 +1180,7 @@ html, body {
   font-family: inherit;
   transition: color 0.18s;
 }
+
 .unimart-forgot-back-btn:hover {
   color: var(--unimart-maroon);
 }
@@ -1177,73 +1189,89 @@ html, body {
 [data-theme="dark"] .unimart-forgot-link {
   color: #f87198;
 }
+
 [data-theme="dark"] .unimart-forgot-link:hover {
   color: #fda4af;
 }
+
 [data-theme="dark"] .unimart-forgot-steps .unimart-forgot-step-dot {
   background: #1e2130;
   border-color: #2d3148;
   color: #6b7280;
 }
-[data-theme="dark"] .unimart-forgot-steps .unimart-forgot-step-dot + .unimart-forgot-step-dot::before {
+
+[data-theme="dark"] .unimart-forgot-steps .unimart-forgot-step-dot+.unimart-forgot-step-dot::before {
   background: #2d3148;
 }
+
 [data-theme="dark"] .unimart-forgot-steps .unimart-forgot-step-dot.active {
   background: #8e233b;
   border-color: #8e233b;
 }
+
 [data-theme="dark"] .unimart-forgot-icon-circle {
   background: #1e1520;
   border-color: #4a1228;
   color: #f87198;
 }
+
 [data-theme="dark"] .unimart-forgot-icon-circle.otp {
   background: #172040;
   border-color: #1e3a8a;
   color: #60a5fa;
 }
+
 [data-theme="dark"] .unimart-forgot-icon-circle.reset {
   background: #052e16;
   border-color: #14532d;
   color: #4ade80;
 }
+
 [data-theme="dark"] .unimart-forgot-alert.error {
   background: #2d0a14;
   border-color: #7f1d1d;
   color: #fca5a5;
 }
+
 [data-theme="dark"] .unimart-forgot-alert.success {
   background: #052e16;
   border-color: #14532d;
   color: #86efac;
 }
+
 [data-theme="dark"] .unimart-forgot-alert.demo {
   background: #271e09;
   border-color: #78350f;
   color: #fcd34d;
 }
+
 [data-theme="dark"] .unimart-otp-demo-code {
   color: #f87198;
   background: #2d0a14;
 }
+
 [data-theme="dark"] .unimart-otp-box {
   background: #1a1d28;
   border-color: #2d3148;
   color: #e5e7eb;
 }
+
 [data-theme="dark"] .unimart-otp-box:focus {
   border-color: #8e233b;
   background: #1e1520;
   box-shadow: 0 0 0 3px rgba(142, 35, 59, 0.2);
 }
+
 [data-theme="dark"] .unimart-otp-box.filled {
   border-color: #8e233b;
   background: #1e1520;
   color: #f87198;
 }
+
 [data-theme="dark"] .unimart-forgot-back-btn {
   color: #9ca3af;
 }
+
 [data-theme="dark"] .unimart-forgot-back-btn:hover {
   color: #f87198;
 }

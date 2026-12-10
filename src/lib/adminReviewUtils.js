@@ -1,6 +1,6 @@
 import { categories } from './categories.js';
 import { formatListingPrice } from './constants.js';
-import { IS_DEMO_MODE } from './demoMode.js';
+import { IS_DEMO_MODE, IS_PUBLIC_SHOWCASE } from './demoMode.js';
 import { SEEDED_USERS } from './mockUsers.js';
 
 export function resolveListingSellerMeta(item) {
@@ -32,11 +32,11 @@ export function resolveListingSellerMeta(item) {
     item.seller_student_id ||
     sellerUser?.studentId ||
     sellerUser?.student_id ||
-    (IS_DEMO_MODE && item.seller_id === 'student_a' ? '2110990696' : item.seller_id || 'N/A');
+    (IS_DEMO_MODE && item.seller_id === 'student_a' ? (IS_PUBLIC_SHOWCASE ? '00000001' : '2110990696') : item.seller_id || 'N/A');
   const email =
     item.seller_email ||
     sellerUser?.email ||
-    (IS_DEMO_MODE && item.seller_id === 'student_a' ? 'satkar0696.becse25@chitkara.edu.in' : '');
+    (IS_DEMO_MODE && item.seller_id === 'student_a' ? (IS_PUBLIC_SHOWCASE ? 'student.a.demo@chitkara.edu.in' : 'satkar0696.becse25@chitkara.edu.in') : '');
 
   return { name, department, studentId, email };
 }

@@ -613,6 +613,13 @@ export default function LoginPage({
 
     // Login mode
     const trimmedEmail = email.trim().toLowerCase();
+    if (IS_PUBLIC_SHOWCASE && !SEEDED_USERS.some((u) => u.email.toLowerCase() === trimmedEmail)) {
+      setAlertInfo({
+        type: 'info',
+        message: 'Public showcase only allows Student A, Student B, or Admin demo accounts. Select one above.'
+      });
+      return;
+    }
     if (!trimmedEmail || !password) {
       setAlertInfo({
         type: 'danger',
@@ -1375,11 +1382,12 @@ export default function LoginPage({
                     id="login-email"
                     type="email"
                     required
+                    readOnly={IS_PUBLIC_SHOWCASE}
                     autoComplete="email"
                     className={`unimart-form-field ${fieldErrors.email ? 'border-danger' : ''}`}
-                    placeholder="student@chitkara.edu.in"
+                    placeholder={IS_PUBLIC_SHOWCASE ? 'Select Student A, Student B, or Admin above' : 'student@chitkara.edu.in'}
                     value={email}
-                    onChange={(e) => setEmail(e.target.value)}
+                    onChange={(e) => { if (!IS_PUBLIC_SHOWCASE) setEmail(e.target.value); }}
                   />
                   <span className="material-symbols-outlined unimart-input-icon">mail</span>
                 </div>
@@ -1413,11 +1421,12 @@ export default function LoginPage({
                     id="login-password"
                     type={showPassword ? 'text' : 'password'}
                     required
+                    readOnly={IS_PUBLIC_SHOWCASE}
                     autoComplete={modalMode === 'login' ? 'current-password' : 'new-password'}
                     className={`unimart-form-field ${fieldErrors.password ? 'border-danger' : ''}`}
-                    placeholder="Enter password"
+                    placeholder={IS_PUBLIC_SHOWCASE ? 'Auto-filled by demo account' : 'Enter password'}
                     value={password}
-                    onChange={(e) => setPassword(e.target.value)}
+                    onChange={(e) => { if (!IS_PUBLIC_SHOWCASE) setPassword(e.target.value); }}
                   />
                   <span className="material-symbols-outlined unimart-input-icon">lock</span>
                   <button

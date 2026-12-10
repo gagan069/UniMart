@@ -62,7 +62,7 @@ export default function Step2Photos({
             <span className="text-muted small">{formData.photos.length} / 4 photos added</span>
           </label>
 
-          <input 
+          <input
             type="file"
             ref={fileInputRef}
             className="d-none"

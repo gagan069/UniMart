@@ -10,6 +10,7 @@
  * - messages (id, conversation_id, sender_id, body, created_at)
  */
 
+import { IS_PUBLIC_SHOWCASE } from '../lib/demoMode.js';
 import imgCalcBook from '../assets/products/calculus.jpg';
 import imgMatchaMug from '../assets/products/matcha_mug.jpg';
 import imgGraphCalc from '../assets/products/graphing_calc.jpg';
@@ -70,8 +71,8 @@ const SEED_USERS = [
   {
     id: 'admin_1',
     name: 'Campus Admin',
-    email: 'admin@chitkara.edu.in',
-    student_id: 'ADMIN-001',
+    email: IS_PUBLIC_SHOWCASE ? 'admin.demo@chitkara.edu.in' : 'admin@chitkara.edu.in',
+    student_id: IS_PUBLIC_SHOWCASE ? 'DEMO-ADMIN' : 'ADMIN-001',
     password_hash: 'Unimart@123',
     role: 'admin',
     department: null,
@@ -79,9 +80,9 @@ const SEED_USERS = [
   },
   {
     id: 'student_a',
-    name: 'Satkar Singh',
-    email: 'satkar0696.becse25@chitkara.edu.in',
-    student_id: '2110990696',
+    name: IS_PUBLIC_SHOWCASE ? 'Demo Student A' : 'Satkar Singh',
+    email: IS_PUBLIC_SHOWCASE ? 'student.a.demo@chitkara.edu.in' : 'satkar0696.becse25@chitkara.edu.in',
+    student_id: IS_PUBLIC_SHOWCASE ? '00000001' : '2110990696',
     password_hash: 'student123',
     role: 'student',
     department: null,
@@ -89,9 +90,9 @@ const SEED_USERS = [
   },
   {
     id: 'student_b',
-    name: 'Priya K.',
-    email: 'priya.k@chitkara.edu.in',
-    student_id: '2110990697',
+    name: IS_PUBLIC_SHOWCASE ? 'Demo Student B' : 'Priya K.',
+    email: IS_PUBLIC_SHOWCASE ? 'student.b.demo@chitkara.edu.in' : 'priya.k@chitkara.edu.in',
+    student_id: IS_PUBLIC_SHOWCASE ? '00000002' : '2110990697',
     password_hash: 'student123',
     role: 'student',
     department: 'Math Dept',
@@ -99,9 +100,9 @@ const SEED_USERS = [
   },
   {
     id: 'student_c',
-    name: 'Nisha R.',
-    email: 'nisha.r@chitkara.edu.in',
-    student_id: '2110990698',
+    name: IS_PUBLIC_SHOWCASE ? 'Demo Student C' : 'Nisha R.',
+    email: IS_PUBLIC_SHOWCASE ? 'student.c.demo@chitkara.edu.in' : 'nisha.r@chitkara.edu.in',
+    student_id: IS_PUBLIC_SHOWCASE ? '00000003' : '2110990698',
     password_hash: 'student123',
     role: 'student',
     department: 'Fine Arts',
