@@ -92,3 +92,25 @@ Listings can then be submitted through the real UI (`SellListingModal`) by the s
 - **Render & Network Hygiene (`src/context/ChatContext.jsx`, `src/Dashboard.jsx`, `src/pages/ListingDetailsPage.jsx`)**: Guarded unchanged `setUnreadSummary` and `setChatStatus` updates to stop no-op polling rerenders across pages, skipped redundant `t = 0s` reaction-window refetches right after `loadInitialHistory`, separated Demo Mode listing effects from Backend `getPublicListings` to avoid double homepage fetches on auth hydration, and deferred `ListingDetailsPage` initial API loading until `authStatus !== 'loading'`.
 - **SQL Word-Prefix Search Parity & QA Suite Reconciliation (`backend/.../ListingDao.java`, `backend/.../ListingIntegrationTest.java`, `tests/external-qa-suite.mjs`, `src/Dashboard.jsx`, `index.html`)**: Applied case-insensitive MySQL `REGEXP_LIKE` word-prefix matching `(^|[^a-z0-9])<term>` for alphanumeric search tokens (`#48`), atomic URL browse-state synchronization (`#26` autocomplete category pick clearing `q`), `<meta property="og:image" content="/og-image.jpg" />` (`#50`), and reconciled `tests/external-qa-suite.mjs` (`22/22` assertions on Chrome & Edge) against the ordinary Backend Mode bundle and `IsolatedAuthBrowserServer` (`unimart_test`).
 - **Final Freeze Verification (`V007`)**: `npm run lint` (`0` errors, `0` warnings), `npm run build` (ordinary Backend Mode bundle), `backend` Maven JUnit + live MySQL (`57/57`), `tests/m7-unit-race.mjs` (`6/6`), Chrome & Edge `tests/m3-auth-backend.mjs` (`14/14` each), Chrome & Edge `tests/m43-marketplace-backend.mjs` (`18/18` each), Chrome & Edge `tests/m6-chat-backend.mjs` (`25/25` each), Chrome & Edge `tests/m7-hardening-audit.mjs` (`7/7` each), Chrome & Edge `tests/external-qa-suite.mjs` (`22/22` each), Demo Mode `tests/regression.mjs` (`31/31`) & Chrome/Edge `tests/phase8-suite.mjs` (`52/52` each), full 24-step multi-user Chrome journey, full 56-issue external QA PDF audit, and packaged `backend/target/unimart-backend-0.1.0-SNAPSHOT.jar` readiness check (`200`, `schemaVersion: V007`, `emailDeliveryConfigured: true`) all passed cleanly.
+
+---
+
+## 6. Free Public Frontend Showcase Deployment (Vercel Demo Mode)
+
+To host UniMart publicly for zero cost without deploying the Java/MySQL backend online:
+
+- **Framework Preset:** `Vite`
+- **Root Directory:** `.` (repository root)
+- **Production Branch:** `final-evaluation`
+- **Node.js Version:** `22` (`.nvmrc`)
+- **Install Command:** `npm ci`
+- **Build Command:** `npm run build -- --mode demo`
+- **Output Directory:** `dist`
+- **Environment Variables:**
+  - `VITE_DEMO_MODE=true`
+  - `VITE_PUBLIC_SHOWCASE=true`
+- **Public Showcase Guards (`src/lib/demoMode.js`, `src/api/authApi.js`, `src/LoginPage.jsx`, `src/components/DemoShowcaseBanner.jsx`):**
+  - Displays the browser-local demo notice across marketplace and login views (`"Interactive project demo — data is stored in this browser. Live authentication and cross-device messaging are available in the full-stack version."`).
+  - Disables public student registration, password recovery/EmailJS OTP, and Google Identity Services calls so visitor credentials are never collected or persisted.
+  - Preserves quick-fill demo accounts (`Student A`, `Student B`, `Admin`), full Demo Mode catalog/admin/chat/single-reaction flows, and `.vercelignore` exclusions (`backend/`, `tests/`, `uploads/`).
+  - Ordinary `npm run build` (without `VITE_DEMO_MODE=true` / `VITE_PUBLIC_SHOWCASE=true`) leaves the full-stack Backend Mode unchanged.

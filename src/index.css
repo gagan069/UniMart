@@ -400,3 +400,61 @@ html, body, .unimart-dashboard-wrap, .unimart-dash-nav, .unimart-subnav, .unimar
   color: #ffffff !important;
   border-color: rgba(255, 255, 255, 0.55) !important;
 }
+
+/* Public Demo Showcase notice banner (light, dark, and narrow mobile safe) */
+.unimart-demo-showcase-banner {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 14px;
+  background: #fdf4f5;
+  border-bottom: 1px solid rgba(112, 24, 44, 0.16);
+  color: #5b1123;
+  font-size: 0.78rem;
+  font-weight: 500;
+  line-height: 1.35;
+  text-align: center;
+  box-sizing: border-box;
+}
+
+.unimart-demo-showcase-banner.is-compact {
+  border-radius: 10px;
+  border: 1px solid rgba(112, 24, 44, 0.18);
+  padding: 8px 12px;
+  margin-bottom: 12px;
+  text-align: left;
+  justify-content: flex-start;
+  font-size: 0.75rem;
+}
+
+.unimart-demo-showcase-icon {
+  font-size: 16px;
+  flex-shrink: 0;
+  color: #70182c;
+}
+
+.unimart-demo-showcase-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+[data-theme="dark"] .unimart-demo-showcase-banner {
+  background: #24151c;
+  border-color: rgba(248, 113, 152, 0.24);
+  color: #f8dce3;
+}
+
+[data-theme="dark"] .unimart-demo-showcase-icon {
+  color: #fb7185;
+}
+
+@media (max-width: 575px) {
+  .unimart-demo-showcase-banner {
+    padding: 6px 10px;
+    font-size: 0.72rem;
+    text-align: left;
+    justify-content: flex-start;
+  }
+}

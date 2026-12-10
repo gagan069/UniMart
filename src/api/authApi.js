@@ -7,7 +7,7 @@
  */
 
 import { getTable, setTable, delay } from './db.js';
-import { IS_DEMO_MODE } from '../lib/demoMode.js';
+import { IS_DEMO_MODE, IS_PUBLIC_SHOWCASE } from '../lib/demoMode.js';
 
 const SESSION_KEY = 'unimart_active_session_user_v1';
 
@@ -192,7 +192,12 @@ const backendAuthApi = {
 
 const demoAuthApi = {
   async getConfig() {
-    return { emailDeliveryConfigured: false, googleAuthConfigured: true, passwordMinLength: 6 };
+    return {
+      emailDeliveryConfigured: false,
+      googleAuthConfigured: !IS_PUBLIC_SHOWCASE,
+      publicShowcase: IS_PUBLIC_SHOWCASE,
+      passwordMinLength: 6
+    };
   },
 
   async getSession() {
@@ -227,6 +232,12 @@ const demoAuthApi = {
   },
 
   async register({ name, email, student_id, password }) {
+    if (IS_PUBLIC_SHOWCASE) {
+      throw new AuthApiError(
+        'Public showcase uses seeded demo accounts only. Choose Student A, Student B, or Admin to sign in.',
+        { status: 403, code: 'PUBLIC_SHOWCASE_DISABLED' }
+      );
+    }
     await delay(300);
     const trimmedName = (name || '').trim();
     const normalizedEmail = (email || '').trim().toLowerCase();
@@ -281,6 +292,9 @@ const demoAuthApi = {
   },
 
   upsertGoogleUser(profile) {
+    if (IS_PUBLIC_SHOWCASE) {
+      throw new Error('Google Sign-In is disabled in the public demo showcase.');
+    }
     const normalizedEmail = (profile?.email || '').trim().toLowerCase();
     if (!normalizedEmail.endsWith('@chitkara.edu.in')) {
       throw new Error('Only official @chitkara.edu.in Google accounts are permitted on UniMart.');

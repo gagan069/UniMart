@@ -6,7 +6,8 @@ import { SEEDED_USERS, findUserByCredentials, findUserByEmail, resetUserPassword
 import { generateOTP, sendOTPEmail } from './lib/emailService.js';
 import { signInWithGoogleOAuth, initializeGoogleId } from './lib/googleAuth.js';
 import { authApi } from './api/authApi.js';
-import { IS_DEMO_MODE } from './lib/demoMode.js';
+import { IS_DEMO_MODE, IS_PUBLIC_SHOWCASE } from './lib/demoMode.js';
+import DemoShowcaseBanner from './components/DemoShowcaseBanner.jsx';
 import { useFocusTrap } from './hooks/useFocusTrap.js';
 import {
   peekPendingAuthIntent,
@@ -72,9 +73,11 @@ export default function LoginPage({
   // Page 2 = Campus Gateway (Full campus illustration with Login & Register below)
   const [currentPage, setCurrentPage] = useState(initialPage);
 
+  const effectiveInitialMode = IS_PUBLIC_SHOWCASE ? 'login' : initialMode;
+
   // Popup Modal states
-  const [isModalOpen, setIsModalOpen] = useState(autoOpenModal || initialMode === 'register');
-  const [modalMode, setModalMode] = useState(initialMode); // 'login' | 'register'
+  const [isModalOpen, setIsModalOpen] = useState(autoOpenModal || effectiveInitialMode === 'register');
+  const [modalMode, setModalMode] = useState(effectiveInitialMode); // 'login' | 'register'
 
   // Form states
   const [email, setEmail] = useState('');
@@ -181,7 +184,7 @@ export default function LoginPage({
 
   const openAuth = (mode) => {
     setVerifyState(null);
-    setModalMode(mode);
+    setModalMode(IS_PUBLIC_SHOWCASE ? 'login' : mode);
     setAlertInfo(null);
     setFieldErrors({});
     setIsModalOpen(true);
@@ -189,6 +192,13 @@ export default function LoginPage({
 
   // ── Forgot Password handlers ────────────────────────────────────────────────
   const openForgotPassword = () => {
+    if (IS_PUBLIC_SHOWCASE) {
+      setAlertInfo({
+        type: 'info',
+        message: 'Password recovery and OTP emails are disabled in the public demo showcase. Use Student A, Student B, or Admin quick-fill.'
+      });
+      return;
+    }
     setIsModalOpen(false);
     setForgotOpen(true);
     setForgotStep('email');
@@ -214,6 +224,10 @@ export default function LoginPage({
   // Step 1: Verify email and send OTP (backend endpoint or demo simulation)
   const handleForgotEmailSubmit = async (e) => {
     e.preventDefault();
+    if (IS_PUBLIC_SHOWCASE) {
+      setForgotError('Password recovery is disabled in the public demo showcase.');
+      return;
+    }
     setForgotError('');
     const trimEmail = forgotEmail.trim().toLowerCase();
     if (!trimEmail) {
@@ -515,6 +529,14 @@ export default function LoginPage({
     setAlertInfo(null);
 
     if (modalMode === 'register') {
+      if (IS_PUBLIC_SHOWCASE) {
+        setModalMode('login');
+        setAlertInfo({
+          type: 'info',
+          message: 'Account registration is disabled in the public demo showcase. Choose Student A, Student B, or Admin quick-fill below.'
+        });
+        return;
+      }
       const isValid = validateRegister();
       if (!isValid) return;
 
@@ -729,6 +751,13 @@ export default function LoginPage({
   );
 
   const handleGoogleSignIn = async () => {
+    if (IS_PUBLIC_SHOWCASE) {
+      setAlertInfo({
+        type: 'info',
+        message: 'Google Sign-In is disabled in the public demo showcase. Use Student A, Student B, or Admin quick-fill above.'
+      });
+      return;
+    }
     if (!IS_DEMO_MODE && !auth?.authConfig?.googleAuthConfigured) {
       setAlertInfo({
         type: 'info',
@@ -763,7 +792,7 @@ export default function LoginPage({
   }, [handleGoogleSuccess]);
 
   useEffect(() => {
-    if (!IS_DEMO_MODE && !auth?.authConfig?.googleAuthConfigured) {
+    if (IS_PUBLIC_SHOWCASE || (!IS_DEMO_MODE && !auth?.authConfig?.googleAuthConfigured)) {
       return;
     }
     // Initialize Google One Tap / Identity Services in demo mode or when server verification is configured
@@ -779,6 +808,7 @@ export default function LoginPage({
 
   return (
     <div className="unimart-app-shell">
+      <DemoShowcaseBanner />
       {/* ================= TOP NAVBAR (In normal flow, not overlapping image) ================= */}
       <nav className="unimart-navbar">
         <a
@@ -1010,13 +1040,15 @@ export default function LoginPage({
                 <span>Login</span>
               </button>
 
-              <button
-                type="button"
-                className="unimart-register-pill-btn"
-                onClick={() => openAuth('register')}
-              >
-                <span>Register</span>
-              </button>
+              {!IS_PUBLIC_SHOWCASE && (
+                <button
+                  type="button"
+                  className="unimart-register-pill-btn"
+                  onClick={() => openAuth('register')}
+                >
+                  <span>Register</span>
+                </button>
+              )}
             </div>
 
             {/* or Skip */}
@@ -1224,20 +1256,24 @@ export default function LoginPage({
                 }}
               >
                 <span className="material-symbols-outlined" style={{ fontSize: '18px' }}>login</span>
-                <span>Sign In</span>
+                <span>{IS_PUBLIC_SHOWCASE ? 'Demo Sign In' : 'Sign In'}</span>
               </button>
-              <button
-                type="button"
-                className={`unimart-tab-btn ${modalMode === 'register' ? 'active' : ''}`}
-                onClick={() => {
-                  setModalMode('register');
-                  setAlertInfo(null);
-                }}
-              >
-                <span className="material-symbols-outlined" style={{ fontSize: '18px' }}>person_add</span>
-                <span>Register</span>
-              </button>
+              {!IS_PUBLIC_SHOWCASE && (
+                <button
+                  type="button"
+                  className={`unimart-tab-btn ${modalMode === 'register' ? 'active' : ''}`}
+                  onClick={() => {
+                    setModalMode('register');
+                    setAlertInfo(null);
+                  }}
+                >
+                  <span className="material-symbols-outlined" style={{ fontSize: '18px' }}>person_add</span>
+                  <span>Register</span>
+                </button>
+              )}
             </div>
+
+            {IS_PUBLIC_SHOWCASE && <DemoShowcaseBanner compact={true} />}
 
             {/* Alert banner */}
             {alertInfo && (
@@ -1362,7 +1398,7 @@ export default function LoginPage({
                   <label htmlFor="login-password" className="form-label small fw-semibold text-dark mb-0">
                     Password <span className="text-danger">*</span>
                   </label>
-                  {modalMode === 'login' && (
+                  {modalMode === 'login' && !IS_PUBLIC_SHOWCASE && (
                     <button
                       type="button"
                       className="unimart-forgot-link"
@@ -1474,7 +1510,8 @@ export default function LoginPage({
               type="button"
               className="unimart-sso-btn"
               onClick={handleGoogleSignIn}
-              disabled={isGoogleLoading || isLoading}
+              disabled={IS_PUBLIC_SHOWCASE || isGoogleLoading || isLoading}
+              title={IS_PUBLIC_SHOWCASE ? 'Disabled in the public demo showcase' : undefined}
             >
               {isGoogleLoading ? (
                 <>
@@ -1501,7 +1538,7 @@ export default function LoginPage({
                       d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"
                     />
                   </svg>
-                  <span>Continue with College Google</span>
+                  <span>{IS_PUBLIC_SHOWCASE ? 'Google Sign-In unavailable in public demo' : 'Continue with College Google'}</span>
                 </>
               )}
             </button>
