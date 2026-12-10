@@ -173,6 +173,11 @@ export async function runAdminProvisionCli(argv = process.argv.slice(2)) {
         sessionsRevokedAtMs: nowMs,
         updatedAt: nowIso
       });
+      tx.set(
+        db.doc(`users/${fbUser.uid}/chatSignals/inbox`),
+        { lastAuthEventAtMs: nowMs },
+        { merge: true }
+      );
     });
     await auth.updateUser(fbUser.uid, { disabled: true });
     await auth.revokeRefreshTokens(fbUser.uid);
@@ -196,10 +201,17 @@ export async function runAdminProvisionCli(argv = process.argv.slice(2)) {
 
   if (args.revokeSessions) {
     await auth.revokeRefreshTokens(fbUser.uid);
-    await userRef.update({
+    const batch = db.batch();
+    batch.update(userRef, {
       sessionsRevokedAtMs: nowMs,
       updatedAt: nowIso
     });
+    batch.set(
+      db.doc(`users/${fbUser.uid}/chatSignals/inbox`),
+      { lastAuthEventAtMs: nowMs },
+      { merge: true }
+    );
+    await batch.commit();
     console.log(`[OK] Revoked all sessions for ${normalizedEmail} (uid=${fbUser.uid}).`);
     return { ok: true, uid: fbUser.uid, revoked: true };
   }

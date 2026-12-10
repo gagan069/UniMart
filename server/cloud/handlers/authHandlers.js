@@ -9,7 +9,7 @@
  *   - Unverified Student-ID hold expiry + verified-student priority takeover so unverified
  *     accounts cannot indefinitely squat on a real student's ID (never deletes Auth users).
  *   - Bounded opportunistic cleanup of expired `revokedSessions` tombstones on logout.
- *   - Granular `/api/ready` reporting actual Firebase Admin, Firestore, C3-v1 schema metadata,
+ *   - Granular `/api/ready` reporting actual Firebase Admin, Firestore, C4-v1 schema metadata,
  *     Auth config, and Private Blob configuration status (never reports ready on missing schema).
  */
 
@@ -624,35 +624,37 @@ export function registerCloudAuthAndHealthRoutes(router) {
         const nowMs = Date.now();
         const cookieHash = hashSessionCookie(rawCookie);
         const expiresAtMs = Number(decoded.exp || 0) * 1000 || nowMs + config.rememberMeSessionMaxAgeSeconds * 1000;
-        // Touch user's chatSignals/inbox doc so active Firestore security rules immediately re-evaluate
-        // against `revokedSessions/{cookieHash}` / `sessionsRevokedAtMs`!
-        const signalTouch = db
-          .doc(`users/${decoded.uid}/chatSignals/inbox`)
-          .set({ lastAuthEventAtMs: nowMs }, { merge: true });
+        const signalRef = db.doc(`users/${decoded.uid}/chatSignals/inbox`);
+        const revokedRef = db.doc(`revokedSessions/${cookieHash}`);
 
         if (allDevices) {
+          const batch = db.batch();
+          batch.set(
+            db.doc(`users/${decoded.uid}`),
+            { sessionsRevokedAtMs: nowMs, updatedAt: new Date(nowMs).toISOString() },
+            { merge: true }
+          );
+          batch.set(revokedRef, {
+            uid: decoded.uid,
+            revokedAtMs: nowMs,
+            expiresAtMs
+          });
+          batch.set(signalRef, { lastAuthEventAtMs: nowMs }, { merge: true });
           await Promise.all([
             auth.revokeRefreshTokens(decoded.uid),
-            db.doc(`users/${decoded.uid}`).set(
-              { sessionsRevokedAtMs: nowMs, updatedAt: new Date(nowMs).toISOString() },
-              { merge: true }
-            ),
-            db.doc(`revokedSessions/${cookieHash}`).set({
-              uid: decoded.uid,
-              revokedAtMs: nowMs,
-              expiresAtMs
-            }),
-            signalTouch,
+            batch.commit(),
             cleanupExpiredRevokedSessions(db, { nowMs, limit: 10 })
           ]);
         } else {
+          const batch = db.batch();
+          batch.set(revokedRef, {
+            uid: decoded.uid,
+            revokedAtMs: nowMs,
+            expiresAtMs
+          });
+          batch.set(signalRef, { lastAuthEventAtMs: nowMs }, { merge: true });
           await Promise.all([
-            db.doc(`revokedSessions/${cookieHash}`).set({
-              uid: decoded.uid,
-              revokedAtMs: nowMs,
-              expiresAtMs
-            }),
-            signalTouch,
+            batch.commit(),
             cleanupExpiredRevokedSessions(db, { nowMs, limit: 10 })
           ]);
         }

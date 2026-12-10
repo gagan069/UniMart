@@ -28,15 +28,20 @@ async function main() {
   console.log('PASS [SDK]: @vercel/blob exposes put(), get(), del(), head()');
 
   const token = (process.env.BLOB_READ_WRITE_TOKEN || '').trim();
-  if (!token) {
+  const oidcToken = (process.env.VERCEL_OIDC_TOKEN || '').trim();
+  const blobStoreId = (process.env.BLOB_STORE_ID || '').trim();
+  const hasOidc = Boolean(oidcToken && blobStoreId);
+  if (!token && !hasOidc) {
     console.log(
-      'SKIP [LIVE]: BLOB_READ_WRITE_TOKEN is not set. Live Hobby Private Blob verification requires owner-provisioned Vercel Blob Private store token.'
+      'SKIP [LIVE]: Neither BLOB_READ_WRITE_TOKEN nor VERCEL_OIDC_TOKEN + BLOB_STORE_ID is set. Live Hobby Private Blob verification requires owner-provisioned Vercel Blob Private store credentials.'
     );
     console.log(
       'NOTE: Never paste BLOB_READ_WRITE_TOKEN in chat; run locally via `BLOB_READ_WRITE_TOKEN=... node scripts/c11-blob-probe.mjs`.'
     );
     return;
   }
+
+  const authOpts = token ? { token } : {};
 
   // Minimal valid 1x1 PNG binary (67 bytes)
   const testPng = Buffer.from(
@@ -45,6 +50,7 @@ async function main() {
   );
   const testPath = `c11-probe/test-${Date.now()}.png`;
   let uploaded = null;
+  let cleanedUp = false;
 
   try {
     // 2. Write to Private store
@@ -52,7 +58,7 @@ async function main() {
       access: 'private',
       contentType: 'image/png',
       addRandomSuffix: true,
-      token
+      ...authOpts
     });
     assert.ok(uploaded?.url, 'Private put() must return a blob URL');
     assert.ok(uploaded?.pathname, 'Private put() must return a pathname');
@@ -69,7 +75,7 @@ async function main() {
     // 4. Verify authenticated server-side SDK get() succeeds and bytes match exactly
     const blobResult = await vercelBlob.get(uploaded.pathname, {
       access: 'private',
-      token
+      ...authOpts
     });
     assert.ok(blobResult && blobResult.statusCode === 200, 'Authenticated get() must return 200');
     const chunks = [];
@@ -79,9 +85,32 @@ async function main() {
     const downloaded = Buffer.concat(chunks);
     assert.equal(Buffer.compare(downloaded, testPng), 0, 'Downloaded private blob bytes must match uploaded PNG');
     console.log(`PASS [LIVE GET]: Authenticated SDK stream matched ${downloaded.length} bytes exactly`);
+
+    // 5. Delete using pathname (mirroring blobStorage.js) and confirm object is no longer available
+    await vercelBlob.del(uploaded.pathname, authOpts);
+    cleanedUp = true;
+    console.log('PASS [LIVE DEL]: Deleted temporary probe blob via pathname cleanly');
+
+    let afterDeleteGone = false;
+    try {
+      const afterGet = await vercelBlob.get(uploaded.pathname, {
+        access: 'private',
+        useCache: false,
+        ...authOpts
+      });
+      afterDeleteGone = !afterGet || afterGet.statusCode === 404;
+    } catch (err) {
+      if (err?.status === 404 || /not found/i.test(String(err?.message || ''))) {
+        afterDeleteGone = true;
+      } else {
+        throw err;
+      }
+    }
+    assert.equal(afterDeleteGone, true, 'Deleted private blob must no longer be retrievable');
+    console.log('PASS [LIVE POST-DEL]: Confirmed deleted probe blob is no longer available');
   } finally {
-    if (uploaded?.url) {
-      await vercelBlob.del(uploaded.url, { token });
+    if (!cleanedUp && uploaded?.url) {
+      await vercelBlob.del(uploaded.url, authOpts).catch(() => {});
       console.log('PASS [LIVE DEL]: Deleted temporary probe blob cleanly');
     }
   }

@@ -40,8 +40,15 @@ export function validateStorageKey(storageKey) {
   return key;
 }
 
-export function resolveBlobDriver(config) {
+function buildBlobAuthOptions(config) {
   if (config?.blobToken) {
+    return { token: config.blobToken };
+  }
+  return {};
+}
+
+export function resolveBlobDriver(config) {
+  if (config?.blobToken || (config?.vercelOidcToken && config?.blobStoreId)) {
     return 'vercel-blob';
   }
   if (config?.localBlobDir && !config?.isVercel) {
@@ -52,9 +59,15 @@ export function resolveBlobDriver(config) {
 
 export function getBlobStorageStatus(config) {
   const driver = resolveBlobDriver(config);
+  const authMode = config?.blobToken
+    ? 'token'
+    : config?.vercelOidcToken && config?.blobStoreId
+      ? 'oidc'
+      : 'none';
   return {
     configured: driver !== 'unconfigured',
     driver,
+    authMode,
     privateAccessOnly: true,
     liveConnectivityVerified: driver === 'vercel-blob' && lastVerifiedMeta.driver === 'vercel-blob' && Boolean(lastVerifiedMeta.verifiedAt),
     verifiedAt: lastVerifiedMeta.driver === driver ? lastVerifiedMeta.verifiedAt : null
@@ -96,7 +109,7 @@ export async function putPrivateBlob(storageKey, buffer, contentType, config) {
       addRandomSuffix: false,
       allowOverwrite: true,
       contentType,
-      token: config.blobToken
+      ...buildBlobAuthOptions(config)
     });
     markBlobConnectivityVerified('vercel-blob');
     return {
@@ -135,7 +148,7 @@ export async function getPrivateBlob(storageKey, config) {
     try {
       const result = await vercelBlob.get(safeKey, {
         access: 'private',
-        token: config.blobToken
+        ...buildBlobAuthOptions(config)
       });
       if (!result || result.statusCode === 404 || !result.stream) {
         return null;
@@ -192,7 +205,7 @@ export async function deletePrivateBlobs(storageKeys, config) {
 
   if (driver === 'vercel-blob') {
     try {
-      await vercelBlob.del(validKeys, { token: config.blobToken });
+      await vercelBlob.del(validKeys, { ...buildBlobAuthOptions(config) });
       return validKeys.length;
     } catch {
       return 0;

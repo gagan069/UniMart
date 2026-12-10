@@ -128,6 +128,7 @@ export function ChatProvider({ children }) {
   const cloudFallbackFailuresRef = useRef(0);
   const cloudSignalWatermarksRef = useRef(new Map());
   const cloudReactionFetchedWatermarkRef = useRef(new Map());
+  const cloudReactionRevWatermarkRef = useRef(new Map());
   const cloudKnownSignalRevisionRef = useRef(-1);
   const cloudSyncAbortRef = useRef(null);
   const refreshSessionRef = useRef(refreshSession);
@@ -255,6 +256,7 @@ export function ChatProvider({ children }) {
     cloudPermissionDenialsRef.current = 0;
     cloudSignalWatermarksRef.current.clear();
     cloudReactionFetchedWatermarkRef.current.clear();
+    cloudReactionRevWatermarkRef.current.clear();
     cloudKnownSignalRevisionRef.current = -1;
     if (IS_CLOUD_MODE && !acctKey) {
       import('../lib/firebaseClient.js')
@@ -552,6 +554,15 @@ export function ChatProvider({ children }) {
           (max, m) => Math.max(max, Number(m.conversationSeq || 0)),
           0
         );
+        const latestReactionRev = Number(
+          msgRes?.latestReactionRev ?? mappedConv?.lastReactionRev ?? 0
+        );
+        if (latestReactionRev > 0) {
+          cloudReactionRevWatermarkRef.current.set(
+            cid,
+            Math.max(cloudReactionRevWatermarkRef.current.get(cid) || 0, latestReactionRev)
+          );
+        }
         if (rawMaxUpdatedAtMs > 0) {
           cloudReactionFetchedWatermarkRef.current.set(
             cid,
@@ -561,12 +572,14 @@ export function ChatProvider({ children }) {
         const curWm = cloudSignalWatermarksRef.current.get(cid) || {
           lastMessageSeq: 0,
           lastReactionAtMs: 0,
+          lastReactionRev: 0,
           lastReadAtMs: 0
         };
         cloudSignalWatermarksRef.current.set(cid, {
           ...curWm,
           lastMessageSeq: Math.max(curWm.lastMessageSeq || 0, histMaxSeq),
-          lastReactionAtMs: Math.max(curWm.lastReactionAtMs || 0, rawMaxUpdatedAtMs)
+          lastReactionAtMs: Math.max(curWm.lastReactionAtMs || 0, rawMaxUpdatedAtMs),
+          lastReactionRev: Math.max(curWm.lastReactionRev || 0, latestReactionRev)
         });
 
         setMessagesByConvId((prev) => {
@@ -710,7 +723,10 @@ export function ChatProvider({ children }) {
   );
 
   const pollActiveConversation = useCallback(
-    async (cid, { signal, includeReactionWindow = false, reactionSinceMs = null } = {}) => {
+    async (
+      cid,
+      { signal, includeReactionWindow = false, reactionSinceMs = null, afterReactionRev = null } = {}
+    ) => {
       if (IS_DEMO_MODE || !cid || !activeAcctKeyRef.current) return;
       const epoch = accountEpochRef.current;
       const expectedKey = activeAcctKeyRef.current;
@@ -766,10 +782,60 @@ export function ChatProvider({ children }) {
         pages += 1;
       }
 
-      // Incremental Cloud Mode reaction synchronization via `updatedAfterMs` (catches burst edits
-      // across any historical sequence without downloading full message windows).
+      // Incremental Cloud Mode reaction synchronization via deterministic `afterReactionRev`
+      // (falls back to `updatedAfterMs` only when a legacy signal lacks `lastReactionRev`).
       let refreshedWindowMapped = [];
-      if (reactionSinceMs !== null && Number.isFinite(Number(reactionSinceMs))) {
+      if (afterReactionRev !== null && Number.isFinite(Number(afterReactionRev))) {
+        let revCursor = Number(afterReactionRev);
+        let revPages = 0;
+        let revHasMore = true;
+        let maxRev = revCursor;
+        let lastLatestReactionRev = 0;
+        let lastRawCount = 0;
+
+        while (revHasMore && revPages < MAX_CATCHUP_PAGES) {
+          if (!isCurrentScope(epoch, expectedKey)) return;
+          const deltaRes = await chatApi.getMessages(cid, {
+            afterReactionRev: revCursor,
+            limit: 100,
+            signal
+          });
+          if (!isCurrentScope(epoch, expectedKey)) return;
+
+          latestOtherReadSeq = Math.max(
+            latestOtherReadSeq,
+            Number(deltaRes?.otherParticipantLastReadSeq ?? 0)
+          );
+          const rawDelta = Array.isArray(deltaRes?.items) ? deltaRes.items : [];
+          lastRawCount = rawDelta.length;
+          lastLatestReactionRev = Number(deltaRes?.latestReactionRev || 0);
+          for (const rawItem of rawDelta) {
+            maxRev = Math.max(maxRev, Number(rawItem?.reactionRev || 0));
+          }
+          if (deltaRes?.maxReactionRev) {
+            maxRev = Math.max(maxRev, Number(deltaRes.maxReactionRev));
+          }
+          const mappedDelta = rawDelta
+            .map((m) => mapBackendMessage(m, viewerId, latestOtherReadSeq))
+            .filter(Boolean);
+          refreshedWindowMapped = refreshedWindowMapped.concat(mappedDelta);
+
+          const nextRevCursor = Number(deltaRes?.nextCursor ?? maxRev);
+          revHasMore = Boolean(deltaRes?.hasMore) && rawDelta.length > 0 && nextRevCursor > revCursor;
+          revCursor = nextRevCursor;
+          revPages += 1;
+        }
+
+        if (!revHasMore && lastRawCount === 0 && lastLatestReactionRev > maxRev) {
+          maxRev = lastLatestReactionRev;
+        }
+        if (maxRev > 0) {
+          cloudReactionRevWatermarkRef.current.set(
+            cid,
+            Math.max(cloudReactionRevWatermarkRef.current.get(cid) || 0, maxRev)
+          );
+        }
+      } else if (reactionSinceMs !== null && Number.isFinite(Number(reactionSinceMs))) {
         let deltaCursor = Number(reactionSinceMs);
         let deltaPages = 0;
         let deltaHasMore = true;
@@ -1189,7 +1255,12 @@ export function ChatProvider({ children }) {
   );
 
   const syncCloudStateFromSignal = useCallback(
-    async ({ refreshActiveReactionSinceMs = null, forceActiveSync = false, refreshInbox = true } = {}) => {
+    async ({
+      refreshActiveReactionSinceMs = null,
+      refreshActiveAfterReactionRev = null,
+      forceActiveSync = false,
+      refreshInbox = true
+    } = {}) => {
       if (!IS_CLOUD_MODE || !activeAcctKeyRef.current || authStatusRef.current !== 'authenticated') {
         return;
       }
@@ -1205,10 +1276,18 @@ export function ChatProvider({ children }) {
       cloudSyncAbortRef.current = controller;
 
       try {
-        if (modalVisible && activeCid && (forceActiveSync || refreshActiveReactionSinceMs !== null)) {
+        if (
+          modalVisible &&
+          activeCid &&
+          (forceActiveSync ||
+            refreshActiveAfterReactionRev !== null ||
+            refreshActiveReactionSinceMs !== null)
+        ) {
           await pollActiveConversation(activeCid, {
             signal: controller.signal,
-            reactionSinceMs: refreshActiveReactionSinceMs
+            afterReactionRev: refreshActiveAfterReactionRev,
+            reactionSinceMs:
+              refreshActiveAfterReactionRev === null ? refreshActiveReactionSinceMs : null
           });
           if (!isCurrentScope(epoch, expectedKey)) return;
         }
@@ -1251,13 +1330,13 @@ export function ChatProvider({ children }) {
 
     const activeCid = activeConversationIdRef.current;
     const modalVisible = isOpenRef.current && !isMinimizedRef.current;
-    const fetchedReactionTs = activeCid
-      ? cloudReactionFetchedWatermarkRef.current.get(activeCid) ?? 0
+    const fetchedReactionRev = activeCid
+      ? cloudReactionRevWatermarkRef.current.get(activeCid) ?? 0
       : null;
 
     await syncCloudStateFromSignal({
       forceActiveSync: Boolean(modalVisible && activeCid),
-      refreshActiveReactionSinceMs: modalVisible && activeCid ? fetchedReactionTs : null,
+      refreshActiveAfterReactionRev: modalVisible && activeCid ? fetchedReactionRev : null,
       refreshInbox: Boolean(modalVisible)
     });
 
@@ -1334,6 +1413,7 @@ export function ChatProvider({ children }) {
       const activeCid = activeConversationIdRef.current;
       let anyRemoteChange = false;
       let activeNeedsMsgOrRead = false;
+      let activeAfterReactionRev = null;
       let activeReactionSinceMs = null;
 
       for (const [cid, entry] of Object.entries(recentChanges)) {
@@ -1341,18 +1421,24 @@ export function ChatProvider({ children }) {
         const prevWm = cloudSignalWatermarksRef.current.get(cid) || {
           lastMessageSeq: 0,
           lastReactionAtMs: 0,
+          lastReactionRev: 0,
           lastReadAtMs: 0
         };
         const msgSeq = Number(entry.lastMessageSeq || 0);
         const reactMs = Number(entry.lastReactionAtMs || 0);
+        const reactRev = Number(entry.lastReactionRev || 0);
         const readMs = Number(entry.lastReadAtMs || 0);
 
         const hasKnownConv = conversationsRef.current.some((c) => c.id === cid);
         const loadedMaxSeq = Number(messagesByConvIdRef.current[cid]?.contiguousSeq || 0);
         const loadedReactMs = Number(cloudReactionFetchedWatermarkRef.current.get(cid) || 0);
+        const loadedReactRev = Number(cloudReactionRevWatermarkRef.current.get(cid) || 0);
 
         const newMsg = msgSeq > Math.max(prevWm.lastMessageSeq || 0, loadedMaxSeq);
-        const newReact = reactMs > Math.max(prevWm.lastReactionAtMs || 0, loadedReactMs);
+        const newReactByRev = reactRev > Math.max(prevWm.lastReactionRev || 0, loadedReactRev);
+        const newReactByMs =
+          reactRev === 0 && reactMs > Math.max(prevWm.lastReactionAtMs || 0, loadedReactMs);
+        const newReact = newReactByRev || newReactByMs;
         const newRead = readMs > (prevWm.lastReadAtMs || 0);
         const newThread = !hasKnownConv && (msgSeq > 0 || isFirstSnapshot);
 
@@ -1365,15 +1451,20 @@ export function ChatProvider({ children }) {
             activeNeedsMsgOrRead = true;
           }
           if (newReact) {
-            activeReactionSinceMs = loadedReactMs;
+            if (reactRev > 0) {
+              activeAfterReactionRev = loadedReactRev;
+            } else {
+              activeReactionSinceMs = loadedReactMs;
+            }
           }
         }
 
         // Advance message/read watermarks immediately; only advance reaction watermark here
-        // if this thread isn't actively loaded (opened threads track via `cloudReactionFetchedWatermarkRef`).
+        // if this thread isn't actively loaded (opened threads track via reaction watermark refs).
         cloudSignalWatermarksRef.current.set(cid, {
           lastMessageSeq: Math.max(prevWm.lastMessageSeq || 0, msgSeq),
           lastReactionAtMs: Math.max(prevWm.lastReactionAtMs || 0, reactMs),
+          lastReactionRev: Math.max(prevWm.lastReactionRev || 0, reactRev),
           lastReadAtMs: Math.max(prevWm.lastReadAtMs || 0, readMs)
         });
       }
@@ -1381,6 +1472,7 @@ export function ChatProvider({ children }) {
       if (anyRemoteChange && syncCloudStateRef.current) {
         syncCloudStateRef.current({
           forceActiveSync: activeNeedsMsgOrRead,
+          refreshActiveAfterReactionRev: activeAfterReactionRev,
           refreshActiveReactionSinceMs: activeReactionSinceMs,
           refreshInbox: true
         });
@@ -1503,12 +1595,12 @@ export function ChatProvider({ children }) {
       setChatStatus((prev) => (prev.offline ? { ...prev, offline: false } : prev));
       const activeCid = activeConversationIdRef.current;
       const modalVisible = isOpenRef.current && !isMinimizedRef.current;
-      const reactionSinceMs = activeCid
-        ? cloudReactionFetchedWatermarkRef.current.get(activeCid) ?? 0
+      const reactionRev = activeCid
+        ? cloudReactionRevWatermarkRef.current.get(activeCid) ?? 0
         : null;
       syncCloudStateRef.current?.({
         forceActiveSync: Boolean(modalVisible && activeCid),
-        refreshActiveReactionSinceMs: modalVisible && activeCid ? reactionSinceMs : null,
+        refreshActiveAfterReactionRev: modalVisible && activeCid ? reactionRev : null,
         refreshInbox: Boolean(modalVisible)
       });
       if (!cloudListenerConnectedRef.current && !cloudSignalUnsubRef.current && cloudPermissionDenialsRef.current <= 3) {
@@ -1790,14 +1882,22 @@ export function ChatProvider({ children }) {
           loadInitialHistory(cid, { force: true });
         } else if (IS_CLOUD_MODE) {
           const wm = cloudSignalWatermarksRef.current.get(cid);
+          const loadedReactRev = cloudReactionRevWatermarkRef.current.get(cid) ?? 0;
           const loadedReactMs = cloudReactionFetchedWatermarkRef.current.get(cid) ?? 0;
+          const needsRevCatchup = wm && Number(wm.lastReactionRev || 0) > loadedReactRev;
+          const needsLegacyMsCatchup =
+            (!wm?.lastReactionRev || Number(wm.lastReactionRev) === 0) &&
+            wm &&
+            Number(wm.lastReactionAtMs || 0) > loadedReactMs;
           const needsCatchup =
             (wm && Number(wm.lastMessageSeq || 0) > Number(existingThread.contiguousSeq || 0)) ||
-            (wm && Number(wm.lastReactionAtMs || 0) > loadedReactMs) ||
+            needsRevCatchup ||
+            needsLegacyMsCatchup ||
             (found && Number(found.lastMessageSeq || 0) > Number(existingThread.contiguousSeq || 0));
           if (needsCatchup) {
             pollActiveConversation(cid, {
-              reactionSinceMs: wm && Number(wm.lastReactionAtMs || 0) > loadedReactMs ? loadedReactMs : null
+              afterReactionRev: needsRevCatchup ? loadedReactRev : null,
+              reactionSinceMs: !needsRevCatchup && needsLegacyMsCatchup ? loadedReactMs : null
             }).catch(() => {});
           }
         }
@@ -1846,7 +1946,7 @@ export function ChatProvider({ children }) {
             loadInitialHistory(activeCid);
           } else if (IS_CLOUD_MODE) {
             pollActiveConversation(activeCid, {
-              reactionSinceMs: cloudReactionFetchedWatermarkRef.current.get(activeCid) ?? 0
+              afterReactionRev: cloudReactionRevWatermarkRef.current.get(activeCid) ?? 0
             }).catch(() => {});
           }
         }
@@ -1861,6 +1961,7 @@ export function ChatProvider({ children }) {
         const curWm = cloudSignalWatermarksRef.current.get(cid) || {
           lastMessageSeq: 0,
           lastReactionAtMs: 0,
+          lastReactionRev: 0,
           lastReadAtMs: 0
         };
         cloudSignalWatermarksRef.current.set(cid, {
@@ -2209,11 +2310,30 @@ export function ChatProvider({ children }) {
               desiredReactionByMsgRef.current.delete(key);
             }
             if (res?.message && isLatest) {
+              const returnedRev = Number(res.message.reactionRev || 0);
               const updatedMs = Number(res.message.updatedAtMs || 0);
-              if (updatedMs > 0) {
+              if (returnedRev > 0) {
                 const curWm = cloudSignalWatermarksRef.current.get(cid) || {
                   lastMessageSeq: 0,
                   lastReactionAtMs: 0,
+                  lastReactionRev: 0,
+                  lastReadAtMs: 0
+                };
+                cloudSignalWatermarksRef.current.set(cid, {
+                  ...curWm,
+                  lastReactionRev: Math.max(curWm.lastReactionRev || 0, returnedRev),
+                  lastReactionAtMs: Math.max(curWm.lastReactionAtMs || 0, updatedMs)
+                });
+                const prevLoadedRev = Number(cloudReactionRevWatermarkRef.current.get(cid) || 0);
+                // Only advance loaded reaction rev watermark if contiguous (prevents skipping concurrent remote reaction)
+                if (returnedRev === prevLoadedRev + 1) {
+                  cloudReactionRevWatermarkRef.current.set(cid, returnedRev);
+                }
+              } else if (updatedMs > 0) {
+                const curWm = cloudSignalWatermarksRef.current.get(cid) || {
+                  lastMessageSeq: 0,
+                  lastReactionAtMs: 0,
+                  lastReactionRev: 0,
                   lastReadAtMs: 0
                 };
                 cloudSignalWatermarksRef.current.set(cid, {

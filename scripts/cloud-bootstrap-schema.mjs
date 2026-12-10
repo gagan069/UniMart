@@ -4,7 +4,7 @@
  * Usage:
  *   FIREBASE_SERVICE_ACCOUNT_JSON=<base64-json> FIREBASE_PROJECT_ID=<project-id> node scripts/cloud-bootstrap-schema.mjs
  *
- * Initializes `cloudMeta/schema` (C3-v1) and `cloudMeta/storageQuota` in Cloud Firestore.
+ * Initializes `cloudMeta/schema` (C4-v1) and `cloudMeta/storageQuota` in Cloud Firestore.
  * Safe to run multiple times (idempotent; preserves existing quota counters).
  */
 

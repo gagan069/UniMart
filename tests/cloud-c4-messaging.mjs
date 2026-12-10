@@ -69,7 +69,7 @@ import { startCloudLocalServer } from '../server/cloud/localDevServer.mjs';
 import { getCloudAdmin } from '../server/cloud/firebaseAdmin.js';
 import { resetRateLimiter } from '../server/cloud/authGuard.js';
 import { ensureCloudSchemaMetadata } from '../server/cloud/schemaBootstrap.js';
-import { sendCloudMessage } from '../server/cloud/handlers/messagingHandlers.js';
+import { fetchUnreadSummaryForUser, sendCloudMessage } from '../server/cloud/handlers/messagingHandlers.js';
 import { runAdminProvisionCli } from '../scripts/cloud-admin-provision.mjs';
 
 let passed = 0;
@@ -591,7 +591,72 @@ async function main() {
     });
     assert.deepEqual(rmBuyer.json.message.myReactions, []);
     assert.deepEqual(rmBuyer.json.message.reactionCounts, { '❤️': 1 });
+    const baseRevBeforeBurst = rmBuyer.json.latestReactionRev;
+    assert.ok(Number.isInteger(baseRevBeforeBurst) && baseRevBeforeBurst > 0);
     pass('Single reaction per user, stale remove guard, concurrent reactions & historical burst recovery');
+
+    // ── 8B. C5 Closeout 16A: Deterministic `afterReactionRev` Pagination Across Equal Timestamps ──
+    const eqMsgs = ['0000000003', '0000000004', '0000000005', '0000000006', '0000000007'];
+    const r3 = await apiReq(baseUrl, `/api/conversations/${conv1Id}/messages/0000000003/reactions`, {
+      method: 'POST', cookie: buyer.cookie, body: { emoji: '👍', action: 'set' }
+    });
+    const r4 = await apiReq(baseUrl, `/api/conversations/${conv1Id}/messages/0000000004/reactions`, {
+      method: 'POST', cookie: seller.cookie, body: { emoji: '❤️', action: 'set' }
+    });
+    const r5 = await apiReq(baseUrl, `/api/conversations/${conv1Id}/messages/0000000005/reactions`, {
+      method: 'POST', cookie: buyer.cookie, body: { emoji: '🔥', action: 'set' }
+    });
+    const [r6, r7] = await Promise.all([
+      apiReq(baseUrl, `/api/conversations/${conv1Id}/messages/0000000006/reactions`, {
+        method: 'POST', cookie: buyer.cookie, body: { emoji: '😊', action: 'set' }
+      }),
+      apiReq(baseUrl, `/api/conversations/${conv1Id}/messages/0000000007/reactions`, {
+        method: 'POST', cookie: seller.cookie, body: { emoji: '👏', action: 'set' }
+      })
+    ]);
+    for (const r of [r3, r4, r5, r6, r7]) {
+      assert.equal(r.status, 200);
+    }
+    const assignedRevs = [r3, r4, r5, r6, r7].map((r) => r.json.message.reactionRev);
+    assert.equal(new Set(assignedRevs).size, 5, 'Every reaction mutation must receive a unique monotonic reactionRev');
+    assert.ok(assignedRevs.every((rev) => rev > baseRevBeforeBurst));
+
+    // Force identical updatedAtMs on seqs 3, 4, 5 to verify afterReactionRev survives equal-ms page splits
+    const forcedSameTs = Date.now() + 5000;
+    await Promise.all(
+      ['0000000003', '0000000004', '0000000005'].map((mid) =>
+        db.doc(`conversations/${conv1Id}/messages/${mid}`).set({ updatedAtMs: forcedSameTs }, { merge: true })
+      )
+    );
+
+    const recoveredSeqs = [];
+    const recoveredRevs = [];
+    let revPageCursor = baseRevBeforeBurst;
+    let revMore = true;
+    let pageGuard = 0;
+    while (revMore && pageGuard < 10) {
+      const pRes = await apiReq(
+        baseUrl,
+        `/api/conversations/${conv1Id}/messages?afterReactionRev=${revPageCursor}&limit=2`,
+        { cookie: buyer.cookie }
+      );
+      assert.equal(pRes.status, 200);
+      for (const item of pRes.json.items) {
+        recoveredSeqs.push(item.conversationSeq);
+        recoveredRevs.push(item.reactionRev);
+      }
+      revMore = Boolean(pRes.json.hasMore);
+      if (revMore) {
+        assert.ok(pRes.json.nextCursor > revPageCursor, 'afterReactionRev cursor must advance monotonically across pages');
+        revPageCursor = pRes.json.nextCursor;
+      }
+      pageGuard += 1;
+    }
+    assert.equal(eqMsgs.length, 5);
+    assert.equal(recoveredSeqs.length, 5, 'afterReactionRev limit=2 pagination must recover all 5 mutated messages without skips or duplicates');
+    assert.deepEqual([...recoveredSeqs].sort((a, b) => a - b), [3, 4, 5, 6, 7]);
+    assert.equal(new Set(recoveredRevs).size, 5);
+    pass('C5 16A: Deterministic afterReactionRev pagination recovers equal-ms & concurrent reactions without skips or duplicates');
 
     // ── 9. Real Firestore Security Rules & Live Session-Linked Signal Cutoff ──
     const clientFs = getClientFirestore(clientApp);
@@ -795,6 +860,104 @@ async function main() {
     assert.equal(sendToSuspended.status, 409);
     assert.equal(sendToSuspended.json.code, 'PARTICIPANT_UNAVAILABLE');
     pass('Listing lifecycle (sold continuity, concurrent remove race, read-only & photo privacy) & suspension checks');
+
+    // ── 11. C5 Closeout 16B & 16C: Bounded Unread Summary Pagination + Admin CLI Signal Cutoffs ──
+    const syntheticUid = `c5_unread_test_${Date.now()}`;
+    const syntheticCounts = [2, 5, 1, 4, 3]; // sum = 15 across 5 unread conversations
+    await Promise.all(
+      syntheticCounts.map((cnt, idx) =>
+        db.doc(`users/${syntheticUid}/conversations/syn_${idx}`).set({ unreadCount: cnt })
+      )
+    );
+    const unreadExact = await fetchUnreadSummaryForUser(db, syntheticUid, { batchSize: 2, maxPages: 3 });
+    assert.equal(unreadExact.unreadConversationsCount, 5);
+    assert.equal(unreadExact.totalUnreadMessages, 15);
+    assert.equal(unreadExact.unreadSummaryTruncated, false);
+    assert.equal(unreadExact.unreadSummaryCap, 6);
+
+    const unreadCapped = await fetchUnreadSummaryForUser(db, syntheticUid, { batchSize: 2, maxPages: 2 });
+    assert.equal(unreadCapped.unreadConversationsCount, 4);
+    assert.equal(unreadCapped.unreadSummaryTruncated, true);
+    assert.equal(unreadCapped.unreadSummaryCap, 4);
+
+    await Promise.all(
+      syntheticCounts.map((_, idx) => db.doc(`users/${syntheticUid}/conversations/syn_${idx}`).delete())
+    );
+    pass('C5 16B: fetchUnreadSummaryForUser bounded startAfter pagination & explicit cap metadata verified');
+
+    // 16C: runAdminProvisionCli --revoke-sessions & --suspend must touch chatSignals/inbox and cut off active listener
+    const cliApp = initClientApp(
+      { apiKey: 'demo-key', authDomain: `${PROJECT_ID}.firebaseapp.com`, projectId: PROJECT_ID },
+      'c5-cli-' + Date.now()
+    );
+    const cliAuth = getClientAuth(cliApp);
+    connectAuthEmulator(cliAuth, `http://${AUTH_EMU_HOST}`, { disableWarnings: true });
+    await setPersistence(cliAuth, inMemoryPersistence);
+    const cliFs = getClientFirestore(cliApp);
+    connectFirestoreEmulator(cliFs, '127.0.0.1', Number(FS_EMU_HOST.split(':')[1]));
+
+    const intrRt1 = await apiReq(baseUrl, '/api/auth/realtime-token', {
+      method: 'POST', cookie: intruder.cookie, body: {}
+    });
+    assert.equal(intrRt1.status, 200);
+    await signInWithCustomToken(cliAuth, intrRt1.json.token);
+
+    const waitForCondition = async (pred, timeoutMs = 2500) => {
+      const deadline = Date.now() + timeoutMs;
+      while (Date.now() < deadline) {
+        if (pred()) return true;
+        await wait(50);
+      }
+      return pred();
+    };
+
+    const revErrs = [];
+    let revInitSeen = false;
+    const unsubCliRev = fsOnSnapshot(
+      fsDoc(cliFs, `users/${intruder.uid}/chatSignals/inbox`),
+      () => { revInitSeen = true; },
+      (err) => revErrs.push(err)
+    );
+    await waitForCondition(() => revInitSeen, 2000);
+    await runAdminProvisionCli(['--email', intruder.email, '--revoke-sessions', '--confirm']);
+    await waitForCondition(() => revErrs.some((e) => e?.code === 'permission-denied'), 2500);
+    assert.ok(
+      revErrs.some((e) => e?.code === 'permission-denied'),
+      'Admin CLI --revoke-sessions must touch chatSignals/inbox and immediately terminate active listener'
+    );
+    unsubCliRev();
+
+    await wait(1100);
+    intruder.cookie = await loginAdditionalSession({
+      baseUrl,
+      clientAuth: cliAuth,
+      email: intruder.email,
+      password: intruder.password
+    });
+    const intrRt2 = await apiReq(baseUrl, '/api/auth/realtime-token', {
+      method: 'POST', cookie: intruder.cookie, body: {}
+    });
+    assert.equal(intrRt2.status, 200);
+    await signInWithCustomToken(cliAuth, intrRt2.json.token);
+
+    const suspErrs = [];
+    let suspInitSeen = false;
+    const unsubCliSusp = fsOnSnapshot(
+      fsDoc(cliFs, `users/${intruder.uid}/chatSignals/inbox`),
+      () => { suspInitSeen = true; },
+      (err) => suspErrs.push(err)
+    );
+    await waitForCondition(() => suspInitSeen, 2000);
+    await runAdminProvisionCli(['--email', intruder.email, '--suspend', '--confirm']);
+    await waitForCondition(() => suspErrs.some((e) => e?.code === 'permission-denied'), 2500);
+    assert.ok(
+      suspErrs.some((e) => e?.code === 'permission-denied'),
+      'Admin CLI --suspend must touch chatSignals/inbox and immediately terminate active listener'
+    );
+    unsubCliSusp();
+    await terminateClientFirestore(cliFs);
+    await deleteClientApp(cliApp).catch(() => {});
+    pass('C5 16C: Admin CLI --revoke-sessions & --suspend immediately terminate live Firestore listeners');
 
     resetRateLimiter();
     console.log('\n[C4 TELEMETRY]', JSON.stringify(metrics));

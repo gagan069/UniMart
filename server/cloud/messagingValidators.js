@@ -233,6 +233,7 @@ export function toMessageDto(msgDoc, viewerUid, otherParticipantLastReadSeq = 0)
     senderName: msgDoc.senderName || 'Student',
     isMine,
     conversationSeq,
+    reactionRev: Number(msgDoc.reactionRev || 0),
     clientMessageId: msgDoc.clientMessageId || null,
     type: msgDoc.messageType || 'text',
     body: typeof msgDoc.body === 'string' ? msgDoc.body : '',
@@ -434,6 +435,7 @@ export function toConversationDto(convDoc, listingDoc, otherUserDoc, viewerUid) 
     ),
     unreadCount: Math.max(0, unreadCount),
     lastMessageSeq: Number(convDoc.lastMessageSeq || 0),
+    lastReactionRev: Number(convDoc.lastReactionRev || 0),
     myLastReadSeq,
     otherParticipantLastReadSeq,
     lastMessage,
@@ -468,6 +470,10 @@ export function buildUpdatedSignalData(existingSignal, convId, patch = {}, nowMs
     lastReactionAtMs: Math.max(
       Number(existingEntry.lastReactionAtMs || 0),
       Number(patch.lastReactionAtMs || 0)
+    ),
+    lastReactionRev: Math.max(
+      Number(existingEntry.lastReactionRev || 0),
+      Number(patch.lastReactionRev || 0)
     ),
     lastReadAtMs: Math.max(
       Number(existingEntry.lastReadAtMs || 0),

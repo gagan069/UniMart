@@ -128,12 +128,16 @@ export const chatApi = {
     return apiRequest(`/api/conversations/${encodeURIComponent(String(conversationId))}`, { signal });
   },
 
-  async getMessages(conversationId, { limit, beforeSeq, afterSeq, updatedAfterMs, signal } = {}) {
+  async getMessages(
+    conversationId,
+    { limit, beforeSeq, afterSeq, updatedAfterMs, afterReactionRev, signal } = {}
+  ) {
     const params = new URLSearchParams();
     if (limit != null) params.set('limit', String(limit));
     if (beforeSeq != null) params.set('beforeSeq', String(beforeSeq));
     if (afterSeq != null) params.set('afterSeq', String(afterSeq));
     if (updatedAfterMs != null) params.set('updatedAfterMs', String(updatedAfterMs));
+    if (afterReactionRev != null) params.set('afterReactionRev', String(afterReactionRev));
     const qs = params.toString();
     return apiRequest(
       `/api/conversations/${encodeURIComponent(String(conversationId))}/messages${qs ? `?${qs}` : ''}`,

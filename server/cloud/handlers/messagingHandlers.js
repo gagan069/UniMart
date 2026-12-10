@@ -76,26 +76,67 @@ function parseOptionalCursor(raw, { min = 0, name = 'cursor' } = {}) {
   return num;
 }
 
-async function fetchUnreadSummaryForUser(db, uid) {
-  const snap = await db
-    .collection(`users/${uid}/conversations`)
-    .where('unreadCount', '>', 0)
-    .limit(200)
-    .get();
+export const DEFAULT_UNREAD_SUMMARY_BATCH_SIZE = 200;
+export const MAX_UNREAD_SUMMARY_PAGES = 5;
+
+export async function fetchUnreadSummaryForUser(
+  db,
+  uid,
+  { batchSize = DEFAULT_UNREAD_SUMMARY_BATCH_SIZE, maxPages = MAX_UNREAD_SUMMARY_PAGES } = {}
+) {
+  const safeBatch = Math.max(1, Math.min(500, Number(batchSize) || DEFAULT_UNREAD_SUMMARY_BATCH_SIZE));
+  const safeMaxPages = Math.max(1, Math.min(20, Number(maxPages) || MAX_UNREAD_SUMMARY_PAGES));
+  const unreadCap = safeBatch * safeMaxPages;
+  const col = db.collection(`users/${uid}/conversations`);
 
   let totalUnreadMessages = 0;
   let unreadConversationsCount = 0;
-  for (const docSnap of snap.docs) {
-    const count = Math.max(0, Number(docSnap.data()?.unreadCount || 0));
-    if (count > 0) {
-      totalUnreadMessages += count;
-      unreadConversationsCount += 1;
+  let truncated = false;
+  let lastDoc = null;
+
+  for (let page = 0; page < safeMaxPages; page += 1) {
+    let q = col
+      .where('unreadCount', '>', 0)
+      .orderBy('unreadCount', 'asc')
+      .limit(safeBatch + 1);
+    if (lastDoc) {
+      q = q.startAfter(lastDoc);
     }
+
+    const snap = await q.get();
+    if (snap.empty) {
+      break;
+    }
+
+    const hasMoreInQuery = snap.docs.length > safeBatch;
+    const pageDocs = hasMoreInQuery ? snap.docs.slice(0, safeBatch) : snap.docs;
+
+    for (const docSnap of pageDocs) {
+      const count = Math.max(0, Number(docSnap.data()?.unreadCount || 0));
+      if (count > 0) {
+        totalUnreadMessages += count;
+        unreadConversationsCount += 1;
+      }
+    }
+
+    if (!hasMoreInQuery) {
+      break;
+    }
+
+    if (page === safeMaxPages - 1) {
+      truncated = true;
+      break;
+    }
+
+    lastDoc = pageDocs[pageDocs.length - 1];
   }
+
   return {
     totalUnreadMessages,
     unreadTotal: totalUnreadMessages,
-    unreadConversationsCount
+    unreadConversationsCount,
+    unreadSummaryTruncated: truncated,
+    unreadSummaryCap: unreadCap
   };
 }
 
@@ -199,6 +240,7 @@ export async function sendCloudMessage({
       id: msgId,
       conversationId: convId,
       conversationSeq: nextSeq,
+      reactionRev: 0,
       senderId: String(actorUid),
       senderName: actorName || (isBuyer ? conv.buyerName : conv.sellerName) || 'Campus Member',
       clientMessageId: cleanClientMessageId,
@@ -522,6 +564,7 @@ export function registerCloudMessagingRoutes(router) {
         sellerName: sellerDoc.name || listingDoc.sellerName || 'Student',
         sellerDepartment: sellerDoc.department || listingDoc.sellerDepartment || null,
         lastMessageSeq: 0,
+        lastReactionRev: 0,
         lastMessageId: null,
         lastMessagePreview: null,
         lastMessageSenderId: null,
@@ -655,12 +698,21 @@ export function registerCloudMessagingRoutes(router) {
       min: 0,
       name: 'updatedAfterMs'
     });
+    const afterReactionRev = parseOptionalCursor(searchParams.get('afterReactionRev'), {
+      min: 0,
+      name: 'afterReactionRev'
+    });
 
-    const cursorModes = [beforeSeq !== null, afterSeq !== null, updatedAfterMs !== null].filter(Boolean).length;
+    const cursorModes = [
+      beforeSeq !== null,
+      afterSeq !== null,
+      updatedAfterMs !== null,
+      afterReactionRev !== null
+    ].filter(Boolean).length;
     if (cursorModes > 1) {
       throw ApiError.badRequest(
         'INVALID_CURSOR',
-        'Specify at most one cursor parameter among beforeSeq, afterSeq, or updatedAfterMs.'
+        'Specify at most one cursor parameter among beforeSeq, afterSeq, updatedAfterMs, or afterReactionRev.'
       );
     }
 
@@ -687,7 +739,13 @@ export function registerCloudMessagingRoutes(router) {
     let snap;
     let descending = false;
 
-    if (updatedAfterMs !== null) {
+    if (afterReactionRev !== null) {
+      snap = await messagesCol
+        .where('reactionRev', '>', afterReactionRev)
+        .orderBy('reactionRev', 'asc')
+        .limit(limit + 1)
+        .get();
+    } else if (updatedAfterMs !== null) {
       snap = await messagesCol
         .where('updatedAtMs', '>', updatedAfterMs)
         .orderBy('updatedAtMs', 'asc')
@@ -717,7 +775,7 @@ export function registerCloudMessagingRoutes(router) {
     const hasMore = snap.docs.length > limit;
     const rawSlice = snap.docs.slice(0, limit).map((d) => ({ id: d.id, ...d.data() }));
     const orderedDocs = descending ? [...rawSlice].reverse() : rawSlice;
-    if (updatedAfterMs !== null) {
+    if (afterReactionRev !== null || updatedAfterMs !== null) {
       orderedDocs.sort((a, b) => Number(a.conversationSeq || 0) - Number(b.conversationSeq || 0));
     }
 
@@ -725,8 +783,14 @@ export function registerCloudMessagingRoutes(router) {
       toMessageDto(m, session.uid, otherParticipantLastReadSeq)
     );
 
+    const latestReactionRev = Number(convDoc.lastReactionRev || 0);
     let nextCursor = null;
-    if (updatedAfterMs !== null && rawSlice.length > 0) {
+    if (afterReactionRev !== null && rawSlice.length > 0) {
+      nextCursor = rawSlice.reduce(
+        (max, d) => Math.max(max, Number(d.reactionRev || 0)),
+        afterReactionRev
+      );
+    } else if (updatedAfterMs !== null && rawSlice.length > 0) {
       nextCursor = rawSlice.reduce(
         (max, d) => Math.max(max, Number(d.updatedAtMs || 0)),
         updatedAfterMs
@@ -743,8 +807,10 @@ export function registerCloudMessagingRoutes(router) {
       hasMore,
       nextCursor,
       latestSeq,
+      latestReactionRev,
       myLastReadSeq,
       otherParticipantLastReadSeq,
+      ...(afterReactionRev !== null && rawSlice.length > 0 ? { maxReactionRev: nextCursor } : {}),
       ...(updatedAfterMs !== null && rawSlice.length > 0 ? { maxUpdatedAtMs: nextCursor } : {})
     });
   });
@@ -968,7 +1034,9 @@ export function registerCloudMessagingRoutes(router) {
       myLastReadSeq: txResult.myLastReadSeq,
       unreadCount: txResult.unreadCount,
       totalUnreadMessages: summary.totalUnreadMessages,
-      unreadConversationsCount: summary.unreadConversationsCount
+      unreadConversationsCount: summary.unreadConversationsCount,
+      unreadSummaryTruncated: summary.unreadSummaryTruncated,
+      unreadSummaryCap: summary.unreadSummaryCap
     });
   });
 
@@ -1088,24 +1156,36 @@ export function registerCloudMessagingRoutes(router) {
           return {
             msgDoc: msg,
             otherParticipantLastReadSeq,
-            nextEmoji
+            nextEmoji,
+            latestReactionRev: Number(conv.lastReactionRev || 0)
           };
         }
 
+        const nextReactionRev = Number(conv.lastReactionRev || 0) + 1;
         const updatedMsg = {
           ...msg,
           reactionsByUser,
+          reactionRev: nextReactionRev,
           updatedAt: nowIso,
           updatedAtMs: nowMs
         };
 
-        tx.set(msgRef, { reactionsByUser, updatedAt: nowIso, updatedAtMs: nowMs }, { merge: true });
+        tx.set(
+          msgRef,
+          { reactionsByUser, reactionRev: nextReactionRev, updatedAt: nowIso, updatedAtMs: nowMs },
+          { merge: true }
+        );
+        tx.set(
+          convRef,
+          { lastReactionRev: nextReactionRev, updatedAt: nowIso, updatedAtMs: nowMs },
+          { merge: true }
+        );
         tx.set(
           buyerSignalRef,
           buildUpdatedSignalData(
             buyerSignalSnap.exists ? buyerSignalSnap.data() : null,
             convId,
-            { lastReactionAtMs: nowMs },
+            { lastReactionRev: nextReactionRev, lastReactionAtMs: nowMs },
             nowMs
           )
         );
@@ -1114,7 +1194,7 @@ export function registerCloudMessagingRoutes(router) {
           buildUpdatedSignalData(
             sellerSignalSnap.exists ? sellerSignalSnap.data() : null,
             convId,
-            { lastReactionAtMs: nowMs },
+            { lastReactionRev: nextReactionRev, lastReactionAtMs: nowMs },
             nowMs
           )
         );
@@ -1122,7 +1202,8 @@ export function registerCloudMessagingRoutes(router) {
         return {
           msgDoc: updatedMsg,
           otherParticipantLastReadSeq,
-          nextEmoji
+          nextEmoji,
+          latestReactionRev: nextReactionRev
         };
       });
 
@@ -1131,7 +1212,8 @@ export function registerCloudMessagingRoutes(router) {
           txResult.msgDoc,
           session.uid,
           txResult.otherParticipantLastReadSeq
-        )
+        ),
+        latestReactionRev: txResult.latestReactionRev
       });
     }
   );

@@ -99,6 +99,8 @@ export function loadCloudConfig(env = process.env) {
   const serviceAccountJson = (env.FIREBASE_SERVICE_ACCOUNT_JSON || '').trim() || null;
 
   const blobToken = (env.BLOB_READ_WRITE_TOKEN || '').trim() || null;
+  const blobStoreId = (env.BLOB_STORE_ID || '').trim() || null;
+  const vercelOidcToken = (env.VERCEL_OIDC_TOKEN || '').trim() || null;
   const localBlobDir = (env.UNIMART_CLOUD_LOCAL_BLOB_DIR || '').trim() || null;
 
   const unverifiedStudentIdHoldMs = parseIntEnv(
@@ -137,6 +139,8 @@ export function loadCloudConfig(env = process.env) {
     projectId,
     serviceAccountJson,
     blobToken,
+    blobStoreId,
+    vercelOidcToken,
     localBlobDir,
     cookieName,
     cookieSecure,
