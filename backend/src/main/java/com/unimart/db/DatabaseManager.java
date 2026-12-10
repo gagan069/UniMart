@@ -190,7 +190,6 @@ public class DatabaseManager {
     return "jdbc:mysql://" + config.dbHost() + ":" + config.dbPort() + "/" + config.dbName()
         + "?useSSL=false"
         + "&allowPublicKeyRetrieval=true"
-        + "&serverTimezone=UTC"
         + "&connectTimeout=3000"
         + "&socketTimeout=5000"
         + "&characterEncoding=UTF-8";
