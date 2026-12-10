@@ -20,6 +20,20 @@ backend/uploads/
 uploads/
 *.class
 
+# Cloud Mode local secrets, Firebase emulator logs, and Vercel metadata
+.env.cloud
+.env.cloud.local
+.env.local
+.env.*.local
+.vercel/
+credentials/
+*firebase-adminsdk*.json
+firebase-debug.log*
+firestore-debug.log*
+database-debug.log*
+ui-debug.log*
+pubsub-debug.log*
+
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json

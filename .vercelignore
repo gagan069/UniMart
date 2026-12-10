@@ -1,4 +1,13 @@
 backend/
 tests/
 uploads/
+credentials/
 *.log
+.env.cloud
+.env.cloud.local
+.env.local
+.env.*.local
+*firebase-adminsdk*.json
+firebase/
+scripts/c11-blob-probe.mjs
+scripts/cloud-admin-provision.mjs
