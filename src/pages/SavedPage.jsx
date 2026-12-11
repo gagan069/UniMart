@@ -3,7 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { useDispatch, useSelector } from 'react-redux';
 import { useTheme } from '../context/themeContextState.js';
 import { useAuth } from '../context/authContextState.js';
-import { useChat } from '../context/chatContextState.js';
+import { useChatSummary } from '../context/chatContextState.js';
 import { useCart } from '../context/cartContextState.js';
 import { categories } from '../lib/categories.js';
 import { isUserListingOwner } from '../lib/constants.js';
@@ -44,7 +44,7 @@ export default function SavedPage() {
   const dispatch = useDispatch();
   const { theme, toggleTheme } = useTheme();
   const { user, logout, isStudentModeActive = false } = useAuth() || {};
-  const { openChatWithItem, closeChat, isOpen: isChatOpen, isMinimized: isChatMinimized } = useChat();
+  const { openChatWithItem, closeChat, isOpen: isChatOpen, isMinimized: isChatMinimized } = useChatSummary();
   const {
     adminAlert,
     setAdminAlert,

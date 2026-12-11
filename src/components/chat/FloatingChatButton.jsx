@@ -1,5 +1,5 @@
 import React from 'react';
-import { useChat } from '../../context/chatContextState.js';
+import { useChatSummary } from '../../context/chatContextState.js';
 import './Chat.css';
 
 export default function FloatingChatButton() {
@@ -9,15 +9,11 @@ export default function FloatingChatButton() {
     unreadTotal,
     toggleChat,
     toggleMinimize,
-    activeConversation
-  } = useChat();
+    activeParticipantLabel
+  } = useChatSummary();
 
   // If minimized, render a sleek docked bar at the bottom left
   if (isOpen && isMinimized) {
-    const contactName = activeConversation
-      ? activeConversation.participant.shortName || activeConversation.participant.name
-      : 'Conversations';
-
     return (
       <div
         className="unimart-chat-minimized-bar"
@@ -34,7 +30,7 @@ export default function FloatingChatButton() {
             chat
           </span>
           <span className="fw-semibold text-truncate" style={{ fontSize: '0.86rem' }}>
-            {activeConversation ? `Chat: ${contactName}` : 'Messages'}
+            {activeParticipantLabel ? `Chat: ${activeParticipantLabel}` : 'Messages'}
           </span>
         </div>
         <div className="d-flex align-items-center gap-1">

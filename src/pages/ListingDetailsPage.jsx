@@ -3,7 +3,7 @@ import { useParams, useNavigate, useLocation, Link } from 'react-router-dom';
 import { useSelector, useDispatch } from 'react-redux';
 import { useTheme } from '../context/themeContextState.js';
 import { useAuth } from '../context/authContextState.js';
-import { useChat } from '../context/chatContextState.js';
+import { useChatSummary } from '../context/chatContextState.js';
 import { useCart } from '../context/cartContextState.js';
 import { canManageListing, isListingOwner } from '../lib/permissions.js';
 import { useBlockingLoadingEffect } from '../lib/loadingTracker.js';
@@ -79,7 +79,7 @@ export default function ListingDetailsPage() {
 
   const { theme, toggleTheme } = useTheme();
   const { user, authStatus, logout, isStudentModeActive = false } = useAuth() || {};
-  const { openChatWithItem, closeChat, isOpen: isChatOpen, isMinimized: isChatMinimized } = useChat();
+  const { openChatWithItem, closeChat, isOpen: isChatOpen, isMinimized: isChatMinimized } = useChatSummary();
   const {
     adminAlert,
     setAdminAlert,

@@ -3,7 +3,7 @@ import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { useSelector, useDispatch } from 'react-redux';
 import { useTheme } from './context/themeContextState.js';
 import { useAuth } from './context/authContextState.js';
-import { useChat } from './context/chatContextState.js';
+import { useChatSummary } from './context/chatContextState.js';
 import { useCart } from './context/cartContextState.js';
 import { canManageListing } from './lib/permissions.js';
 import { useBlockingLoadingEffect } from './lib/loadingTracker.js';
@@ -77,7 +77,7 @@ export default function Dashboard({ onGoToLogin }) {
   const location = useLocation();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
-  const { openChatWithItem, closeChat, isOpen: isChatOpen, isMinimized: isChatMinimized } = useChat();
+  const { openChatWithItem, closeChat, isOpen: isChatOpen, isMinimized: isChatMinimized } = useChatSummary();
   const {
     adminAlert,
     setAdminAlert,
