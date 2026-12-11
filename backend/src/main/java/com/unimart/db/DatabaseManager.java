@@ -21,7 +21,7 @@ import java.util.TreeMap;
  * Uses straightforward connection-per-operation semantics; never shares a global Connection across threads.
  */
 public class DatabaseManager {
-  public static final String EXPECTED_SCHEMA_VERSION = "V007";
+  public static final String EXPECTED_SCHEMA_VERSION = "V008";
   private static final List<String> REQUIRED_USERS_COLUMNS = List.of(
       "id",
       "name",

@@ -35,8 +35,20 @@ public class ConversationDao {
       long total,
       int page,
       int pageSize,
-      int totalPages
-  ) {}
+      int totalPages,
+      long archivedCount,
+      long archivedUnreadCount
+  ) {
+    public ConversationsPage(
+        List<ConversationRecord> items,
+        long total,
+        int page,
+        int pageSize,
+        int totalPages
+    ) {
+      this(items, total, page, pageSize, totalPages, 0L, 0L);
+    }
+  }
 
   public record UnreadSummary(long totalUnreadMessages, long unreadConversationsCount) {}
 
@@ -46,6 +58,7 @@ public class ConversationDao {
       SELECT c.id, c.listing_id, c.buyer_id, c.seller_id,
              c.next_message_seq, c.last_message_id, c.last_message_seq,
              c.last_message_sender_id, c.last_message_preview, c.last_message_at, c.last_activity_at,
+             c.last_mutation_rev, c.last_message_deleted,
              c.buyer_last_read_seq, c.buyer_last_read_at, c.buyer_unread_count,
              c.seller_last_read_seq, c.seller_last_read_at, c.seller_unread_count,
              c.created_at, c.updated_at,
@@ -186,34 +199,46 @@ public class ConversationDao {
 
   public Optional<ConversationRecord> findByIdForParticipant(long conversationId, long userId) throws SQLException {
     try (Connection conn = dbManager.openConnection()) {
-      Optional<ConversationRecord> row = findByIdWithConnection(conn, conversationId);
-      return row.filter(c -> c.isParticipant(userId));
+      Optional<ConversationRecord> row = findByIdWithConnection(conn, conversationId)
+          .filter(c -> c.isParticipant(userId));
+      if (row.isEmpty()) {
+        return Optional.empty();
+      }
+      return Optional.of(hydrateParticipantState(conn, userId, List.of(row.get())).get(0));
     }
   }
 
   public ConversationsPage listConversationsForUser(long userId, int page, int pageSize) throws SQLException {
+    return listConversationsForUser(userId, page, pageSize, "active", "");
+  }
+
+  public ConversationsPage listConversationsForUser(
+      long userId,
+      int page,
+      int pageSize,
+      String scope,
+      String searchQuery
+  ) throws SQLException {
     int safePage = Math.max(1, page);
     int safeSize = Math.max(1, pageSize);
     int offset = (safePage - 1) * safeSize;
+    String safeScope = (scope == null || scope.isBlank()) ? "active" : scope.trim().toLowerCase();
+    String trimmedQ = searchQuery == null ? "" : searchQuery.trim().toLowerCase();
+    boolean hasSearch = !trimmedQ.isEmpty();
+    String likePattern = hasSearch
+        ? "%" + trimmedQ.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+        : null;
 
-    String countSql = """
-        SELECT (SELECT COUNT(*) FROM conversations WHERE buyer_id = ?)
-             + (SELECT COUNT(*) FROM conversations WHERE seller_id = ?) AS total
-        """;
+    String scopeClause = switch (safeScope) {
+      case "archived" -> " AND COALESCE(cps.archived, 0) = 1 ";
+      case "all" -> "";
+      default -> " AND COALESCE(cps.archived, 0) = 0 ";
+    };
+    String searchClause = hasSearch
+        ? " AND (LOWER(l.title) LIKE ? OR LOWER(ub.name) LIKE ? OR LOWER(us.name) LIKE ?) "
+        : "";
 
-    String listSql = """
-        SELECT c.id, c.listing_id, c.buyer_id, c.seller_id,
-               c.next_message_seq, c.last_message_id, c.last_message_seq,
-               c.last_message_sender_id, c.last_message_preview, c.last_message_at, c.last_activity_at,
-               c.buyer_last_read_seq, c.buyer_last_read_at, c.buyer_unread_count,
-               c.seller_last_read_seq, c.seller_last_read_at, c.seller_unread_count,
-               c.created_at, c.updated_at,
-               ub.name AS buyer_name, ub.department AS buyer_department, ub.account_status AS buyer_account_status,
-               us.name AS seller_name, us.department AS seller_department, us.account_status AS seller_account_status,
-               l.title AS listing_title, l.category_id AS listing_category_id, l.subcategory_id AS listing_subcategory_id,
-               l.item_condition AS listing_condition, l.price AS listing_price, l.original_price AS listing_original_price,
-               l.meetup_spot AS listing_meetup_spot, l.status AS listing_status, l.deleted_at AS listing_deleted_at,
-               l.removal_reason AS listing_removal_reason
+    String fromWhereSql = """
         FROM (
           SELECT id, last_activity_at FROM conversations WHERE buyer_id = ?
           UNION ALL
@@ -223,15 +248,52 @@ public class ConversationDao {
         INNER JOIN users ub ON ub.id = c.buyer_id
         INNER JOIN users us ON us.id = c.seller_id
         INNER JOIN listings l ON l.id = c.listing_id
+        LEFT JOIN conversation_participant_state cps
+          ON cps.conversation_id = c.id AND cps.user_id = ?
+        WHERE 1=1
+        """ + scopeClause + searchClause;
+
+    String countSql = "SELECT COUNT(*) AS total " + fromWhereSql;
+
+    String listSql = """
+        SELECT c.id, c.listing_id, c.buyer_id, c.seller_id,
+               c.next_message_seq, c.last_message_id, c.last_message_seq,
+               c.last_message_sender_id, c.last_message_preview, c.last_message_at, c.last_activity_at,
+               c.last_mutation_rev, c.last_message_deleted,
+               c.buyer_last_read_seq, c.buyer_last_read_at, c.buyer_unread_count,
+               c.seller_last_read_seq, c.seller_last_read_at, c.seller_unread_count,
+               c.created_at, c.updated_at,
+               ub.name AS buyer_name, ub.department AS buyer_department, ub.account_status AS buyer_account_status,
+               us.name AS seller_name, us.department AS seller_department, us.account_status AS seller_account_status,
+               l.title AS listing_title, l.category_id AS listing_category_id, l.subcategory_id AS listing_subcategory_id,
+               l.item_condition AS listing_condition, l.price AS listing_price, l.original_price AS listing_original_price,
+               l.meetup_spot AS listing_meetup_spot, l.status AS listing_status, l.deleted_at AS listing_deleted_at,
+               l.removal_reason AS listing_removal_reason
+        """ + fromWhereSql + """
         ORDER BY uc.last_activity_at DESC, uc.id DESC
         LIMIT ? OFFSET ?
+        """;
+
+    String archivedStatsSql = """
+        SELECT COUNT(*) AS archived_count,
+               COALESCE(SUM(CASE WHEN c.buyer_id = ? THEN c.buyer_unread_count ELSE c.seller_unread_count END), 0) AS archived_unread
+        FROM conversation_participant_state cps
+        INNER JOIN conversations c ON c.id = cps.conversation_id
+        WHERE cps.user_id = ? AND cps.archived = 1
         """;
 
     try (Connection conn = dbManager.openConnection()) {
       long total = 0L;
       try (PreparedStatement countStmt = conn.prepareStatement(countSql)) {
-        countStmt.setLong(1, userId);
-        countStmt.setLong(2, userId);
+        int idx = 1;
+        countStmt.setLong(idx++, userId);
+        countStmt.setLong(idx++, userId);
+        countStmt.setLong(idx++, userId);
+        if (hasSearch) {
+          countStmt.setString(idx++, likePattern);
+          countStmt.setString(idx++, likePattern);
+          countStmt.setString(idx++, likePattern);
+        }
         try (ResultSet rs = countStmt.executeQuery()) {
           if (rs.next()) {
             total = rs.getLong("total");
@@ -239,12 +301,32 @@ public class ConversationDao {
         }
       }
 
+      long archivedCount = 0L;
+      long archivedUnreadCount = 0L;
+      try (PreparedStatement statStmt = conn.prepareStatement(archivedStatsSql)) {
+        statStmt.setLong(1, userId);
+        statStmt.setLong(2, userId);
+        try (ResultSet rs = statStmt.executeQuery()) {
+          if (rs.next()) {
+            archivedCount = rs.getLong("archived_count");
+            archivedUnreadCount = rs.getLong("archived_unread");
+          }
+        }
+      }
+
       List<ConversationRecord> raw = new ArrayList<>();
       try (PreparedStatement stmt = conn.prepareStatement(listSql)) {
-        stmt.setLong(1, userId);
-        stmt.setLong(2, userId);
-        stmt.setInt(3, safeSize);
-        stmt.setInt(4, offset);
+        int idx = 1;
+        stmt.setLong(idx++, userId);
+        stmt.setLong(idx++, userId);
+        stmt.setLong(idx++, userId);
+        if (hasSearch) {
+          stmt.setString(idx++, likePattern);
+          stmt.setString(idx++, likePattern);
+          stmt.setString(idx++, likePattern);
+        }
+        stmt.setInt(idx++, safeSize);
+        stmt.setInt(idx, offset);
         try (ResultSet rs = stmt.executeQuery()) {
           while (rs.next()) {
             raw.add(mapConversationRow(rs));
@@ -252,9 +334,9 @@ public class ConversationDao {
         }
       }
 
-      List<ConversationRecord> hydrated = hydratePrimaryPhotos(conn, raw);
+      List<ConversationRecord> hydrated = hydrateParticipantState(conn, userId, hydratePrimaryPhotos(conn, raw));
       int totalPages = total == 0 ? 0 : (int) ((total + safeSize - 1) / safeSize);
-      return new ConversationsPage(hydrated, total, safePage, safeSize, totalPages);
+      return new ConversationsPage(hydrated, total, safePage, safeSize, totalPages, archivedCount, archivedUnreadCount);
     }
   }
 
@@ -352,21 +434,141 @@ public class ConversationDao {
     }
   }
 
+  public ConversationRecord clearConversation(long conversationId, AuthUser actor) throws SQLException {
+    Objects.requireNonNull(actor, "Authenticated user is required");
+    try (Connection conn = dbManager.openConnection()) {
+      boolean prevAuto = conn.getAutoCommit();
+      int prevIsolation = enterReadCommittedTx(conn);
+      try {
+        requireActiveVerifiedUser(conn, actor.id());
+        ConversationRecord locked = findByIdForUpdate(conn, conversationId)
+            .filter(c -> c.isParticipant(actor.id()))
+            .orElseThrow(() -> new ApiException(
+                404, "Not Found", "CONVERSATION_NOT_FOUND", "Conversation not found."
+            ));
+
+        long clearSeq = locked.lastMessageSeq();
+        String upsertState = """
+            INSERT INTO conversation_participant_state (conversation_id, user_id, cleared_through_seq)
+            VALUES (?, ?, ?)
+            ON DUPLICATE KEY UPDATE
+              cleared_through_seq = GREATEST(cleared_through_seq, VALUES(cleared_through_seq))
+            """;
+        try (PreparedStatement stmt = conn.prepareStatement(upsertState)) {
+          stmt.setLong(1, conversationId);
+          stmt.setLong(2, actor.id());
+          stmt.setLong(3, clearSeq);
+          stmt.executeUpdate();
+        }
+
+        // Reset only unread count for requester without advancing last_read_seq (preserves honest read receipts)
+        boolean isBuyer = actor.id() == locked.buyerId();
+        String resetUnreadSql = isBuyer
+            ? "UPDATE conversations SET buyer_unread_count = 0 WHERE id = ?"
+            : "UPDATE conversations SET seller_unread_count = 0 WHERE id = ?";
+        try (PreparedStatement updStmt = conn.prepareStatement(resetUnreadSql)) {
+          updStmt.setLong(1, conversationId);
+          updStmt.executeUpdate();
+        }
+
+        ConversationRecord updated = findByIdWithConnection(conn, conversationId).orElseThrow();
+        ConversationRecord hydrated = hydrateParticipantState(conn, actor.id(), List.of(updated)).get(0);
+        conn.commit();
+        return hydrated;
+      } catch (SQLException | RuntimeException ex) {
+        safeRollback(conn, ex);
+        throw ex;
+      } finally {
+        restoreTx(conn, prevAuto, prevIsolation);
+      }
+    }
+  }
+
+  public ConversationRecord setArchived(long conversationId, AuthUser actor, boolean archived) throws SQLException {
+    Objects.requireNonNull(actor, "Authenticated user is required");
+    try (Connection conn = dbManager.openConnection()) {
+      boolean prevAuto = conn.getAutoCommit();
+      int prevIsolation = enterReadCommittedTx(conn);
+      try {
+        requireActiveVerifiedUser(conn, actor.id());
+        findByIdForUpdate(conn, conversationId)
+            .filter(c -> c.isParticipant(actor.id()))
+            .orElseThrow(() -> new ApiException(
+                404, "Not Found", "CONVERSATION_NOT_FOUND", "Conversation not found."
+            ));
+
+        String upsertState = """
+            INSERT INTO conversation_participant_state (conversation_id, user_id, archived, archived_at)
+            VALUES (?, ?, ?, ?)
+            ON DUPLICATE KEY UPDATE
+              archived = VALUES(archived),
+              archived_at = VALUES(archived_at)
+            """;
+        try (PreparedStatement stmt = conn.prepareStatement(upsertState)) {
+          stmt.setLong(1, conversationId);
+          stmt.setLong(2, actor.id());
+          stmt.setBoolean(3, archived);
+          if (archived) {
+            stmt.setTimestamp(4, Timestamp.from(Instant.now()));
+          } else {
+            stmt.setNull(4, java.sql.Types.TIMESTAMP);
+          }
+          stmt.executeUpdate();
+        }
+
+        ConversationRecord updated = findByIdWithConnection(conn, conversationId).orElseThrow();
+        ConversationRecord hydrated = hydrateParticipantState(conn, actor.id(), List.of(updated)).get(0);
+        conn.commit();
+        return hydrated;
+      } catch (SQLException | RuntimeException ex) {
+        safeRollback(conn, ex);
+        throw ex;
+      } finally {
+        restoreTx(conn, prevAuto, prevIsolation);
+      }
+    }
+  }
+
   static int countUnreadIncoming(Connection conn, long conversationId, long viewerUserId, long readSeq)
       throws SQLException {
+    long clearedSeq = loadClearedThroughSeq(conn, conversationId, viewerUserId);
+    long effectiveFloor = Math.max(readSeq, clearedSeq);
     String sql = """
         SELECT COUNT(*)
-        FROM messages
-        WHERE conversation_id = ?
-          AND sender_id <> ?
-          AND conversation_seq > ?
+        FROM messages m
+        WHERE m.conversation_id = ?
+          AND m.sender_id <> ?
+          AND m.conversation_seq > ?
+          AND NOT EXISTS (
+            SELECT 1 FROM hidden_messages hm
+            WHERE hm.conversation_id = m.conversation_id
+              AND hm.user_id = ?
+              AND hm.message_id = m.id
+          )
         """;
     try (PreparedStatement stmt = conn.prepareStatement(sql)) {
       stmt.setLong(1, conversationId);
       stmt.setLong(2, viewerUserId);
-      stmt.setLong(3, readSeq);
+      stmt.setLong(3, effectiveFloor);
+      stmt.setLong(4, viewerUserId);
       try (ResultSet rs = stmt.executeQuery()) {
         return rs.next() ? rs.getInt(1) : 0;
+      }
+    }
+  }
+
+  static long loadClearedThroughSeq(Connection conn, long conversationId, long userId) throws SQLException {
+    String sql = """
+        SELECT cleared_through_seq
+        FROM conversation_participant_state
+        WHERE conversation_id = ? AND user_id = ?
+        LIMIT 1
+        """;
+    try (PreparedStatement stmt = conn.prepareStatement(sql)) {
+      stmt.setLong(1, conversationId);
+      stmt.setLong(2, userId);
+      try (ResultSet rs = stmt.executeQuery()) {
+        return rs.next() ? rs.getLong("cleared_through_seq") : 0L;
       }
     }
   }
@@ -505,7 +707,75 @@ public class ConversationDao {
             row.listingTitle(), row.listingCategoryId(), row.listingSubcategoryId(),
             row.listingCondition(), row.listingPrice(), row.listingOriginalPrice(),
             row.listingMeetupSpot(), row.listingStatus(), row.listingDeletedAt(),
-            row.listingRemovalReason(), meta.photoId(), meta.hasThumb()
+            row.listingRemovalReason(), meta.photoId(), meta.hasThumb(),
+            row.lastMutationRev(), row.lastMessageDeleted(),
+            row.clearedThroughSeq(), row.archived(), row.archivedAt()
+        ));
+      }
+    }
+    return hydrated;
+  }
+
+  private record ParticipantStateMeta(long clearedThroughSeq, boolean archived, Instant archivedAt) {}
+
+  static List<ConversationRecord> hydrateParticipantState(
+      Connection conn,
+      long userId,
+      List<ConversationRecord> rows
+  ) throws SQLException {
+    if (rows.isEmpty()) {
+      return List.of();
+    }
+    List<Long> convIds = rows.stream().map(ConversationRecord::id).distinct().toList();
+    String placeholders = String.join(", ", Collections.nCopies(convIds.size(), "?"));
+    String sql = """
+        SELECT conversation_id, cleared_through_seq, archived, archived_at
+        FROM conversation_participant_state
+        WHERE user_id = ? AND conversation_id IN (%s)
+        """.formatted(placeholders);
+    Map<Long, ParticipantStateMeta> byConv = new LinkedHashMap<>();
+    try (PreparedStatement stmt = conn.prepareStatement(sql)) {
+      stmt.setLong(1, userId);
+      for (int i = 0; i < convIds.size(); i++) {
+        stmt.setLong(i + 2, convIds.get(i));
+      }
+      try (ResultSet rs = stmt.executeQuery()) {
+        while (rs.next()) {
+          byConv.put(
+              rs.getLong("conversation_id"),
+              new ParticipantStateMeta(
+                  rs.getLong("cleared_through_seq"),
+                  rs.getBoolean("archived"),
+                  toInstant(rs.getTimestamp("archived_at"))
+              )
+          );
+        }
+      }
+    }
+    if (byConv.isEmpty()) {
+      return rows;
+    }
+    List<ConversationRecord> hydrated = new ArrayList<>(rows.size());
+    for (ConversationRecord row : rows) {
+      ParticipantStateMeta st = byConv.get(row.id());
+      if (st == null) {
+        hydrated.add(row);
+      } else {
+        hydrated.add(new ConversationRecord(
+            row.id(), row.listingId(), row.buyerId(), row.sellerId(),
+            row.nextMessageSeq(), row.lastMessageId(), row.lastMessageSeq(),
+            row.lastMessageSenderId(), row.lastMessagePreview(), row.lastMessageAt(), row.lastActivityAt(),
+            row.buyerLastReadSeq(), row.buyerLastReadAt(), row.buyerUnreadCount(),
+            row.sellerLastReadSeq(), row.sellerLastReadAt(), row.sellerUnreadCount(),
+            row.createdAt(), row.updatedAt(),
+            row.buyerName(), row.buyerDepartment(), row.buyerAccountStatus(),
+            row.sellerName(), row.sellerDepartment(), row.sellerAccountStatus(),
+            row.listingTitle(), row.listingCategoryId(), row.listingSubcategoryId(),
+            row.listingCondition(), row.listingPrice(), row.listingOriginalPrice(),
+            row.listingMeetupSpot(), row.listingStatus(), row.listingDeletedAt(),
+            row.listingRemovalReason(), row.listingPrimaryPhotoId(), row.listingPrimaryHasThumb(),
+            row.lastMutationRev(), row.lastMessageDeleted(),
+            st.clearedThroughSeq(), st.archived(), st.archivedAt()
         ));
       }
     }
@@ -555,7 +825,12 @@ public class ConversationDao {
         toInstant(rs.getTimestamp("listing_deleted_at")),
         rs.getString("listing_removal_reason"),
         null,
-        false
+        false,
+        rs.getLong("last_mutation_rev"),
+        rs.getBoolean("last_message_deleted"),
+        0L,
+        false,
+        null
     );
   }
 

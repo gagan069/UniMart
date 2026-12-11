@@ -108,6 +108,36 @@ public final class MessagingValidator {
     );
   }
 
+  public static String validateDeleteScope(String rawScope) {
+    if (rawScope == null || rawScope.isBlank()) {
+      throw ApiException.badRequest("INVALID_DELETE_SCOPE", "scope must be 'me' or 'everyone'.");
+    }
+    String norm = rawScope.trim().toLowerCase(Locale.ROOT);
+    if ("me".equals(norm) || "everyone".equals(norm)) {
+      return norm;
+    }
+    throw ApiException.badRequest("INVALID_DELETE_SCOPE", "scope must be 'me' or 'everyone'.");
+  }
+
+  public static String validateInboxScope(String rawScope) {
+    if (rawScope == null || rawScope.isBlank()) {
+      return "active";
+    }
+    String norm = rawScope.trim().toLowerCase(Locale.ROOT);
+    if ("active".equals(norm) || "archived".equals(norm) || "all".equals(norm)) {
+      return norm;
+    }
+    throw ApiException.badRequest("INVALID_INBOX_SCOPE", "scope must be 'active', 'archived', or 'all'.");
+  }
+
+  public static String normalizeSearchQuery(String rawQ) {
+    if (rawQ == null) {
+      return "";
+    }
+    String trimmed = rawQ.trim();
+    return trimmed.length() > 80 ? trimmed.substring(0, 80) : trimmed;
+  }
+
   public static String buildPreview(String validatedBody) {
     if (validatedBody == null || validatedBody.isEmpty()) {
       return "";

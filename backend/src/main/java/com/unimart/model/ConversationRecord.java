@@ -48,8 +48,66 @@ public record ConversationRecord(
     Instant listingDeletedAt,
     String listingRemovalReason,
     Long listingPrimaryPhotoId,
-    boolean listingPrimaryHasThumb
+    boolean listingPrimaryHasThumb,
+    long lastMutationRev,
+    boolean lastMessageDeleted,
+    long clearedThroughSeq,
+    boolean archived,
+    Instant archivedAt
 ) {
+  public ConversationRecord(
+      long id,
+      long listingId,
+      long buyerId,
+      long sellerId,
+      long nextMessageSeq,
+      Long lastMessageId,
+      long lastMessageSeq,
+      Long lastMessageSenderId,
+      String lastMessagePreview,
+      Instant lastMessageAt,
+      Instant lastActivityAt,
+      long buyerLastReadSeq,
+      Instant buyerLastReadAt,
+      int buyerUnreadCount,
+      long sellerLastReadSeq,
+      Instant sellerLastReadAt,
+      int sellerUnreadCount,
+      Instant createdAt,
+      Instant updatedAt,
+      String buyerName,
+      String buyerDepartment,
+      String buyerAccountStatus,
+      String sellerName,
+      String sellerDepartment,
+      String sellerAccountStatus,
+      String listingTitle,
+      String listingCategoryId,
+      String listingSubcategoryId,
+      String listingCondition,
+      BigDecimal listingPrice,
+      BigDecimal listingOriginalPrice,
+      String listingMeetupSpot,
+      String listingStatus,
+      Instant listingDeletedAt,
+      String listingRemovalReason,
+      Long listingPrimaryPhotoId,
+      boolean listingPrimaryHasThumb
+  ) {
+    this(
+        id, listingId, buyerId, sellerId, nextMessageSeq, lastMessageId, lastMessageSeq,
+        lastMessageSenderId, lastMessagePreview, lastMessageAt, lastActivityAt,
+        buyerLastReadSeq, buyerLastReadAt, buyerUnreadCount,
+        sellerLastReadSeq, sellerLastReadAt, sellerUnreadCount,
+        createdAt, updatedAt,
+        buyerName, buyerDepartment, buyerAccountStatus,
+        sellerName, sellerDepartment, sellerAccountStatus,
+        listingTitle, listingCategoryId, listingSubcategoryId, listingCondition,
+        listingPrice, listingOriginalPrice, listingMeetupSpot, listingStatus,
+        listingDeletedAt, listingRemovalReason, listingPrimaryPhotoId, listingPrimaryHasThumb,
+        0L, false, 0L, false, null
+    );
+  }
   public boolean isParticipant(long userId) {
     return buyerId == userId || sellerId == userId;
   }
@@ -119,14 +177,20 @@ public record ConversationRecord(
 
     Map<String, Object> listing = buildSafeListingCompanion(viewerIsBuyer, sendAllowed);
 
+    boolean isClearedAll = clearedThroughSeq >= lastMessageSeq && lastMessageSeq > 0;
+    String effectivePreview = isClearedAll
+        ? ""
+        : (lastMessageDeleted ? "This message was deleted." : lastMessagePreview);
+
     Map<String, Object> lastMessage = null;
-    if (lastMessageId != null) {
+    if (lastMessageId != null && !isClearedAll) {
       lastMessage = new LinkedHashMap<>();
       lastMessage.put("id", lastMessageId);
       lastMessage.put("conversationSeq", lastMessageSeq);
       lastMessage.put("senderId", lastMessageSenderId);
       lastMessage.put("isMine", lastMessageSenderId != null && lastMessageSenderId == viewerUserId);
-      lastMessage.put("preview", lastMessagePreview);
+      lastMessage.put("preview", effectivePreview);
+      lastMessage.put("deletedForEveryone", lastMessageDeleted);
       lastMessage.put("createdAt", lastMessageAt == null ? null : lastMessageAt.toString());
     }
 
@@ -142,10 +206,15 @@ public record ConversationRecord(
     map.put("listing", listing);
     map.put("unreadCount", unreadCountFor(viewerUserId));
     map.put("lastMessageSeq", lastMessageSeq);
+    map.put("lastMutationRev", lastMutationRev);
+    map.put("lastMessageDeleted", lastMessageDeleted);
+    map.put("clearedThroughSeq", clearedThroughSeq);
+    map.put("archived", archived);
+    map.put("archivedAt", archived && archivedAt != null ? archivedAt.toString() : null);
     map.put("myLastReadSeq", myLastReadSeq(viewerUserId));
     map.put("otherParticipantLastReadSeq", otherParticipantLastReadSeq(viewerUserId));
     map.put("lastMessage", lastMessage);
-    map.put("lastMessagePreview", lastMessagePreview);
+    map.put("lastMessagePreview", effectivePreview);
     map.put("lastMessageAt", lastMessageAt == null ? null : lastMessageAt.toString());
     map.put("lastActivityAt", lastActivityAt == null ? null : lastActivityAt.toString());
     map.put("canSendMessages", sendAllowed);

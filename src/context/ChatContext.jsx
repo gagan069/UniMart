@@ -62,6 +62,13 @@ export function ChatProvider({ children }) {
     loadingMore: false,
     error: null
   });
+  const [inboxScope, setInboxScopeState] = useState('active');
+  const [inboxSearchQuery, setInboxSearchQueryState] = useState('');
+  const [inboxCounts, setInboxCounts] = useState({
+    archivedCount: 0,
+    archivedUnreadCount: 0,
+    searchTruncated: false
+  });
   const [messagesByConvId, setMessagesByConvId] = useState({});
   const [pendingByConvId, setPendingByConvId] = useState({});
   const [unreadSummary, setUnreadSummary] = useState({
@@ -98,6 +105,21 @@ export function ChatProvider({ children }) {
   const activeConversationIdRef = useRef(activeConversationId);
   const isOpenRef = useRef(isOpen);
   const isMinimizedRef = useRef(isMinimized);
+  const inboxScopeRef = useRef(inboxScope);
+  const inboxSearchQueryRef = useRef(inboxSearchQuery);
+  const searchTimerRef = useRef(null);
+  useEffect(() => {
+    inboxScopeRef.current = inboxScope;
+    inboxSearchQueryRef.current = inboxSearchQuery;
+  }, [inboxScope, inboxSearchQuery]);
+  useEffect(() => {
+    return () => {
+      if (searchTimerRef.current) {
+        clearTimeout(searchTimerRef.current);
+        searchTimerRef.current = null;
+      }
+    };
+  }, []);
   const messagesByConvIdRef = useRef(messagesByConvId);
   const pendingByConvIdRef = useRef(pendingByConvId);
   const conversationsRef = useRef(backendConversations);
@@ -175,6 +197,9 @@ export function ChatProvider({ children }) {
       loadingMore: false,
       error: null
     });
+    setInboxScopeState('active');
+    setInboxSearchQueryState('');
+    setInboxCounts({ archivedCount: 0, archivedUnreadCount: 0, searchTruncated: false });
     setChatStatus({
       offline: typeof navigator !== 'undefined' ? navigator.onLine === false : false,
       degraded: false,
@@ -196,6 +221,10 @@ export function ChatProvider({ children }) {
     if (pollTimerRef.current) {
       clearTimeout(pollTimerRef.current);
       pollTimerRef.current = null;
+    }
+    if (searchTimerRef.current) {
+      clearTimeout(searchTimerRef.current);
+      searchTimerRef.current = null;
     }
     if (pollAbortRef.current) {
       pollAbortRef.current.abort();
@@ -332,11 +361,22 @@ export function ChatProvider({ children }) {
   );
 
   const loadInboxPage = useCallback(
-    async (page = 1, { append = false, silent = false, signal } = {}) => {
+    async (
+      page = 1,
+      {
+        append = false,
+        silent = false,
+        signal,
+        scope = inboxScopeRef.current,
+        q = inboxSearchQueryRef.current
+      } = {}
+    ) => {
       if (IS_DEMO_MODE || !activeAcctKeyRef.current) return null;
       const epoch = accountEpochRef.current;
       const expectedKey = activeAcctKeyRef.current;
       const viewerId = userRef.current?.id;
+      const safeScope = scope === 'archived' ? 'archived' : scope === 'all' ? 'all' : 'active';
+      const safeQ = typeof q === 'string' ? q.trim() : '';
 
       if (!silent) {
         setInboxPagination((prev) => ({
@@ -348,7 +388,13 @@ export function ChatProvider({ children }) {
       }
 
       try {
-        const res = await chatApi.getConversations({ page, pageSize: 20, signal });
+        const res = await chatApi.getConversations({
+          page,
+          pageSize: 20,
+          scope: safeScope,
+          q: safeQ,
+          signal
+        });
         if (!isCurrentScope(epoch, expectedKey)) return null;
 
         const mappedItems = (Array.isArray(res?.items) ? res.items : [])
@@ -356,9 +402,18 @@ export function ChatProvider({ children }) {
           .filter(Boolean);
 
         setBackendConversations((prev) => {
+          if (!append && page === 1) {
+            return sortConversationsDeterministic(mappedItems);
+          }
           const byId = new Map(prev.map((c) => [c.id, c]));
           mappedItems.forEach((m) => byId.set(m.id, { ...byId.get(m.id), ...m }));
           return sortConversationsDeterministic(Array.from(byId.values()));
+        });
+
+        setInboxCounts({
+          archivedCount: Number(res?.archivedCount ?? 0),
+          archivedUnreadCount: Number(res?.archivedUnreadCount ?? 0),
+          searchTruncated: Boolean(res?.searchTruncated)
         });
 
         const pg = res?.pagination || {};
@@ -1367,11 +1422,12 @@ export function ChatProvider({ children }) {
   }, [loadInitialHistory]);
 
   const sendMessage = useCallback(
-    async (text) => {
+    async (text, options = {}) => {
       const targetConvId = activeConversation?.id;
       const rawText = typeof text === 'string' ? text : '';
       const trimmedText = rawText.trim();
       if (!targetConvId || !trimmedText) return null;
+      const replyTarget = options?.replyTo && options.replyTo.messageId ? options.replyTo : null;
 
       if (IS_DEMO_MODE) {
         const bounded = trimmedText.slice(0, MAX_CHAT_MESSAGE_LENGTH);
@@ -1392,13 +1448,21 @@ export function ChatProvider({ children }) {
           date: dateStr,
           type: 'text',
           text: bounded,
-          readReceipt: 'Sent'
+          readReceipt: 'Sent',
+          replyTo: replyTarget
+            ? {
+                messageId: toIdStr(replyTarget.messageId),
+                senderName: replyTarget.senderName || 'Student',
+                status: 'available',
+                preview: String(replyTarget.body || '').slice(0, 120)
+              }
+            : null
         };
 
         setDemoConversations((prev) =>
           prev.map((c) =>
             c.id === targetConvId
-              ? { ...c, lastUpdated: Date.now(), messages: [...c.messages, userMsg] }
+              ? { ...c, archived: false, lastUpdated: Date.now(), messages: [...c.messages, userMsg] }
               : c
           )
         );
@@ -1440,6 +1504,14 @@ export function ChatProvider({ children }) {
         isMine: true,
         body: rawText,
         text: rawText,
+        replyTo: replyTarget
+          ? {
+              messageId: toIdStr(replyTarget.messageId),
+              senderName: replyTarget.senderName || 'Student',
+              status: 'available',
+              preview: String(replyTarget.body || '').slice(0, 120)
+            }
+          : null,
         createdAt: nowIso,
         timestamp: formatServerTime(nowIso),
         date: formatServerDateDivider(nowIso),
@@ -1469,7 +1541,8 @@ export function ChatProvider({ children }) {
         const res = await chatApi.sendMessage({
           conversationId: cid,
           body: rawText,
-          clientMessageId
+          clientMessageId,
+          replyToMessageId: replyTarget?.messageId || null
         });
         if (!isCurrentScope(epoch, expectedKey)) return null;
 
@@ -1559,7 +1632,8 @@ export function ChatProvider({ children }) {
         const res = await chatApi.sendMessage({
           conversationId: cid,
           body: target.body,
-          clientMessageId: target.clientMessageId
+          clientMessageId: target.clientMessageId,
+          replyToMessageId: target.replyTo?.messageId || null
         });
         if (!isCurrentScope(epoch, expectedKey)) return null;
 
@@ -1767,6 +1841,374 @@ export function ChatProvider({ children }) {
 
   const refreshInbox = useCallback(() => loadInboxPage(1), [loadInboxPage]);
 
+  const setInboxScope = useCallback(
+    (nextScope) => {
+      const normalized = nextScope === 'archived' ? 'archived' : 'active';
+      inboxScopeRef.current = normalized;
+      setInboxScopeState(normalized);
+      if (!IS_DEMO_MODE && activeAcctKeyRef.current) {
+        loadInboxPage(1, { scope: normalized, q: inboxSearchQueryRef.current }).catch(() => {});
+      }
+    },
+    [loadInboxPage]
+  );
+
+  const setInboxSearchQuery = useCallback(
+    (nextQuery) => {
+      const val = typeof nextQuery === 'string' ? nextQuery : '';
+      inboxSearchQueryRef.current = val;
+      setInboxSearchQueryState(val);
+      if (IS_DEMO_MODE || !activeAcctKeyRef.current) return;
+      if (searchTimerRef.current) {
+        clearTimeout(searchTimerRef.current);
+        searchTimerRef.current = null;
+      }
+      if (!val.trim()) {
+        loadInboxPage(1, { scope: inboxScopeRef.current, q: '' }).catch(() => {});
+        return;
+      }
+      searchTimerRef.current = setTimeout(() => {
+        searchTimerRef.current = null;
+        loadInboxPage(1, { scope: inboxScopeRef.current, q: val.trim() }).catch(() => {});
+      }, 220);
+    },
+    [loadInboxPage]
+  );
+
+  const editMessage = useCallback(
+    async (convId, msgId, newBody) => {
+      const targetConvId = toIdStr(convId || activeConversationIdRef.current);
+      const targetMsgId = toIdStr(msgId);
+      const rawText = typeof newBody === 'string' ? newBody : '';
+      const trimmed = rawText.trim();
+      if (!targetConvId || !targetMsgId || !trimmed) return null;
+      if (rawText.length > MAX_CHAT_MESSAGE_LENGTH) {
+        setChatStatus((prev) => ({
+          ...prev,
+          actionError: `Message cannot exceed ${MAX_CHAT_MESSAGE_LENGTH} characters.`
+        }));
+        return null;
+      }
+
+      if (IS_DEMO_MODE) {
+        const editedAt = new Date().toISOString();
+        setDemoConversations((prev) =>
+          prev.map((c) => {
+            if (toIdStr(c.id) !== targetConvId) return c;
+            return {
+              ...c,
+              messages: (c.messages || []).map((m) =>
+                toIdStr(m.id) === targetMsgId
+                  ? { ...m, text: trimmed, body: trimmed, isEdited: true, editedAt }
+                  : m
+              )
+            };
+          })
+        );
+        return { id: targetMsgId, body: trimmed, text: trimmed, isEdited: true, editedAt };
+      }
+
+      if (!activeAcctKeyRef.current || !userRef.current) return null;
+      const epoch = accountEpochRef.current;
+      const expectedKey = activeAcctKeyRef.current;
+      const viewerId = userRef.current.id;
+      const currentMsg = (messagesByConvIdRef.current[targetConvId]?.items || []).find(
+        (m) => toIdStr(m.id) === targetMsgId
+      );
+
+      try {
+        const res = await chatApi.editMessage({
+          conversationId: targetConvId,
+          messageId: targetMsgId,
+          body: rawText,
+          expectedMutationRev: currentMsg?.mutationRev ?? undefined
+        });
+        if (!isCurrentScope(epoch, expectedKey)) return null;
+        const mappedConv = res?.conversation ? mapBackendConversation(res.conversation, viewerId) : null;
+        const mappedMsg = res?.message
+          ? mapBackendMessage(res.message, viewerId, mappedConv?.otherParticipantLastReadSeq ?? 0)
+          : null;
+        if (mappedMsg) {
+          setMessagesByConvId((prev) => {
+            const existing = prev[targetConvId] || { items: [] };
+            return {
+              ...prev,
+              [targetConvId]: {
+                ...existing,
+                items: mergeBackendMessages(
+                  existing.items || [],
+                  [mappedMsg],
+                  mappedConv?.otherParticipantLastReadSeq ?? 0
+                )
+              }
+            };
+          });
+        }
+        if (mappedConv) upsertMappedConversation(mappedConv);
+        return mappedMsg;
+      } catch (err) {
+        if (!isCurrentScope(epoch, expectedKey)) return null;
+        setChatStatus((prev) => ({
+          ...prev,
+          actionError: buildErrorNotice(err, 'Failed to edit message.')
+        }));
+        handleApiErrorSideEffects(err, epoch, expectedKey, { silent: false });
+        return null;
+      }
+    },
+    [handleApiErrorSideEffects, isCurrentScope, setDemoConversations, upsertMappedConversation]
+  );
+
+  const deleteMessageForMe = useCallback(
+    async (convId, msgId) => {
+      const targetConvId = toIdStr(convId || activeConversationIdRef.current);
+      const targetMsgId = toIdStr(msgId);
+      if (!targetConvId || !targetMsgId) return false;
+
+      if (IS_DEMO_MODE) {
+        setDemoConversations((prev) =>
+          prev.map((c) =>
+            toIdStr(c.id) !== targetConvId
+              ? c
+              : { ...c, messages: (c.messages || []).filter((m) => toIdStr(m.id) !== targetMsgId) }
+          )
+        );
+        return true;
+      }
+
+      if (!activeAcctKeyRef.current || !userRef.current) return false;
+      const epoch = accountEpochRef.current;
+      const expectedKey = activeAcctKeyRef.current;
+      const viewerId = userRef.current.id;
+
+      try {
+        const res = await chatApi.deleteMessage({
+          conversationId: targetConvId,
+          messageId: targetMsgId,
+          scope: 'me'
+        });
+        if (!isCurrentScope(epoch, expectedKey)) return false;
+        setMessagesByConvId((prev) => {
+          const existing = prev[targetConvId];
+          if (!existing) return prev;
+          return {
+            ...prev,
+            [targetConvId]: {
+              ...existing,
+              items: (existing.items || []).filter((m) => toIdStr(m.id) !== targetMsgId)
+            }
+          };
+        });
+        if (res?.conversation) {
+          upsertMappedConversation(mapBackendConversation(res.conversation, viewerId));
+        }
+        if (res?.totalUnreadMessages !== undefined) {
+          setUnreadSummary({
+            totalUnreadMessages: Math.max(0, Number(res.totalUnreadMessages || 0)),
+            unreadConversationsCount: Math.max(0, Number(res.unreadConversationsCount || 0))
+          });
+        }
+        return true;
+      } catch (err) {
+        if (!isCurrentScope(epoch, expectedKey)) return false;
+        setChatStatus((prev) => ({
+          ...prev,
+          actionError: buildErrorNotice(err, 'Failed to delete message.')
+        }));
+        handleApiErrorSideEffects(err, epoch, expectedKey, { silent: false });
+        return false;
+      }
+    },
+    [handleApiErrorSideEffects, isCurrentScope, setDemoConversations, upsertMappedConversation]
+  );
+
+  const deleteMessageForEveryone = useCallback(
+    async (convId, msgId) => {
+      const targetConvId = toIdStr(convId || activeConversationIdRef.current);
+      const targetMsgId = toIdStr(msgId);
+      if (!targetConvId || !targetMsgId) return null;
+
+      if (IS_DEMO_MODE) {
+        const deletedAt = new Date().toISOString();
+        setDemoConversations((prev) =>
+          prev.map((c) => {
+            if (toIdStr(c.id) !== targetConvId) return c;
+            return {
+              ...c,
+              messages: (c.messages || []).map((m) =>
+                toIdStr(m.id) === targetMsgId
+                  ? { ...m, deletedForEveryone: true, deletedAt, text: '', body: '', reactions: [], myReactions: [], reactionCounts: {}, isEdited: false, replyTo: null }
+                  : m
+              )
+            };
+          })
+        );
+        return { id: targetMsgId, deletedForEveryone: true };
+      }
+
+      if (!activeAcctKeyRef.current || !userRef.current) return null;
+      const epoch = accountEpochRef.current;
+      const expectedKey = activeAcctKeyRef.current;
+      const viewerId = userRef.current.id;
+
+      try {
+        const res = await chatApi.deleteMessage({
+          conversationId: targetConvId,
+          messageId: targetMsgId,
+          scope: 'everyone'
+        });
+        if (!isCurrentScope(epoch, expectedKey)) return null;
+        const mappedConv = res?.conversation ? mapBackendConversation(res.conversation, viewerId) : null;
+        const mappedMsg = res?.message
+          ? mapBackendMessage(res.message, viewerId, mappedConv?.otherParticipantLastReadSeq ?? 0)
+          : null;
+        if (mappedMsg) {
+          setMessagesByConvId((prev) => {
+            const existing = prev[targetConvId] || { items: [] };
+            return {
+              ...prev,
+              [targetConvId]: {
+                ...existing,
+                items: mergeBackendMessages(
+                  existing.items || [],
+                  [mappedMsg],
+                  mappedConv?.otherParticipantLastReadSeq ?? 0
+                )
+              }
+            };
+          });
+        }
+        if (mappedConv) upsertMappedConversation(mappedConv);
+        return mappedMsg;
+      } catch (err) {
+        if (!isCurrentScope(epoch, expectedKey)) return null;
+        setChatStatus((prev) => ({
+          ...prev,
+          actionError: buildErrorNotice(err, 'Failed to delete message for everyone.')
+        }));
+        handleApiErrorSideEffects(err, epoch, expectedKey, { silent: false });
+        return null;
+      }
+    },
+    [handleApiErrorSideEffects, isCurrentScope, setDemoConversations, upsertMappedConversation]
+  );
+
+  const clearConversation = useCallback(
+    async (convId) => {
+      const targetConvId = toIdStr(convId || activeConversationIdRef.current);
+      if (!targetConvId) return false;
+
+      if (IS_DEMO_MODE) {
+        setDemoConversations((prev) =>
+          prev.map((c) =>
+            toIdStr(c.id) !== targetConvId
+              ? c
+              : { ...c, messages: [], clearedThroughSeq: Math.max(1, Number(c.clearedThroughSeq || 0) + 1) }
+          )
+        );
+        return true;
+      }
+
+      if (!activeAcctKeyRef.current || !userRef.current) return false;
+      const epoch = accountEpochRef.current;
+      const expectedKey = activeAcctKeyRef.current;
+      const viewerId = userRef.current.id;
+
+      try {
+        const res = await chatApi.clearConversation(targetConvId);
+        if (!isCurrentScope(epoch, expectedKey)) return false;
+        setMessagesByConvId((prev) => ({
+          ...prev,
+          [targetConvId]: {
+            ...(prev[targetConvId] || {}),
+            items: [],
+            hasMore: false,
+            nextCursor: null,
+            loading: false,
+            loadingMore: false,
+            error: null
+          }
+        }));
+        if (res?.conversation) {
+          upsertMappedConversation(mapBackendConversation(res.conversation, viewerId));
+        }
+        if (res?.totalUnreadMessages !== undefined) {
+          setUnreadSummary({
+            totalUnreadMessages: Math.max(0, Number(res.totalUnreadMessages || 0)),
+            unreadConversationsCount: Math.max(0, Number(res.unreadConversationsCount || 0))
+          });
+        }
+        return true;
+      } catch (err) {
+        if (!isCurrentScope(epoch, expectedKey)) return false;
+        setChatStatus((prev) => ({
+          ...prev,
+          actionError: buildErrorNotice(err, 'Failed to clear chat.')
+        }));
+        handleApiErrorSideEffects(err, epoch, expectedKey, { silent: false });
+        return false;
+      }
+    },
+    [handleApiErrorSideEffects, isCurrentScope, setDemoConversations, upsertMappedConversation]
+  );
+
+  const setConversationArchivedState = useCallback(
+    async (convId, archived) => {
+      const targetConvId = toIdStr(convId || activeConversationIdRef.current);
+      if (!targetConvId) return false;
+
+      if (IS_DEMO_MODE) {
+        setDemoConversations((prev) =>
+          prev.map((c) => (toIdStr(c.id) === targetConvId ? { ...c, archived: Boolean(archived) } : c))
+        );
+        return true;
+      }
+
+      if (!activeAcctKeyRef.current || !userRef.current) return false;
+      const epoch = accountEpochRef.current;
+      const expectedKey = activeAcctKeyRef.current;
+      const viewerId = userRef.current.id;
+
+      try {
+        const res = await chatApi.setConversationArchived(targetConvId, Boolean(archived));
+        if (!isCurrentScope(epoch, expectedKey)) return false;
+        if (res?.conversation) {
+          upsertMappedConversation(mapBackendConversation(res.conversation, viewerId));
+        }
+        loadInboxPage(1, { silent: true, scope: inboxScopeRef.current, q: inboxSearchQueryRef.current }).catch(() => {});
+        return true;
+      } catch (err) {
+        if (!isCurrentScope(epoch, expectedKey)) return false;
+        setChatStatus((prev) => ({
+          ...prev,
+          actionError: buildErrorNotice(err, archived ? 'Failed to archive chat.' : 'Failed to unarchive chat.')
+        }));
+        handleApiErrorSideEffects(err, epoch, expectedKey, { silent: false });
+        return false;
+      }
+    },
+    [handleApiErrorSideEffects, isCurrentScope, loadInboxPage, setDemoConversations, upsertMappedConversation]
+  );
+
+  const archiveConversation = useCallback(
+    (convId) => setConversationArchivedState(convId, true),
+    [setConversationArchivedState]
+  );
+  const unarchiveConversation = useCallback(
+    (convId) => setConversationArchivedState(convId, false),
+    [setConversationArchivedState]
+  );
+
+  const demoInboxCounts = useMemo(() => {
+    if (!IS_DEMO_MODE) return inboxCounts;
+    const archivedList = (chatStore.conversations || []).filter((c) => Boolean(c.archived));
+    return {
+      archivedCount: archivedList.length,
+      archivedUnreadCount: archivedList.reduce((acc, c) => acc + Math.max(0, Number(c.unreadCount || 0)), 0),
+      searchTruncated: false
+    };
+  }, [chatStore.conversations, inboxCounts]);
+
   const chatValue = useMemo(
     () => ({
       conversations,
@@ -1779,6 +2221,11 @@ export function ChatProvider({ children }) {
       composerDraft,
       setComposerDraft,
       inboxPagination,
+      inboxScope,
+      setInboxScope,
+      inboxSearchQuery,
+      setInboxSearchQuery,
+      inboxCounts: IS_DEMO_MODE ? demoInboxCounts : inboxCounts,
       chatStatus,
       openChatWithItem,
       openConversation,
@@ -1787,6 +2234,12 @@ export function ChatProvider({ children }) {
       toggleChat,
       toggleMinimize,
       sendMessage,
+      editMessage,
+      deleteMessageForMe,
+      deleteMessageForEveryone,
+      clearConversation,
+      archiveConversation,
+      unarchiveConversation,
       retryMessage,
       dismissFailedMessage,
       toggleReaction,
@@ -1808,6 +2261,12 @@ export function ChatProvider({ children }) {
       composerDraft,
       setComposerDraft,
       inboxPagination,
+      inboxScope,
+      setInboxScope,
+      inboxSearchQuery,
+      setInboxSearchQuery,
+      demoInboxCounts,
+      inboxCounts,
       chatStatus,
       openChatWithItem,
       openConversation,
@@ -1816,6 +2275,12 @@ export function ChatProvider({ children }) {
       toggleChat,
       toggleMinimize,
       sendMessage,
+      editMessage,
+      deleteMessageForMe,
+      deleteMessageForEveryone,
+      clearConversation,
+      archiveConversation,
+      unarchiveConversation,
       retryMessage,
       dismissFailedMessage,
       toggleReaction,

@@ -5,6 +5,8 @@ import com.unimart.dao.ConversationDao.ConversationsPage;
 import com.unimart.dao.ConversationDao.StartConversationOutcome;
 import com.unimart.dao.ConversationDao.UnreadSummary;
 import com.unimart.dao.MessageDao;
+import com.unimart.dao.MessageDao.DeleteMessageOutcome;
+import com.unimart.dao.MessageDao.EditMessageOutcome;
 import com.unimart.dao.MessageDao.MessagesPage;
 import com.unimart.dao.MessageDao.SendMessageOutcome;
 import com.unimart.dao.MessageDao.SendTransactionHook;
@@ -41,11 +43,23 @@ public class MessagingService {
   }
 
   public ConversationsPage listConversations(AuthUser actor, int page, int pageSize) {
+    return listConversations(actor, page, pageSize, "active", "");
+  }
+
+  public ConversationsPage listConversations(
+      AuthUser actor,
+      int page,
+      int pageSize,
+      String rawScope,
+      String rawQuery
+  ) {
     Objects.requireNonNull(actor, "Authenticated user is required");
     int safePage = Math.max(1, page);
     int safeSize = Math.min(Math.max(1, pageSize), MessagingValidator.MAX_CONVERSATIONS_PAGE_SIZE);
+    String scope = MessagingValidator.validateInboxScope(rawScope);
+    String searchQuery = MessagingValidator.normalizeSearchQuery(rawQuery);
     try {
-      return conversationDao.listConversationsForUser(actor.id(), safePage, safeSize);
+      return conversationDao.listConversationsForUser(actor.id(), safePage, safeSize, scope, searchQuery);
     } catch (SQLException ex) {
       System.err.println("[MESSAGING] List conversations failed: SQLState=" + ex.getSQLState());
       throw ApiException.serviceUnavailable("DATABASE_UNAVAILABLE", "Messaging service is temporarily unavailable.");
@@ -82,9 +96,20 @@ public class MessagingService {
       Long beforeSeq,
       Long afterSeq
   ) {
+    return listMessages(conversationId, actor, limit, beforeSeq, afterSeq, null);
+  }
+
+  public MessagesPage listMessages(
+      long conversationId,
+      AuthUser actor,
+      int limit,
+      Long beforeSeq,
+      Long afterSeq,
+      Long afterMutationRev
+  ) {
     Objects.requireNonNull(actor, "Authenticated user is required");
-    if (beforeSeq != null && afterSeq != null) {
-      throw ApiException.badRequest("INVALID_CURSOR", "Specify either beforeSeq or afterSeq, not both.");
+    if ((beforeSeq != null ? 1 : 0) + (afterSeq != null ? 1 : 0) + (afterMutationRev != null ? 1 : 0) > 1) {
+      throw ApiException.badRequest("INVALID_CURSOR", "Specify only one of beforeSeq, afterSeq, or afterMutationRev.");
     }
     if (beforeSeq != null && beforeSeq < 1) {
       throw ApiException.badRequest("INVALID_CURSOR", "beforeSeq must be at least 1.");
@@ -92,9 +117,12 @@ public class MessagingService {
     if (afterSeq != null && afterSeq < 0) {
       throw ApiException.badRequest("INVALID_CURSOR", "afterSeq must be 0 or greater.");
     }
+    if (afterMutationRev != null && afterMutationRev < 0) {
+      throw ApiException.badRequest("INVALID_CURSOR", "afterMutationRev must be 0 or greater.");
+    }
     int safeLimit = Math.min(Math.max(1, limit), MessagingValidator.MAX_MESSAGES_PAGE_SIZE);
     try {
-      return messageDao.listMessages(conversationId, actor.id(), safeLimit, beforeSeq, afterSeq);
+      return messageDao.listMessages(conversationId, actor.id(), safeLimit, beforeSeq, afterSeq, afterMutationRev);
     } catch (SQLException ex) {
       System.err.println("[MESSAGING] List messages failed: SQLState=" + ex.getSQLState());
       throw ApiException.serviceUnavailable("DATABASE_UNAVAILABLE", "Messaging service is temporarily unavailable.");
@@ -108,7 +136,7 @@ public class MessagingService {
       String rawBody,
       String rawType
   ) {
-    return sendMessage(conversationId, actor, rawClientMessageId, rawBody, rawType, null);
+    return sendMessage(conversationId, actor, rawClientMessageId, rawBody, rawType, null, null);
   }
 
   public SendMessageOutcome sendMessage(
@@ -119,16 +147,83 @@ public class MessagingService {
       String rawType,
       SendTransactionHook hook
   ) {
+    return sendMessage(conversationId, actor, rawClientMessageId, rawBody, rawType, null, hook);
+  }
+
+  public SendMessageOutcome sendMessage(
+      long conversationId,
+      AuthUser actor,
+      String rawClientMessageId,
+      String rawBody,
+      String rawType,
+      Long replyToMessageId,
+      SendTransactionHook hook
+  ) {
     Objects.requireNonNull(actor, "Authenticated user is required");
     MessagingValidator.validateMessageType(rawType);
     String clientMessageId = MessagingValidator.validateClientMessageId(rawClientMessageId);
     String validatedBody = MessagingValidator.validateMessageBody(rawBody);
 
     try {
-      return messageDao.sendMessage(conversationId, actor, clientMessageId, validatedBody, hook);
+      return messageDao.sendMessage(conversationId, actor, clientMessageId, validatedBody, replyToMessageId, hook);
     } catch (SQLException ex) {
       System.err.println("[MESSAGING] Send message failed: SQLState=" + ex.getSQLState());
       throw ApiException.serviceUnavailable("DATABASE_UNAVAILABLE", "Failed to persist message.");
+    }
+  }
+
+  public EditMessageOutcome editMessage(
+      long conversationId,
+      long messageId,
+      AuthUser actor,
+      String rawBody,
+      Long expectedMutationRev
+  ) {
+    Objects.requireNonNull(actor, "Authenticated user is required");
+    String validatedBody = MessagingValidator.validateMessageBody(rawBody);
+    try {
+      return messageDao.editMessage(conversationId, messageId, actor, validatedBody, expectedMutationRev);
+    } catch (SQLException ex) {
+      System.err.println("[MESSAGING] Edit message failed: SQLState=" + ex.getSQLState());
+      throw ApiException.serviceUnavailable("DATABASE_UNAVAILABLE", "Failed to edit message.");
+    }
+  }
+
+  public DeleteMessageOutcome deleteMessage(
+      long conversationId,
+      long messageId,
+      AuthUser actor,
+      String rawScope
+  ) {
+    Objects.requireNonNull(actor, "Authenticated user is required");
+    String scope = MessagingValidator.validateDeleteScope(rawScope);
+    try {
+      return "everyone".equals(scope)
+          ? messageDao.deleteMessageForEveryone(conversationId, messageId, actor)
+          : messageDao.deleteMessageForMe(conversationId, messageId, actor);
+    } catch (SQLException ex) {
+      System.err.println("[MESSAGING] Delete message failed: SQLState=" + ex.getSQLState());
+      throw ApiException.serviceUnavailable("DATABASE_UNAVAILABLE", "Failed to delete message.");
+    }
+  }
+
+  public ConversationRecord clearConversation(long conversationId, AuthUser actor) {
+    Objects.requireNonNull(actor, "Authenticated user is required");
+    try {
+      return conversationDao.clearConversation(conversationId, actor);
+    } catch (SQLException ex) {
+      System.err.println("[MESSAGING] Clear conversation failed: SQLState=" + ex.getSQLState());
+      throw ApiException.serviceUnavailable("DATABASE_UNAVAILABLE", "Failed to clear conversation.");
+    }
+  }
+
+  public ConversationRecord setArchived(long conversationId, AuthUser actor, boolean archived) {
+    Objects.requireNonNull(actor, "Authenticated user is required");
+    try {
+      return conversationDao.setArchived(conversationId, actor, archived);
+    } catch (SQLException ex) {
+      System.err.println("[MESSAGING] Archive conversation failed: SQLState=" + ex.getSQLState());
+      throw ApiException.serviceUnavailable("DATABASE_UNAVAILABLE", "Failed to update conversation archive state.");
     }
   }
 

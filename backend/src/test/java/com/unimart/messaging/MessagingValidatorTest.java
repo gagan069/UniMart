@@ -167,4 +167,21 @@ class MessagingValidatorTest {
       executor.shutdownNow();
     }
   }
+
+  @Test
+  void f1ValidatorsNormalizeScopesAndRejectInvalidInputs() {
+    assertEquals("me", MessagingValidator.validateDeleteScope("me"));
+    assertEquals("everyone", MessagingValidator.validateDeleteScope("EVERYONE"));
+    assertThrows(ApiException.class, () -> MessagingValidator.validateDeleteScope("all"));
+    assertThrows(ApiException.class, () -> MessagingValidator.validateDeleteScope(null));
+
+    assertEquals("active", MessagingValidator.validateInboxScope(null));
+    assertEquals("archived", MessagingValidator.validateInboxScope("archived"));
+    assertEquals("all", MessagingValidator.validateInboxScope("ALL"));
+    assertThrows(ApiException.class, () -> MessagingValidator.validateInboxScope("trash"));
+
+    assertEquals("", MessagingValidator.normalizeSearchQuery(null));
+    assertEquals("calculus", MessagingValidator.normalizeSearchQuery("  calculus  "));
+    assertEquals(80, MessagingValidator.normalizeSearchQuery("x".repeat(120)).length());
+  }
 }

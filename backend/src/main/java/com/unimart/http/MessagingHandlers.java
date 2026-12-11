@@ -8,6 +8,8 @@ import com.unimart.config.AuthSettings;
 import com.unimart.dao.ConversationDao.ConversationsPage;
 import com.unimart.dao.ConversationDao.StartConversationOutcome;
 import com.unimart.dao.ConversationDao.UnreadSummary;
+import com.unimart.dao.MessageDao.DeleteMessageOutcome;
+import com.unimart.dao.MessageDao.EditMessageOutcome;
 import com.unimart.dao.MessageDao.MessagesPage;
 import com.unimart.dao.MessageDao.SendMessageOutcome;
 import com.unimart.dao.MessageDao.ToggleReactionOutcome;
@@ -59,7 +61,11 @@ public class MessagingHandlers {
     router.register("GET", "/api/conversations/{id}", this::handleGetConversation);
     router.register("GET", "/api/conversations/{id}/messages", this::handleListMessages);
     router.register("POST", "/api/conversations/{id}/messages", this::handleSendMessage);
+    router.register("PATCH", "/api/conversations/{id}/messages/{messageId}", this::handleEditMessage);
+    router.register("DELETE", "/api/conversations/{id}/messages/{messageId}", this::handleDeleteMessage);
     router.register("POST", "/api/conversations/{id}/read", this::handleMarkAsRead);
+    router.register("POST", "/api/conversations/{id}/clear", this::handleClearConversation);
+    router.register("PATCH", "/api/conversations/{id}/archive", this::handleSetArchived);
     router.register("POST", "/api/conversations/{id}/messages/{messageId}/reactions", this::handleToggleReaction);
   }
 
@@ -81,10 +87,21 @@ public class MessagingHandlers {
     String clientMessageId;
     String client_message_id;
     String type;
+    Object replyToMessageId;
+    Object reply_to_message_id;
     Object senderId;
     Object sender_id;
     Object conversationId;
     Object conversation_id;
+  }
+
+  private static final class EditMessageBody {
+    String body;
+    Object expectedMutationRev;
+  }
+
+  private static final class ArchiveBody {
+    Boolean archived;
   }
 
   private static final class MarkReadBody {
@@ -127,7 +144,9 @@ public class MessagingHandlers {
         MessagingValidator.MAX_CONVERSATIONS_PAGE_SIZE
     );
 
-    ConversationsPage result = messagingService.listConversations(session.user(), page, pageSize);
+    String scope = query.get("scope");
+    String q = query.get("q");
+    ConversationsPage result = messagingService.listConversations(session.user(), page, pageSize, scope, q);
     long viewerId = session.user().id();
 
     Map<String, Object> pagination = new LinkedHashMap<>();
@@ -139,6 +158,9 @@ public class MessagingHandlers {
     Map<String, Object> body = new LinkedHashMap<>();
     body.put("items", result.items().stream().map(c -> c.toResponseMap(viewerId)).toList());
     body.put("pagination", pagination);
+    body.put("archivedCount", result.archivedCount());
+    body.put("archivedUnreadCount", result.archivedUnreadCount());
+    body.put("searchTruncated", false);
     JsonUtil.sendJson(exchange, 200, body);
   }
 
@@ -203,8 +225,11 @@ public class MessagingHandlers {
     );
     Long beforeSeq = parseOptionalLongQuery(query.get("beforeSeq"), 1L, "beforeSeq");
     Long afterSeq = parseOptionalLongQuery(query.get("afterSeq"), 0L, "afterSeq");
+    Long afterMutationRev = parseOptionalLongQuery(query.get("afterMutationRev"), 0L, "afterMutationRev");
 
-    MessagesPage page = messagingService.listMessages(conversationId, session.user(), limit, beforeSeq, afterSeq);
+    MessagesPage page = messagingService.listMessages(
+        conversationId, session.user(), limit, beforeSeq, afterSeq, afterMutationRev
+    );
     long viewerId = session.user().id();
     long otherLastReadSeq = page.conversation().otherParticipantLastReadSeq(viewerId);
 
@@ -214,6 +239,9 @@ public class MessagingHandlers {
     body.put("hasMore", page.hasMore());
     body.put("nextCursor", page.nextCursor());
     body.put("latestSeq", page.latestSeq());
+    body.put("latestMutationRev", page.latestMutationRev());
+    body.put("clearedThroughSeq", page.clearedThroughSeq());
+    body.put("hiddenMessageIds", page.hiddenMessageIds());
     body.put("myLastReadSeq", page.conversation().myLastReadSeq(viewerId));
     body.put("otherParticipantLastReadSeq", otherLastReadSeq);
     JsonUtil.sendJson(exchange, 200, body);
@@ -242,12 +270,21 @@ public class MessagingHandlers {
     }
 
     String clientMessageId = req.clientMessageId != null ? req.clientMessageId : req.client_message_id;
+    Object rawReplyId = req.replyToMessageId != null ? req.replyToMessageId : req.reply_to_message_id;
+    Long replyToMessageId = parseOptionalNonNegativeJsonLong(
+        rawReplyId, "INVALID_REPLY_TARGET", "replyToMessageId must be a valid message ID."
+    );
+    if (replyToMessageId != null && replyToMessageId < 1L) {
+      throw ApiException.badRequest("INVALID_REPLY_TARGET", "replyToMessageId must be a positive integer.");
+    }
     SendMessageOutcome outcome = messagingService.sendMessage(
         conversationId,
         session.user(),
         clientMessageId,
         req.body,
-        req.type
+        req.type,
+        replyToMessageId,
+        null
     );
 
     long viewerId = session.user().id();
@@ -322,6 +359,116 @@ public class MessagingHandlers {
 
     Map<String, Object> body = new LinkedHashMap<>();
     body.put("message", outcome.message().toResponseMap(viewerId, otherLastReadSeq));
+    JsonUtil.sendJson(exchange, 200, body);
+  }
+
+  private void handleEditMessage(HttpExchange exchange) throws IOException {
+    JsonUtil.applyNoStoreHeaders(exchange);
+    CsrfGuard.verifyJsonMutation(exchange, authSettings);
+    AuthSession session = authGuard.requireVerified(exchange);
+    enforceRateLimit("msg:edit:" + session.user().id(), REACTION_LIMIT,
+        "Too many edit requests. Please wait a moment and try again.");
+
+    Map<String, String> params = ApiRouter.pathParams(exchange);
+    long conversationId = ListingValidator.parsePositiveId(
+        params.get("id"), "INVALID_CONVERSATION_ID", "Conversation ID must be a positive integer."
+    );
+    long messageId = ListingValidator.parsePositiveId(
+        params.get("messageId"), "INVALID_MESSAGE_ID", "Message ID must be a positive integer."
+    );
+
+    EditMessageBody req = JsonUtil.readJsonObject(exchange, EditMessageBody.class);
+    Long expectedMutationRev = parseOptionalNonNegativeJsonLong(
+        req.expectedMutationRev, "INVALID_VERSION", "expectedMutationRev must be a non-negative integer."
+    );
+    EditMessageOutcome outcome = messagingService.editMessage(
+        conversationId, messageId, session.user(), req.body, expectedMutationRev
+    );
+
+    long viewerId = session.user().id();
+    long otherLastReadSeq = outcome.conversation().otherParticipantLastReadSeq(viewerId);
+    Map<String, Object> body = new LinkedHashMap<>();
+    body.put("message", outcome.message().toResponseMap(viewerId, otherLastReadSeq));
+    body.put("conversation", outcome.conversation().toResponseMap(viewerId));
+    body.put("latestMutationRev", outcome.latestMutationRev());
+    JsonUtil.sendJson(exchange, 200, body);
+  }
+
+  private void handleDeleteMessage(HttpExchange exchange) throws IOException {
+    JsonUtil.applyNoStoreHeaders(exchange);
+    CsrfGuard.verifyJsonMutation(exchange, authSettings);
+    AuthSession session = authGuard.requireVerified(exchange);
+    enforceRateLimit("msg:delete:" + session.user().id(), REACTION_LIMIT,
+        "Too many delete requests. Please wait a moment and try again.");
+
+    Map<String, String> params = ApiRouter.pathParams(exchange);
+    long conversationId = ListingValidator.parsePositiveId(
+        params.get("id"), "INVALID_CONVERSATION_ID", "Conversation ID must be a positive integer."
+    );
+    long messageId = ListingValidator.parsePositiveId(
+        params.get("messageId"), "INVALID_MESSAGE_ID", "Message ID must be a positive integer."
+    );
+    Map<String, String> query = ListingHandlers.parseQueryParams(exchange.getRequestURI().getRawQuery());
+    DeleteMessageOutcome outcome = messagingService.deleteMessage(
+        conversationId, messageId, session.user(), query.get("scope")
+    );
+
+    long viewerId = session.user().id();
+    long otherLastReadSeq = outcome.conversation().otherParticipantLastReadSeq(viewerId);
+    UnreadSummary summary = messagingService.getUnreadSummary(session.user());
+
+    Map<String, Object> body = new LinkedHashMap<>();
+    body.put("scope", outcome.scope());
+    body.put("deletedMessageId", outcome.deletedMessageId());
+    body.put("alreadyHidden", outcome.alreadyHidden());
+    if (outcome.message() != null) {
+      body.put("message", outcome.message().toResponseMap(viewerId, otherLastReadSeq));
+    }
+    body.put("conversation", outcome.conversation().toResponseMap(viewerId));
+    body.put("latestMutationRev", outcome.latestMutationRev());
+    body.put("totalUnreadMessages", summary.totalUnreadMessages());
+    body.put("unreadConversationsCount", summary.unreadConversationsCount());
+    JsonUtil.sendJson(exchange, 200, body);
+  }
+
+  private void handleClearConversation(HttpExchange exchange) throws IOException {
+    JsonUtil.applyNoStoreHeaders(exchange);
+    CsrfGuard.verifyJsonMutation(exchange, authSettings);
+    AuthSession session = authGuard.requireVerified(exchange);
+    long conversationId = ListingValidator.parsePositiveId(
+        ApiRouter.pathParams(exchange).get("id"),
+        "INVALID_CONVERSATION_ID",
+        "Conversation ID must be a positive integer."
+    );
+
+    ConversationRecord updated = messagingService.clearConversation(conversationId, session.user());
+    UnreadSummary summary = messagingService.getUnreadSummary(session.user());
+    Map<String, Object> body = new LinkedHashMap<>();
+    body.put("clearedThroughSeq", updated.clearedThroughSeq());
+    body.put("conversation", updated.toResponseMap(session.user().id()));
+    body.put("totalUnreadMessages", summary.totalUnreadMessages());
+    body.put("unreadConversationsCount", summary.unreadConversationsCount());
+    JsonUtil.sendJson(exchange, 200, body);
+  }
+
+  private void handleSetArchived(HttpExchange exchange) throws IOException {
+    JsonUtil.applyNoStoreHeaders(exchange);
+    CsrfGuard.verifyJsonMutation(exchange, authSettings);
+    AuthSession session = authGuard.requireVerified(exchange);
+    long conversationId = ListingValidator.parsePositiveId(
+        ApiRouter.pathParams(exchange).get("id"),
+        "INVALID_CONVERSATION_ID",
+        "Conversation ID must be a positive integer."
+    );
+
+    ArchiveBody req = JsonUtil.readJsonObject(exchange, ArchiveBody.class, 1024);
+    if (req.archived == null) {
+      throw ApiException.badRequest("INVALID_ARCHIVE_FLAG", "archived boolean is required.");
+    }
+    ConversationRecord updated = messagingService.setArchived(conversationId, session.user(), req.archived);
+    Map<String, Object> body = new LinkedHashMap<>();
+    body.put("archived", updated.archived());
+    body.put("conversation", updated.toResponseMap(session.user().id()));
     JsonUtil.sendJson(exchange, 200, body);
   }
 
