@@ -43,6 +43,31 @@ export function validateMessageId(rawId) {
   return validateCloudId(rawId, 'INVALID_MESSAGE_ID', 'Message ID');
 }
 
+export function validateOptionalReplyToMessageId(rawId) {
+  if (rawId === undefined || rawId === null || String(rawId).trim() === '') {
+    return null;
+  }
+  return validateCloudId(rawId, 'INVALID_REPLY_TARGET', 'Referenced message ID');
+}
+
+export function validateDeleteScope(rawScope, fallback = 'me') {
+  if (rawScope === undefined || rawScope === null || String(rawScope).trim() === '') {
+    return fallback;
+  }
+  const normalized = String(rawScope).trim().toLowerCase();
+  if (normalized === 'me' || normalized === 'everyone') {
+    return normalized;
+  }
+  throw ApiError.badRequest('INVALID_DELETE_SCOPE', "Delete scope must be 'me' or 'everyone'.");
+}
+
+export function validateArchiveFlag(rawArchived) {
+  if (typeof rawArchived !== 'boolean') {
+    throw ApiError.badRequest('INVALID_ARCHIVE_FLAG', "Field 'archived' must be a boolean.");
+  }
+  return rawArchived;
+}
+
 export function rejectParticipantInjection(body) {
   if (!body || typeof body !== 'object') return;
   for (const key of PARTICIPANT_INJECTION_KEYS) {
@@ -212,17 +237,22 @@ export function aggregateReactions(reactionsByUser, viewerUid) {
   };
 }
 
-export function toMessageDto(msgDoc, viewerUid, otherParticipantLastReadSeq = 0) {
+export function toMessageDto(
+  msgDoc,
+  viewerUid,
+  otherParticipantLastReadSeq = 0,
+  { replyPreview = null } = {}
+) {
   const viewerIdStr = viewerUid ? String(viewerUid) : '';
   const senderIdStr = String(msgDoc.senderId || '');
   const isMine = viewerIdStr !== '' && senderIdStr === viewerIdStr;
   const conversationSeq = Number(msgDoc.conversationSeq || 0);
   const isReadByRecipient = isMine && conversationSeq <= Number(otherParticipantLastReadSeq || 0);
   const readReceipt = isMine ? (isReadByRecipient ? 'Read' : 'Sent') : null;
-  const { reactions, myReactions, reactionCounts } = aggregateReactions(
-    msgDoc.reactionsByUser,
-    viewerIdStr
-  );
+  const isDeletedForEveryone = Boolean(msgDoc.deletedForEveryone);
+  const { reactions, myReactions, reactionCounts } = isDeletedForEveryone
+    ? { reactions: [], myReactions: [], reactionCounts: {} }
+    : aggregateReactions(msgDoc.reactionsByUser, viewerIdStr);
 
   return {
     id: String(msgDoc.id),
@@ -234,9 +264,16 @@ export function toMessageDto(msgDoc, viewerUid, otherParticipantLastReadSeq = 0)
     isMine,
     conversationSeq,
     reactionRev: Number(msgDoc.reactionRev || 0),
+    mutationRev: Number(msgDoc.mutationRev ?? msgDoc.reactionRev ?? 0),
     clientMessageId: msgDoc.clientMessageId || null,
     type: msgDoc.messageType || 'text',
-    body: typeof msgDoc.body === 'string' ? msgDoc.body : '',
+    body: isDeletedForEveryone ? '' : typeof msgDoc.body === 'string' ? msgDoc.body : '',
+    deletedForEveryone: isDeletedForEveryone,
+    deletedAt: isDeletedForEveryone ? msgDoc.deletedAt || null : null,
+    editedAt: isDeletedForEveryone ? null : msgDoc.editedAt || null,
+    editedAtMs: isDeletedForEveryone ? 0 : Number(msgDoc.editedAtMs || 0),
+    isEdited: !isDeletedForEveryone && Boolean(msgDoc.editedAt),
+    replyTo: isDeletedForEveryone ? null : replyPreview || null,
     createdAt: msgDoc.createdAt || null,
     updatedAtMs: Number(msgDoc.updatedAtMs || msgDoc.createdAtMs || 0),
     readReceipt,
@@ -366,7 +403,13 @@ function buildSafeListingCompanion(listingId, listingDoc, viewerIsBuyer, sendAll
   };
 }
 
-export function toConversationDto(convDoc, listingDoc, otherUserDoc, viewerUid) {
+export function toConversationDto(
+  convDoc,
+  listingDoc,
+  otherUserDoc,
+  viewerUid,
+  userInboxDoc = null
+) {
   const viewerIdStr = String(viewerUid);
   const buyerIdStr = String(convDoc.buyerId);
   const sellerIdStr = String(convDoc.sellerId);
@@ -398,13 +441,43 @@ export function toConversationDto(convDoc, listingDoc, otherUserDoc, viewerUid) 
     ? Number(convDoc.buyerUnreadCount || 0)
     : Number(convDoc.sellerUnreadCount || 0);
 
-  const lastMessage = convDoc.lastMessageId
+  const clearedThroughSeq = Math.max(0, Number(userInboxDoc?.clearedThroughSeq || 0));
+  const archived = Boolean(userInboxDoc?.archived);
+  const archivedAt = archived ? userInboxDoc?.archivedAt || null : null;
+  const convLastMessageSeq = Number(convDoc.lastMessageSeq || 0);
+
+  let effectivePreview = convDoc.lastMessagePreview || '';
+  let effectiveDeleted = Boolean(convDoc.lastMessageDeleted);
+  let showLastMessage = Boolean(convDoc.lastMessageId) && convLastMessageSeq > clearedThroughSeq;
+
+  if (showLastMessage) {
+    if (
+      userInboxDoc &&
+      userInboxDoc.customLastMessageSeq !== undefined &&
+      userInboxDoc.customLastMessageSeq !== null &&
+      Number(userInboxDoc.customLastMessageSeq) === convLastMessageSeq
+    ) {
+      effectivePreview = userInboxDoc.customLastMessagePreview || '';
+      effectiveDeleted = Boolean(userInboxDoc.customLastMessageDeleted);
+      if (!effectivePreview && !effectiveDeleted) {
+        showLastMessage = false;
+      }
+    } else if (effectiveDeleted) {
+      effectivePreview = 'This message was deleted.';
+    }
+  } else {
+    effectivePreview = '';
+    effectiveDeleted = false;
+  }
+
+  const lastMessage = showLastMessage
     ? {
         id: String(convDoc.lastMessageId),
-        conversationSeq: Number(convDoc.lastMessageSeq || 0),
+        conversationSeq: convLastMessageSeq,
         senderId: String(convDoc.lastMessageSenderId || ''),
         isMine: String(convDoc.lastMessageSenderId || '') === viewerIdStr,
-        preview: convDoc.lastMessagePreview || '',
+        preview: effectivePreview,
+        deletedForEveryone: effectiveDeleted,
         createdAt: convDoc.lastMessageAt || null
       }
     : null;
@@ -434,13 +507,17 @@ export function toConversationDto(convDoc, listingDoc, otherUserDoc, viewerUid) 
       permission.allowed
     ),
     unreadCount: Math.max(0, unreadCount),
-    lastMessageSeq: Number(convDoc.lastMessageSeq || 0),
+    lastMessageSeq: convLastMessageSeq,
     lastReactionRev: Number(convDoc.lastReactionRev || 0),
+    lastMutationRev: Number(convDoc.lastMutationRev ?? convDoc.lastReactionRev ?? 0),
+    clearedThroughSeq,
+    archived,
+    archivedAt,
     myLastReadSeq,
     otherParticipantLastReadSeq,
     lastMessage,
-    lastMessagePreview: convDoc.lastMessagePreview || null,
-    lastMessageAt: convDoc.lastMessageAt || null,
+    lastMessagePreview: showLastMessage ? effectivePreview || null : null,
+    lastMessageAt: showLastMessage ? convDoc.lastMessageAt || null : null,
     lastActivityAt: convDoc.lastActivityAt || convDoc.createdAt || null,
     canSendMessages: permission.allowed,
     sendDisabledReason: permission.reason,
@@ -474,6 +551,22 @@ export function buildUpdatedSignalData(existingSignal, convId, patch = {}, nowMs
     lastReactionRev: Math.max(
       Number(existingEntry.lastReactionRev || 0),
       Number(patch.lastReactionRev || 0)
+    ),
+    lastMutationRev: Math.max(
+      Number(existingEntry.lastMutationRev || 0),
+      Number(patch.lastMutationRev || 0)
+    ),
+    clearedThroughSeq: Math.max(
+      Number(existingEntry.clearedThroughSeq || 0),
+      Number(patch.clearedThroughSeq || 0)
+    ),
+    hiddenRev: Math.max(
+      Number(existingEntry.hiddenRev || 0),
+      Number(patch.hiddenRev || 0)
+    ),
+    archiveRev: Math.max(
+      Number(existingEntry.archiveRev || 0),
+      Number(patch.archiveRev || 0)
     ),
     lastReadAtMs: Math.max(
       Number(existingEntry.lastReadAtMs || 0),
