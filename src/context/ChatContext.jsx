@@ -2,6 +2,7 @@ import React, { useState, useCallback, useMemo, useEffect, useRef } from 'react'
 import { useAuth } from './authContextState.js';
 import { getAccountKey } from '../lib/accountStorage.js';
 import { IS_DEMO_MODE, IS_CLOUD_MODE } from '../lib/demoMode.js';
+import { hasFirebaseLoaded } from '../lib/firebaseState.js';
 import { ChatContext } from './chatContextState.js';
 import chatApi from '../api/chatApi.js';
 import { isAbortError } from '../api/httpClient.js';
@@ -159,6 +160,9 @@ export function ChatProvider({ children }) {
   const syncCloudStateRef = useRef(null);
   const scheduleCloudFallbackRef = useRef(null);
   const cloudPermissionDenialsRef = useRef(0);
+  const cloudDeferredConnectTimerRef = useRef(null);
+  const cloudDeferredIdleIdRef = useRef(null);
+  const cloudConnectRealtimeRef = useRef(null);
 
   useEffect(() => {
     refreshSessionRef.current = refreshSession;
@@ -288,7 +292,7 @@ export function ChatProvider({ children }) {
     cloudReactionFetchedWatermarkRef.current.clear();
     cloudReactionRevWatermarkRef.current.clear();
     cloudKnownSignalRevisionRef.current = -1;
-    if (IS_CLOUD_MODE && !acctKey) {
+    if (IS_CLOUD_MODE && !acctKey && hasFirebaseLoaded()) {
       import('../lib/firebaseClient.js')
         .then((m) => m.signOutCloudClient())
         .catch(() => {});
@@ -1416,8 +1420,25 @@ export function ChatProvider({ children }) {
 
     let cancelled = false;
     let reconnectTimer = null;
+    let realtimeConnectInFlight = false;
+
+    const cancelDeferredRealtimeConnect = () => {
+      if (
+        cloudDeferredIdleIdRef.current !== null &&
+        typeof window !== 'undefined' &&
+        typeof window.cancelIdleCallback === 'function'
+      ) {
+        window.cancelIdleCallback(cloudDeferredIdleIdRef.current);
+        cloudDeferredIdleIdRef.current = null;
+      }
+      if (cloudDeferredConnectTimerRef.current !== null) {
+        clearTimeout(cloudDeferredConnectTimerRef.current);
+        cloudDeferredConnectTimerRef.current = null;
+      }
+    };
 
     const cleanupRealtimeConnection = ({ signOutClient = false } = {}) => {
+      cancelDeferredRealtimeConnect();
       if (cloudSignalUnsubRef.current) {
         cloudSignalUnsubRef.current();
         cloudSignalUnsubRef.current = null;
@@ -1440,7 +1461,7 @@ export function ChatProvider({ children }) {
         clearTimeout(reconnectTimer);
         reconnectTimer = null;
       }
-      if (signOutClient) {
+      if (signOutClient && hasFirebaseLoaded()) {
         import('../lib/firebaseClient.js')
           .then((m) => m.signOutCloudClient())
           .catch(() => {});
@@ -1549,14 +1570,17 @@ export function ChatProvider({ children }) {
       }
     };
 
-    const connectRealtime = async () => {
+    const connectRealtime = async ({ force = false } = {}) => {
+      cancelDeferredRealtimeConnect();
       if (cancelled || !isCurrentScope(epoch, expectedKey)) return;
+      if (!force && (realtimeConnectInFlight || cloudSignalUnsubRef.current)) return;
       if (typeof navigator !== 'undefined' && navigator.onLine === false) {
         cloudListenerConnectedRef.current = false;
         scheduleCloudFallbackRef.current?.();
         return;
       }
 
+      realtimeConnectInFlight = true;
       try {
         const [tokenRes, fbMod] = await Promise.all([
           chatApi.getRealtimeToken(),
@@ -1609,7 +1633,7 @@ export function ChatProvider({ children }) {
             const retryMs = Math.min(60000, 5000 * Math.pow(2, retryShift));
             reconnectTimer = setTimeout(() => {
               if (!cancelled && isCurrentScope(epoch, expectedKey)) {
-                connectRealtime();
+                connectRealtime({ force: true });
               }
             }, retryMs);
           }
@@ -1631,7 +1655,7 @@ export function ChatProvider({ children }) {
           if (cloudTokenRefreshTimerRef.current) clearTimeout(cloudTokenRefreshTimerRef.current);
           cloudTokenRefreshTimerRef.current = setTimeout(() => {
             if (!cancelled && isCurrentScope(epoch, expectedKey)) {
-              connectRealtime();
+              connectRealtime({ force: true });
             }
           }, refreshInMs);
         }
@@ -1643,15 +1667,38 @@ export function ChatProvider({ children }) {
           return;
         }
         scheduleCloudFallbackRef.current?.();
+      } finally {
+        realtimeConnectInFlight = false;
       }
     };
 
-    // Perform initial summary sync once, then establish scoped signal listener
+    cloudConnectRealtimeRef.current = () => connectRealtime();
+
+    // Perform initial summary sync immediately, then establish or defer scoped signal listener
     syncCloudStateRef.current?.({
       forceActiveSync: Boolean(isOpenRef.current && !isMinimizedRef.current && activeConversationIdRef.current),
       refreshInbox: Boolean(isOpenRef.current && !isMinimizedRef.current)
     });
-    connectRealtime();
+    if (isOpenRef.current && !isMinimizedRef.current) {
+      connectRealtime();
+    } else if (typeof window !== 'undefined' && typeof window.requestIdleCallback === 'function') {
+      cloudDeferredIdleIdRef.current = window.requestIdleCallback(
+        () => {
+          cloudDeferredIdleIdRef.current = null;
+          if (!cancelled && isCurrentScope(epoch, expectedKey)) {
+            connectRealtime();
+          }
+        },
+        { timeout: 2000 }
+      );
+    } else {
+      cloudDeferredConnectTimerRef.current = setTimeout(() => {
+        cloudDeferredConnectTimerRef.current = null;
+        if (!cancelled && isCurrentScope(epoch, expectedKey)) {
+          connectRealtime();
+        }
+      }, 1200);
+    }
 
     const handleVisibilityOrOnline = () => {
       if (cancelled || !isCurrentScope(epoch, expectedKey)) return;
@@ -1693,12 +1740,21 @@ export function ChatProvider({ children }) {
 
     return () => {
       cancelled = true;
+      cloudConnectRealtimeRef.current = null;
       document.removeEventListener('visibilitychange', handleVisibilityOrOnline);
       window.removeEventListener('online', handleVisibilityOrOnline);
       window.removeEventListener('offline', handleOffline);
       cleanupRealtimeConnection({ signOutClient: false });
     };
   }, [acctKey, authStatus, isCurrentScope, scheduleCoalescedCloudSync, user?.id]);
+
+  // If realtime connection was deferred during page load, connect immediately once the user opens chat
+  useEffect(() => {
+    if (!IS_CLOUD_MODE || !acctKey || authStatus !== 'authenticated' || !user?.id) return;
+    if (isOpen && !isMinimized && !cloudListenerConnectedRef.current && !cloudSignalUnsubRef.current && cloudPermissionDenialsRef.current <= 3) {
+      cloudConnectRealtimeRef.current?.();
+    }
+  }, [acctKey, authStatus, isMinimized, isOpen, user?.id]);
 
   // =========================================================================
   // VIEW MODEL DERIVATION

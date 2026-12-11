@@ -1,8 +1,11 @@
 /**
- * UniMart Cloud Mode — Lazy-Loaded Firebase Web SDK Client (Auth + Scoped Signal Firestore)
+ * UniMart Cloud Mode — Split Lazy-Loaded Firebase Web SDK Client (Auth + Scoped Signal Firestore)
  *
  * Security & Mode Isolation Guarantees:
  *   - Never imported or initialized in Java/MySQL Backend Mode or Demo/Showcase Mode.
+ *   - Never statically imports `firebase/app`, `firebase/auth`, or `firebase/firestore` at top level,
+ *     so unauthenticated guests download 0 KB of Firebase SDK and Auth-only pages (`/login`) never
+ *     download `firebase/firestore`.
  *   - Uses `inMemoryPersistence` so zero Firebase refresh tokens are stored
  *     in browser localStorage or IndexedDB, preventing browser Firebase credentials from
  *     outliving the server-controlled HttpOnly session cookie.
@@ -12,31 +15,15 @@
  *   - Only uses public VITE_FIREBASE_* Web App config (never server service account keys).
  */
 
-import { initializeApp, getApps, getApp } from 'firebase/app';
-import {
-  getAuth,
-  setPersistence,
-  inMemoryPersistence,
-  connectAuthEmulator,
-  createUserWithEmailAndPassword,
-  signInWithEmailAndPassword,
-  signInWithCustomToken,
-  sendEmailVerification,
-  sendPasswordResetEmail,
-  signInWithPopup,
-  GoogleAuthProvider,
-  signOut
-} from 'firebase/auth';
-import {
-  getFirestore,
-  connectFirestoreEmulator,
-  doc as firestoreDoc,
-  onSnapshot as firestoreOnSnapshot
-} from 'firebase/firestore';
 import { IS_CLOUD_MODE } from './demoMode.js';
+import { hasFirebaseLoaded, markFirebaseLoaded } from './firebaseState.js';
 
 const CLOUD_APP_NAME = 'unimart-cloud-web';
-let cachedServicesPromise = null;
+let cachedAppPromise = null;
+let cachedAuthServicesPromise = null;
+let cachedFirestoreServicesPromise = null;
+let authEmulatorConnected = false;
+let firestoreEmulatorConnected = false;
 
 function readPublicFirebaseConfig() {
   const apiKey = String(import.meta.env.VITE_FIREBASE_API_KEY || '').trim();
@@ -77,84 +64,135 @@ function parseFirestoreEmulatorHost(rawHost) {
   return { host, port };
 }
 
-async function getCloudFirebaseServices() {
+async function getCloudFirebaseApp() {
   if (!IS_CLOUD_MODE) {
     throw new Error('Firebase client SDK can only be initialized in Cloud Mode (VITE_APP_MODE=cloud).');
   }
-  if (cachedServicesPromise) {
-    return cachedServicesPromise;
+  if (cachedAppPromise) {
+    return cachedAppPromise;
   }
 
-  cachedServicesPromise = (async () => {
+  cachedAppPromise = (async () => {
+    const appMod = await import('firebase/app');
     const config = readPublicFirebaseConfig();
-    const existing = getApps().find((a) => a.name === CLOUD_APP_NAME);
-    const app = existing ? getApp(CLOUD_APP_NAME) : initializeApp(config, CLOUD_APP_NAME);
-    const auth = getAuth(app);
-    const db = getFirestore(app);
+    const existing = appMod.getApps().find((a) => a.name === CLOUD_APP_NAME);
+    const app = existing ? appMod.getApp(CLOUD_APP_NAME) : appMod.initializeApp(config, CLOUD_APP_NAME);
+    markFirebaseLoaded();
+    return app;
+  })().catch((err) => {
+    cachedAppPromise = null;
+    throw err;
+  });
+
+  return cachedAppPromise;
+}
+
+async function getCloudAuthServices() {
+  if (!IS_CLOUD_MODE) {
+    throw new Error('Firebase client SDK can only be initialized in Cloud Mode (VITE_APP_MODE=cloud).');
+  }
+  if (cachedAuthServicesPromise) {
+    return cachedAuthServicesPromise;
+  }
+
+  cachedAuthServicesPromise = (async () => {
+    const [app, authMod] = await Promise.all([
+      getCloudFirebaseApp(),
+      import('firebase/auth')
+    ]);
+    const auth = authMod.getAuth(app);
 
     // Keep Firebase Web Auth strictly in-memory so browser credentials never outlive
     // UniMart's server-authoritative HttpOnly session cookie or leak into localStorage.
-    await setPersistence(auth, inMemoryPersistence);
+    await authMod.setPersistence(auth, authMod.inMemoryPersistence);
 
-    if (!existing) {
+    if (!authEmulatorConnected) {
       const authEmuHost = String(import.meta.env.VITE_FIREBASE_AUTH_EMULATOR_HOST || '').trim();
       if (authEmuHost) {
         const normalizedHost = /^https?:\/\//i.test(authEmuHost)
           ? authEmuHost
           : `http://${authEmuHost}`;
-        connectAuthEmulator(auth, normalizedHost, { disableWarnings: true });
+        authMod.connectAuthEmulator(auth, normalizedHost, { disableWarnings: true });
       }
-
-      const fsEmuRaw = String(import.meta.env.VITE_FIRESTORE_EMULATOR_HOST || '').trim();
-      const fsEmu = parseFirestoreEmulatorHost(fsEmuRaw);
-      if (fsEmu) {
-        connectFirestoreEmulator(db, fsEmu.host, fsEmu.port);
-      }
+      authEmulatorConnected = true;
     }
 
-    return { app, auth, db };
+    return { app, auth, authMod };
   })().catch((err) => {
-    cachedServicesPromise = null;
+    cachedAuthServicesPromise = null;
     throw err;
   });
 
-  return cachedServicesPromise;
+  return cachedAuthServicesPromise;
+}
+
+async function getCloudFirestoreServices() {
+  if (!IS_CLOUD_MODE) {
+    throw new Error('Firebase client SDK can only be initialized in Cloud Mode (VITE_APP_MODE=cloud).');
+  }
+  if (cachedFirestoreServicesPromise) {
+    return cachedFirestoreServicesPromise;
+  }
+
+  cachedFirestoreServicesPromise = (async () => {
+    const [app, firestoreMod] = await Promise.all([
+      getCloudFirebaseApp(),
+      import('firebase/firestore')
+    ]);
+    const db = firestoreMod.getFirestore(app);
+
+    if (!firestoreEmulatorConnected) {
+      const fsEmuRaw = String(import.meta.env.VITE_FIRESTORE_EMULATOR_HOST || '').trim();
+      const fsEmu = parseFirestoreEmulatorHost(fsEmuRaw);
+      if (fsEmu) {
+        firestoreMod.connectFirestoreEmulator(db, fsEmu.host, fsEmu.port);
+      }
+      firestoreEmulatorConnected = true;
+    }
+
+    return { app, db, firestoreMod };
+  })().catch((err) => {
+    cachedFirestoreServicesPromise = null;
+    throw err;
+  });
+
+  return cachedFirestoreServicesPromise;
 }
 
 export async function getCloudFirebaseAuth() {
-  const { auth } = await getCloudFirebaseServices();
+  const { auth } = await getCloudAuthServices();
   return auth;
 }
 
 export async function createCloudEmailAccount(email, password) {
-  const auth = await getCloudFirebaseAuth();
-  return createUserWithEmailAndPassword(auth, email, password);
+  const { auth, authMod } = await getCloudAuthServices();
+  return authMod.createUserWithEmailAndPassword(auth, email, password);
 }
 
 export async function signInCloudEmailAccount(email, password) {
-  const auth = await getCloudFirebaseAuth();
-  return signInWithEmailAndPassword(auth, email, password);
+  const { auth, authMod } = await getCloudAuthServices();
+  return authMod.signInWithEmailAndPassword(auth, email, password);
 }
 
 export async function signInCloudGooglePopup() {
-  const auth = await getCloudFirebaseAuth();
-  const provider = new GoogleAuthProvider();
+  const { auth, authMod } = await getCloudAuthServices();
+  const provider = new authMod.GoogleAuthProvider();
   // UX hint only — exact domain authorization is strictly enforced on the server!
   provider.setCustomParameters({
     hd: 'chitkara.edu.in',
     prompt: 'select_account'
   });
-  return signInWithPopup(auth, provider);
+  return authMod.signInWithPopup(auth, provider);
 }
 
 export async function sendCloudVerificationLink(firebaseUser) {
-  const auth = await getCloudFirebaseAuth();
+  const { auth, authMod } = await getCloudAuthServices();
   const targetUser = firebaseUser || auth.currentUser;
   if (!targetUser) {
     throw new Error('Sign in with your college email and password first to resend the verification link.');
   }
   const settings = buildActionCodeSettings();
-  await sendEmailVerification(targetUser, settings);
+  await authMod.sendEmailVerification(targetUser, settings);
   return { sent: true };
 }
 
@@ -173,17 +211,17 @@ export async function reloadCloudUserAndGetToken(forceRefresh = true) {
 }
 
 export async function sendCloudPasswordResetLink(email) {
-  const auth = await getCloudFirebaseAuth();
+  const { auth, authMod } = await getCloudAuthServices();
   const settings = buildActionCodeSettings();
-  await sendPasswordResetEmail(auth, email, settings);
+  await authMod.sendPasswordResetEmail(auth, email, settings);
 }
 
 export async function authenticateCloudRealtimeClient(customToken) {
   if (!customToken) {
     throw new Error('Missing realtime custom authentication token.');
   }
-  const { auth } = await getCloudFirebaseServices();
-  return signInWithCustomToken(auth, customToken);
+  const { auth, authMod } = await getCloudAuthServices();
+  return authMod.signInWithCustomToken(auth, customToken);
 }
 
 export async function subscribeToCloudInboxSignal(uid, onSignal, onError) {
@@ -191,9 +229,9 @@ export async function subscribeToCloudInboxSignal(uid, onSignal, onError) {
   if (!cleanUid) {
     throw new Error('User ID is required for realtime inbox subscription.');
   }
-  const { db } = await getCloudFirebaseServices();
-  const signalRef = firestoreDoc(db, 'users', cleanUid, 'chatSignals', 'inbox');
-  const unsubscribe = firestoreOnSnapshot(
+  const { db, firestoreMod } = await getCloudFirestoreServices();
+  const signalRef = firestoreMod.doc(db, 'users', cleanUid, 'chatSignals', 'inbox');
+  const unsubscribe = firestoreMod.onSnapshot(
     signalRef,
     (snapshot) => {
       if (typeof onSignal === 'function') {
@@ -212,10 +250,10 @@ export async function subscribeToCloudInboxSignal(uid, onSignal, onError) {
 }
 
 export async function signOutCloudClient() {
-  if (!IS_CLOUD_MODE || !cachedServicesPromise) return;
+  if (!IS_CLOUD_MODE || !hasFirebaseLoaded() || !cachedAuthServicesPromise) return;
   try {
-    const { auth } = await cachedServicesPromise;
-    await signOut(auth);
+    const { auth, authMod } = await cachedAuthServicesPromise;
+    await authMod.signOut(auth);
   } catch {
     // Non-fatal client cleanup
   }
