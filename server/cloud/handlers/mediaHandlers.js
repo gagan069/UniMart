@@ -8,7 +8,7 @@
 import crypto from 'node:crypto';
 import { getCloudAdmin } from '../firebaseAdmin.js';
 import { deletePrivateBlobs, getPrivateBlob, putPrivateBlob, resolveBlobDriver } from '../blobStorage.js';
-import { decodeDataUrlPayload, validateAndProcessProductImage } from '../imageProcessor.js';
+import { decodeDataUrlPayload, HEIC_GUIDANCE_MESSAGE, validateAndProcessProductImage } from '../imageProcessor.js';
 import {
   reclaimUnattachedUpload,
   sweepExpiredStagedUploads
@@ -90,6 +90,13 @@ export function registerCloudMediaRoutes(router) {
     ) {
       rawImageBytes = await readRawBody(req, MAX_PHOTO_UPLOAD_BODY_BYTES);
       declaredMime = mediaType === 'application/octet-stream' ? null : mediaType;
+    } else if (
+      mediaType === 'image/heic' ||
+      mediaType === 'image/heif' ||
+      mediaType === 'image/heic-sequence' ||
+      mediaType === 'image/heif-sequence'
+    ) {
+      throw ApiError.badRequest('UNSUPPORTED_HEIC_FORMAT', HEIC_GUIDANCE_MESSAGE);
     } else if (mediaType === 'image/svg+xml' || mediaType === 'text/html') {
       throw ApiError.badRequest('UNSUPPORTED_IMAGE_FORMAT', 'SVG and HTML files are not permitted as product photos.');
     } else {

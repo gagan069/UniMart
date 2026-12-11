@@ -963,6 +963,96 @@ async function main() {
     assert.ok(Array.isArray(c4Conv.json.items));
     pass('Authenticated C4 messaging endpoint responds cleanly with 200 empty inbox');
 
+    // ── 14. M9 Issue #8 & #9: HEIC Rejection (Zero Quota) & clientRequestId Idempotency Conflict Guard ──
+    resetRateLimiter();
+    const quotaBeforeHeic = (await db.doc('cloudMeta/storageQuota').get()).data();
+    const heicBytes = Buffer.from([
+      0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70,
+      0x68, 0x65, 0x69, 0x63, 0x00, 0x00, 0x00, 0x00
+    ]);
+
+    const heicBinaryRes = await apiReq(baseUrl, '/api/media/upload', {
+      method: 'POST',
+      cookie: seller.cookie,
+      headers: { 'Content-Type': 'image/heic' },
+      body: heicBytes,
+      rawBody: true
+    });
+    assert.equal(heicBinaryRes.status, 400);
+    assert.equal(heicBinaryRes.json.code, 'UNSUPPORTED_HEIC_FORMAT');
+    assert.match(heicBinaryRes.json.message, /Settings -> Camera -> Formats -> Most Compatible/i);
+
+    const heicSpoofRes = await apiReq(baseUrl, '/api/media/upload', {
+      method: 'POST',
+      cookie: seller.cookie,
+      headers: { 'Content-Type': 'image/jpeg' },
+      body: heicBytes,
+      rawBody: true
+    });
+    assert.equal(heicSpoofRes.status, 400);
+    assert.equal(heicSpoofRes.json.code, 'UNSUPPORTED_HEIC_FORMAT');
+
+    const heicJsonRes = await apiReq(baseUrl, '/api/media/upload', {
+      method: 'POST',
+      cookie: seller.cookie,
+      body: { data: `data:image/heif;base64,${heicBytes.toString('base64')}` }
+    });
+    assert.equal(heicJsonRes.status, 400);
+    assert.equal(heicJsonRes.json.code, 'UNSUPPORTED_HEIC_FORMAT');
+
+    const quotaAfterHeic = (await db.doc('cloudMeta/storageQuota').get()).data();
+    assert.equal(quotaAfterHeic.totalBytes, quotaBeforeHeic.totalBytes);
+    assert.equal(quotaAfterHeic.stagedBlobCount, quotaBeforeHeic.stagedBlobCount);
+
+    const upIdemA = await apiReq(baseUrl, '/api/media/upload', {
+      method: 'POST',
+      cookie: seller.cookie,
+      headers: { 'Content-Type': 'image/jpeg' },
+      body: jpegBuf,
+      rawBody: true
+    });
+    assert.equal(upIdemA.status, 201);
+    const idemPayloadA = {
+      title: 'M9 Idempotent Physics Textbook',
+      description: 'Clean Physics textbook for first-year engineering students.',
+      category_id: 'books-notes',
+      condition: 'Like New',
+      price: 380,
+      meetupSpot: 'Turing Block',
+      clientRequestId: 'm9-idem-key-1',
+      photos: [{ uploadId: upIdemA.json.uploadId }]
+    };
+    const createA1 = await apiReq(baseUrl, '/api/listings', { method: 'POST', cookie: seller.cookie, body: idemPayloadA });
+    assert.equal(createA1.status, 201);
+    const createA2 = await apiReq(baseUrl, '/api/listings', { method: 'POST', cookie: seller.cookie, body: idemPayloadA });
+    assert.equal(createA2.status, 200);
+    assert.equal(createA2.json.listing.id, createA1.json.listing.id);
+
+    const conflictRes = await apiReq(baseUrl, '/api/listings', {
+      method: 'POST',
+      cookie: seller.cookie,
+      body: { ...idemPayloadA, title: 'M9 Conflicting Different Title' }
+    });
+    assert.equal(conflictRes.status, 409);
+    assert.equal(conflictRes.json.code, 'IDEMPOTENCY_CONFLICT');
+
+    const upIdemB = await apiReq(baseUrl, '/api/media/upload', {
+      method: 'POST',
+      cookie: seller.cookie,
+      headers: { 'Content-Type': 'image/jpeg' },
+      body: jpegBuf,
+      rawBody: true
+    });
+    assert.equal(upIdemB.status, 201);
+    const createB = await apiReq(baseUrl, '/api/listings', {
+      method: 'POST',
+      cookie: seller.cookie,
+      body: { ...idemPayloadA, clientRequestId: 'm9-idem-key-2', photos: [{ uploadId: upIdemB.json.uploadId }] }
+    });
+    assert.equal(createB.status, 201);
+    assert.notEqual(createB.json.listing.id, createA1.json.listing.id);
+    pass('M9 Issue #8 & #9: HEIC rejection saves quota, clientRequestId retry deduplicates, mismatch 409s, same-title new request creates');
+
     resetRateLimiter();
     console.log('\n[C3 TELEMETRY]', JSON.stringify(telemetry));
     console.log(`\nALL ${passed}/${passed} PHASE C3 CLOUD MARKETPLACE INTEGRATION SUITES PASSED!\n`);

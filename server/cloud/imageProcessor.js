@@ -13,6 +13,24 @@ import { MAX_DECODED_PHOTO_BYTES } from './config.js';
 export const MAX_IMAGE_DIMENSION = 8000;
 export const MAX_DECODED_PIXELS = 25_000_000;
 export const THUMBNAIL_MAX_DIMENSION = 600;
+export const HEIC_GUIDANCE_MESSAGE =
+  'HEIC/HEIF photos from iPhone are not supported yet. Please upload a JPG, PNG, or WebP photo (on iPhone: Settings -> Camera -> Formats -> Most Compatible).';
+
+const HEIC_MIME_TYPES = new Set([
+  'image/heic',
+  'image/heif',
+  'image/heic-sequence',
+  'image/heif-sequence'
+]);
+
+const HEIC_FTYP_BRANDS = new Set(['heic', 'heix', 'hevc', 'hevx', 'mif1', 'msf1']);
+
+export function isHeicMagicBytes(buf) {
+  if (!Buffer.isBuffer(buf) || buf.length < 12) return false;
+  const boxType = buf.subarray(4, 8).toString('ascii');
+  const brand = buf.subarray(8, 12).toString('ascii');
+  return boxType === 'ftyp' && HEIC_FTYP_BRANDS.has(brand);
+}
 
 export function detectMimeFromMagicBytes(buf) {
   if (!Buffer.isBuffer(buf) || buf.length < 12) {
@@ -82,6 +100,9 @@ export function decodeDataUrlPayload(rawDataUrl) {
       throw ApiError.badRequest('INVALID_IMAGE', 'Only base64-encoded image payloads are supported.');
     }
     declaredMime = header.slice(0, -';base64'.length).trim();
+    if (HEIC_MIME_TYPES.has(declaredMime)) {
+      throw ApiError.badRequest('UNSUPPORTED_HEIC_FORMAT', HEIC_GUIDANCE_MESSAGE);
+    }
     if (declaredMime === 'image/svg+xml' || declaredMime === 'text/html') {
       throw ApiError.badRequest('UNSUPPORTED_IMAGE_FORMAT', 'SVG and HTML files are not permitted as product photos.');
     }
@@ -120,8 +141,14 @@ export async function validateAndProcessProductImage(rawBuffer, declaredMime = n
   const normalizedDeclared = declaredMime
     ? declaredMime.split(';', 2)[0].trim().toLowerCase().replace(/^image\/jpg$/, 'image/jpeg')
     : null;
+  if (normalizedDeclared && HEIC_MIME_TYPES.has(normalizedDeclared)) {
+    throw ApiError.badRequest('UNSUPPORTED_HEIC_FORMAT', HEIC_GUIDANCE_MESSAGE);
+  }
   if (normalizedDeclared === 'image/svg+xml' || normalizedDeclared === 'text/html') {
     throw ApiError.badRequest('UNSUPPORTED_IMAGE_FORMAT', 'SVG and HTML files are not permitted as product photos.');
+  }
+  if (isHeicMagicBytes(bytes)) {
+    throw ApiError.badRequest('UNSUPPORTED_HEIC_FORMAT', HEIC_GUIDANCE_MESSAGE);
   }
 
   const detectedMime = detectMimeFromMagicBytes(bytes);

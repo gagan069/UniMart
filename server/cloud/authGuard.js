@@ -20,6 +20,7 @@ import { getCloudAdmin } from './firebaseAdmin.js';
 import { ApiError, clearSessionCookie, readCookie } from './httpUtils.js';
 import { normalizeChitkaraEmail, toPublicUserMap } from './validators.js';
 import {
+  checkDistributedRateLimit,
   enforceDistributedRateLimit,
   enforceMemoryRateLimit,
   resetMemoryRateLimiter,
@@ -27,6 +28,7 @@ import {
 } from './rateLimiter.js';
 
 export {
+  checkDistributedRateLimit,
   enforceDistributedRateLimit,
   enforceMemoryRateLimit as enforceRateLimit,
   resetMemoryRateLimiter as resetRateLimiter,

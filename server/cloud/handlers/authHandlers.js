@@ -26,6 +26,7 @@ import {
   setSessionCookie
 } from '../httpUtils.js';
 import {
+  checkDistributedRateLimit,
   cleanupExpiredRevokedSessions,
   enforceDistributedRateLimit,
   extractBearerToken,
@@ -438,23 +439,48 @@ export function registerCloudAuthAndHealthRoutes(router) {
     }
 
     const clientIp = extractClientIp(req);
+    const loginFailKey = `cloud:login:fail:${clientIp}`;
     await enforceDistributedRateLimit({
       db,
-      key: `cloud:login:${clientIp}`,
-      maxAttempts: 30,
-      windowSeconds: 60,
-      message: 'Too many sign-in attempts. Please wait a minute.'
+      key: `cloud:login:req:${clientIp}`,
+      maxAttempts: 120,
+      windowSeconds: 300,
+      message: 'Too many sign-in requests from this network. Please wait a few minutes.'
+    });
+    await checkDistributedRateLimit({
+      db,
+      key: loginFailKey,
+      maxAttempts: 25,
+      windowSeconds: 300,
+      message: 'Too many failed sign-in attempts from this network. Please wait a few minutes.'
     });
 
     const body = await readJsonBody(req, MAX_AUTH_BODY_BYTES);
     assertNoPrivilegedFields(body);
 
     const rawIdToken = body.idToken || body.credential || extractBearerToken(req);
-    const { decoded, uid, email } = await verifyIncomingIdToken(rawIdToken, {
-      requireEmailVerified: true,
-      requireRecentAuth: true,
-      requireGoogleProvider
-    });
+    let verifiedToken;
+    try {
+      verifiedToken = await verifyIncomingIdToken(rawIdToken, {
+        requireEmailVerified: true,
+        requireRecentAuth: true,
+        requireGoogleProvider
+      });
+    } catch (verifyErr) {
+      try {
+        await enforceDistributedRateLimit({
+          db,
+          key: loginFailKey,
+          maxAttempts: 25,
+          windowSeconds: 300,
+          message: 'Too many failed sign-in attempts from this network. Please wait a few minutes.'
+        });
+      } catch (rateErr) {
+        if (rateErr?.statusCode === 429) throw rateErr;
+      }
+      throw verifyErr;
+    }
+    const { decoded, uid, email } = verifiedToken;
 
     const nowMs = Date.now();
     const nowIso = new Date(nowMs).toISOString();

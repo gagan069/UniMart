@@ -804,6 +804,99 @@ async function main() {
     assert.equal(afterCleanupSnap.exists, false, 'Expired revokedSessions tombstone must be cleaned up opportunistically on logout');
     pass('C3 Correction 5C: Production CSRF hardening (no X-Forwarded-Host trust, strict missing-Origin policy) & bounded revokedSessions cleanup');
 
+    // ── 18. M9 Issue #2: Campus Wi-Fi Shared IP 32+ Valid Logins vs 25/5m IP Fail Limit ──
+    resetRateLimiter();
+    const existingRates = await adminDb.collection('rateLimits').get();
+    if (!existingRates.empty) {
+      const delBatch = adminDb.batch();
+      existingRates.docs.forEach((d) => delBatch.delete(d.ref));
+      await delBatch.commit();
+    }
+
+    const batchUsers = [];
+    for (let i = 1; i <= 32; i += 1) {
+      const email = `wifi.student.${i}@chitkara.edu.in`;
+      const sid = `2110998${String(i).padStart(3, '0')}`;
+      const uRecord = await adminAuth.createUser({
+        email,
+        password: 'WifiPass#2026',
+        emailVerified: true,
+        displayName: `Campus User ${i}`
+      });
+      batchUsers.push({ uid: uRecord.uid, email, sid, name: `Campus User ${i}` });
+    }
+    const seedBatch = adminDb.batch();
+    const seededAt = Date.now();
+    for (const u of batchUsers) {
+      seedBatch.set(adminDb.doc(`users/${u.uid}`), {
+        uid: u.uid,
+        email: u.email,
+        name: u.name,
+        studentId: u.sid,
+        role: 'student',
+        accountStatus: 'active',
+        profileComplete: true,
+        emailVerified: true,
+        createdAtMs: seededAt,
+        updatedAtMs: seededAt
+      });
+      seedBatch.set(adminDb.doc(`studentIds/${u.sid}`), {
+        uid: u.uid,
+        email: u.email,
+        verified: true,
+        holdExpiresAtMs: null,
+        verifiedAtMs: seededAt
+      });
+    }
+    await seedBatch.commit();
+
+    // All 32 distinct legitimate students sign in from the same campus IP without hitting 429
+    for (let i = 0; i < batchUsers.length; i += 1) {
+      const cred = await signInWithEmailAndPassword(client1.auth, batchUsers[i].email, 'WifiPass#2026');
+      const tok = await cred.user.getIdToken(true);
+      const loginRes = await apiFetch(baseUrl, '/api/auth/login', {
+        method: 'POST',
+        body: { idToken: tok }
+      });
+      assert.equal(loginRes.status, 200, `Student ${i + 1} on shared IP should authenticate cleanly`);
+    }
+
+    // Repeated failed token attempts from same IP: first 24 return 401; mid-way valid login does NOT clear fail counter; 26th returns 429
+    for (let f = 1; f <= 10; f += 1) {
+      const badRes = await apiFetch(baseUrl, '/api/auth/login', {
+        method: 'POST',
+        body: { idToken: 'invalid.token.value' }
+      });
+      assert.equal(badRes.status, 401);
+    }
+    const midCred = await signInWithEmailAndPassword(client1.auth, batchUsers[0].email, 'WifiPass#2026');
+    const midTok = await midCred.user.getIdToken(true);
+    const midValidRes = await apiFetch(baseUrl, '/api/auth/login', {
+      method: 'POST',
+      body: { idToken: midTok }
+    });
+    assert.equal(midValidRes.status, 200, 'Valid student login should succeed while IP fail count < 25');
+
+    for (let f = 11; f <= 24; f += 1) {
+      const badRes = await apiFetch(baseUrl, '/api/auth/login', {
+        method: 'POST',
+        body: { idToken: 'invalid.token.value' }
+      });
+      assert.equal(badRes.status, 401);
+    }
+    const twentyFifthFail = await apiFetch(baseUrl, '/api/auth/login', {
+      method: 'POST',
+      body: { idToken: 'invalid.token.value' }
+    });
+    assert.equal(twentyFifthFail.status, 401);
+    const blockedRes = await apiFetch(baseUrl, '/api/auth/login', {
+      method: 'POST',
+      body: { idToken: 'invalid.token.value' }
+    });
+    assert.equal(blockedRes.status, 429);
+    assert.equal(blockedRes.json.code, 'RATE_LIMITED');
+    pass('M9 Issue #2: 32 distinct students authenticate on shared campus IP while 25+ invalid attempts trigger 429');
+
     console.log(`\nALL ${passed}/${passed} PHASE C2 CLOUD AUTHENTICATION & SECURITY SUITES PASSED!\n`);
   } finally {
     await signOut(client1.auth).catch(() => {});

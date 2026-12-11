@@ -59,6 +59,39 @@ export async function cleanupExpiredRateLimits(db, { nowMs = Date.now(), limit =
   }
 }
 
+export async function checkDistributedRateLimit({
+  db,
+  key,
+  maxAttempts,
+  windowSeconds,
+  message = 'Too many requests. Please wait briefly.'
+}) {
+  const now = Date.now();
+  const windowMs = Math.max(1, Number(windowSeconds || 60)) * 1000;
+  const cutoff = now - windowMs;
+  const timestamps = (memoryBuckets.get(key) || []).filter((t) => t > cutoff);
+  if (timestamps.length >= maxAttempts) {
+    const oldest = timestamps[0];
+    const retryAfter = Math.max(1, Math.ceil((oldest + windowMs - now) / 1000));
+    throw ApiError.tooManyRequests(message, retryAfter);
+  }
+  if (!db) return;
+
+  const bucketIndex = Math.floor(now / windowMs);
+  const windowStartMs = bucketIndex * windowMs;
+  const docId = crypto
+    .createHash('sha256')
+    .update(`${String(key)}:${bucketIndex}`, 'utf8')
+    .digest('hex')
+    .slice(0, 40);
+  const snap = await db.doc(`rateLimits/${docId}`).get();
+  const currentCount = snap.exists ? Number(snap.data()?.count || 0) : 0;
+  if (currentCount >= maxAttempts) {
+    const retryAfter = Math.max(1, Math.ceil((windowStartMs + windowMs - now) / 1000));
+    throw ApiError.tooManyRequests(message, retryAfter);
+  }
+}
+
 export async function enforceDistributedRateLimit({
   db,
   key,

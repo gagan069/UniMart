@@ -391,6 +391,26 @@ export function registerCloudListingRoutes(router) {
     const idempotencyDocId = rawClientReqId
       ? crypto.createHash('sha256').update(`${session.uid}:${rawClientReqId}`, 'utf8').digest('hex').slice(0, 40)
       : null;
+    const idempotencyPayloadHash = rawClientReqId
+      ? crypto
+          .createHash('sha256')
+          .update(
+            JSON.stringify({
+              title: validated.title,
+              description: validated.description,
+              categoryId: validated.categoryId,
+              subcategoryId: validated.subcategoryId,
+              condition: validated.condition,
+              price: validated.price,
+              originalPrice: validated.originalPrice,
+              meetupSpot: validated.meetupSpot,
+              hasNotes: validated.hasNotes,
+              photoUploadIds: photoSlots.map((slot) => slot.uploadId)
+            }),
+            'utf8'
+          )
+          .digest('hex')
+      : null;
 
     const nowMs = Date.now();
     const nowIso = new Date(nowMs).toISOString();
@@ -409,6 +429,13 @@ export function registerCloudListingRoutes(router) {
       ]);
 
       if (idempSnap?.exists && idempSnap.data()?.listingId) {
+        const storedHash = idempSnap.data()?.payloadHash || null;
+        if (storedHash && idempotencyPayloadHash && storedHash !== idempotencyPayloadHash) {
+          throw ApiError.conflict(
+            'IDEMPOTENCY_CONFLICT',
+            'This clientRequestId was already used for a different listing draft.'
+          );
+        }
         const existingListingSnap = await tx.get(db.doc(`listings/${idempSnap.data().listingId}`));
         if (existingListingSnap.exists) {
           return {
@@ -517,6 +544,7 @@ export function registerCloudListingRoutes(router) {
         tx.set(idempRef, {
           uid: session.uid,
           listingId: newListingId,
+          payloadHash: idempotencyPayloadHash,
           createdAtMs: nowMs
         });
       }
