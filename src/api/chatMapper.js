@@ -92,12 +92,30 @@ export function mapBackendMessage(rawMsg, currentUserId, otherParticipantLastRea
       : senderId !== '' && viewerId !== '' && senderId === viewerId;
 
   const createdAt = rawMsg.createdAt ?? rawMsg.created_at ?? null;
+  const deletedForEveryone = Boolean(rawMsg.deletedForEveryone ?? rawMsg.deleted_for_everyone);
   const reactionCounts =
-    rawMsg.reactionCounts && typeof rawMsg.reactionCounts === 'object'
+    !deletedForEveryone && rawMsg.reactionCounts && typeof rawMsg.reactionCounts === 'object'
       ? { ...rawMsg.reactionCounts }
       : {};
-  const reactions = Array.isArray(rawMsg.reactions) ? [...rawMsg.reactions] : [];
-  const myReactions = Array.isArray(rawMsg.myReactions) ? rawMsg.myReactions.slice(0, 1) : [];
+  const reactions = !deletedForEveryone && Array.isArray(rawMsg.reactions) ? [...rawMsg.reactions] : [];
+  const myReactions =
+    !deletedForEveryone && Array.isArray(rawMsg.myReactions) ? rawMsg.myReactions.slice(0, 1) : [];
+  const rawReply = !deletedForEveryone && rawMsg.replyTo && typeof rawMsg.replyTo === 'object'
+    ? rawMsg.replyTo
+    : null;
+  const replyTo = rawReply?.messageId
+    ? {
+        messageId: toIdStr(rawReply.messageId),
+        conversationSeq: Number(rawReply.conversationSeq ?? 0),
+        senderId: toIdStr(rawReply.senderId),
+        senderName: rawReply.senderName || 'Student',
+        status: rawReply.status || 'available',
+        preview: typeof rawReply.preview === 'string' ? rawReply.preview : ''
+      }
+    : null;
+  const editedAt = !deletedForEveryone ? rawMsg.editedAt ?? rawMsg.edited_at ?? null : null;
+  const isEdited = !deletedForEveryone && Boolean(rawMsg.isEdited ?? editedAt);
+  const bodyText = deletedForEveryone ? '' : typeof rawMsg.body === 'string' ? rawMsg.body : '';
 
   let readReceipt = null;
   let isReadByRecipient = false;
@@ -125,10 +143,17 @@ export function mapBackendMessage(rawMsg, currentUserId, otherParticipantLastRea
     isMine,
     conversationSeq,
     reactionRev: Number(rawMsg.reactionRev ?? 0),
+    mutationRev: Number(rawMsg.mutationRev ?? rawMsg.reactionRev ?? 0),
     clientMessageId: rawMsg.clientMessageId ? String(rawMsg.clientMessageId) : null,
     type: rawMsg.type || 'text',
-    body: typeof rawMsg.body === 'string' ? rawMsg.body : '',
-    text: typeof rawMsg.body === 'string' ? rawMsg.body : '',
+    body: bodyText,
+    text: bodyText,
+    deletedForEveryone,
+    deletedAt: deletedForEveryone ? rawMsg.deletedAt ?? null : null,
+    editedAt,
+    editedAtMs: !deletedForEveryone ? Number(rawMsg.editedAtMs ?? 0) : 0,
+    isEdited,
+    replyTo,
     createdAt,
     timestamp: formatServerTime(createdAt),
     date: formatServerDateDivider(createdAt),
@@ -219,6 +244,7 @@ export function mapBackendConversation(rawConv, currentUserId) {
         body: rawLastMsg.preview ?? rawLastMsg.body ?? '',
         text: rawLastMsg.preview ?? rawLastMsg.body ?? '',
         preview: rawLastMsg.preview ?? rawLastMsg.body ?? '',
+        deletedForEveryone: Boolean(rawLastMsg.deletedForEveryone),
         createdAt: rawLastMsg.createdAt || lastActivityAt,
         timestamp: formatServerTime(rawLastMsg.createdAt || lastActivityAt),
         reactions: []
@@ -239,6 +265,10 @@ export function mapBackendConversation(rawConv, currentUserId) {
     unreadCount: Math.max(0, Number(rawConv.unreadCount ?? 0)),
     lastMessageSeq: Number(rawConv.lastMessageSeq ?? 0),
     lastReactionRev: Number(rawConv.lastReactionRev ?? 0),
+    lastMutationRev: Number(rawConv.lastMutationRev ?? rawConv.lastReactionRev ?? 0),
+    clearedThroughSeq: Math.max(0, Number(rawConv.clearedThroughSeq ?? 0)),
+    archived: Boolean(rawConv.archived),
+    archivedAt: rawConv.archived ? rawConv.archivedAt || null : null,
     myLastReadSeq: Number(rawConv.myLastReadSeq ?? 0),
     otherParticipantLastReadSeq: Number(rawConv.otherParticipantLastReadSeq ?? 0),
     lastMessage,
@@ -274,9 +304,36 @@ export function mergeBackendMessages(
     const key = msg.id ? `id:${msg.id}` : `client:${msg.clientMessageId || ''}`;
     const prev = byKey.get(key);
     const merged = prev ? { ...prev, ...msg } : { ...msg };
+    if (fromIncoming && prev) {
+      if (prev.deletedForEveryone && !msg.deletedForEveryone) {
+        merged.deletedForEveryone = true;
+        merged.body = '';
+        merged.text = '';
+        merged.reactions = [];
+        merged.myReactions = [];
+        merged.reactionCounts = {};
+        merged.replyTo = null;
+        merged.isEdited = false;
+        merged.editedAt = null;
+        merged.mutationRev = Math.max(Number(prev.mutationRev || 0), Number(msg.mutationRev || 0));
+      } else if (
+        !msg.deletedForEveryone &&
+        Number(prev.mutationRev || 0) > Number(msg.mutationRev || 0)
+      ) {
+        merged.body = prev.body;
+        merged.text = prev.text;
+        merged.editedAt = prev.editedAt;
+        merged.isEdited = prev.isEdited;
+        merged.mutationRev = prev.mutationRev;
+        merged.reactions = Array.isArray(prev.reactions) ? [...prev.reactions] : [];
+        merged.myReactions = Array.isArray(prev.myReactions) ? [...prev.myReactions] : [];
+        merged.reactionCounts = prev.reactionCounts ? { ...prev.reactionCounts } : {};
+      }
+    }
     if (
       fromIncoming &&
       prev &&
+      !merged.deletedForEveryone &&
       typeof preserveReactionForMessage === 'function' &&
       preserveReactionForMessage(merged.id)
     ) {
