@@ -32,6 +32,7 @@ import { categories } from '../lib/categories.js';
 import { CATEGORY_THEME_MAP, resolveCategoryId, formatListingPrice } from '../lib/constants.js';
 import { IS_DEMO_MODE } from '../lib/demoMode.js';
 import { formatAdminTimestamp } from '../lib/adminReviewUtils.js';
+import { useBlockingLoadingEffect } from '../lib/loadingTracker.js';
 import { isListingOwner } from '../lib/permissions.js';
 import { resetDatabase } from '../api/db.js';
 import { appendNotificationForUserId } from '../lib/accountStorage.js';
@@ -350,6 +351,7 @@ export default function AdminPage() {
 
   const listingsStatus = IS_DEMO_MODE ? reduxListingsStatus : backendCatalogState.status;
   const listingsError = IS_DEMO_MODE ? reduxListingsError : backendCatalogState.error;
+  useBlockingLoadingEffect(listingsStatus === 'loading' && productList.length === 0, 'admin');
 
   // Derived moderation & catalog metrics from authoritative Redux list (Demo) or /api/admin/summary (Backend)
   const demoMetrics = useMemo(() => {
@@ -1016,9 +1018,22 @@ export default function AdminPage() {
                 </div>
 
                 {listingsStatus === 'loading' && productList.length === 0 ? (
-                  <div className="adm-state-panel">
-                    <div className="spinner-border spinner-border-sm mb-2" role="status" aria-hidden="true" />
-                    <p className="adm-state-desc mb-0">Loading moderation queue...</p>
+                  <div className="unimart-adm-skeleton-list" role="status" aria-busy="true" aria-label="Loading moderation queue">
+                    {[0, 1, 2].map((idx) => (
+                      <div key={idx} className="unimart-adm-skeleton-row" aria-hidden="true">
+                        <div className="d-flex align-items-center gap-3 flex-grow-1" style={{ minWidth: 0 }}>
+                          <div className="unimart-skeleton-block flex-shrink-0" style={{ width: '48px', height: '48px', borderRadius: '10px' }} />
+                          <div className="d-flex flex-column gap-2 flex-grow-1" style={{ minWidth: 0 }}>
+                            <div className="unimart-skeleton-block" style={{ height: '14px', width: '58%' }} />
+                            <div className="unimart-skeleton-block" style={{ height: '11px', width: '36%' }} />
+                          </div>
+                        </div>
+                        <div className="d-flex gap-2 flex-shrink-0">
+                          <div className="unimart-skeleton-block" style={{ width: '74px', height: '30px', borderRadius: '999px' }} />
+                          <div className="unimart-skeleton-block" style={{ width: '68px', height: '30px', borderRadius: '999px' }} />
+                        </div>
+                      </div>
+                    ))}
                   </div>
                 ) : pendingQueue.length === 0 ? (
                   <div className="adm-queue-empty" role="status">

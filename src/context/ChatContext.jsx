@@ -1361,7 +1361,7 @@ export function ChatProvider({ children }) {
         const queued = cloudSyncPendingOptsRef.current;
         if (queued && isCurrentScope(epoch, expectedKey) && authStatusRef.current === 'authenticated') {
           cloudSyncPendingOptsRef.current = null;
-          void syncCloudStateFromSignal(queued);
+          syncCloudStateRef.current?.(queued);
         } else {
           cloudSyncPendingOptsRef.current = null;
         }

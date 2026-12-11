@@ -6,6 +6,7 @@ import { useAuth } from '../context/authContextState.js';
 import { useChat } from '../context/chatContextState.js';
 import { useCart } from '../context/cartContextState.js';
 import { canManageListing, isListingOwner } from '../lib/permissions.js';
+import { useBlockingLoadingEffect } from '../lib/loadingTracker.js';
 import { IS_DEMO_MODE } from '../lib/demoMode.js';
 import { categories } from '../lib/categories.js';
 import { listingsApi } from '../api/listingsApi.js';
@@ -542,6 +543,7 @@ export default function ListingDetailsPage() {
   const isBooksCategory = selectedCategoryObj?.name === 'Books & Notes' || selectedCategoryObj?.id === 'books-notes';
 
   const isLoadingView = (listingsStatus === 'loading' || listingsStatus === 'idle') && !item;
+  useBlockingLoadingEffect(isLoadingView, 'details');
   const isErrorView = listingsStatus === 'failed' && !item;
   const accessCheck = useMemo(() => canViewListingDetails(item, user), [item, user]);
 

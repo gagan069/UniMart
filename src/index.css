@@ -460,3 +460,106 @@ html, body, .unimart-dashboard-wrap, .unimart-dash-nav, .unimart-subnav, .unimar
     justify-content: flex-start;
   }
 }
+
+/* Global Top Loading Bar (O2.3) */
+.unimart-global-loading-bar {
+  position: fixed;
+  top: var(--unimart-safe-top, 0px);
+  left: 0;
+  right: 0;
+  height: 4px;
+  z-index: 2050;
+  pointer-events: none;
+  overflow: hidden;
+  background: rgba(112, 24, 44, 0.14);
+}
+
+[data-theme="dark"] .unimart-global-loading-bar {
+  background: rgba(225, 29, 72, 0.22);
+}
+
+.unimart-global-loading-indicator {
+  height: 100%;
+  width: 42%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #70182c, #b8324f, #70182c);
+  animation: unimartGlobalBarSweep 1.15s var(--unimart-ease-out, cubic-bezier(0.22, 1, 0.36, 1)) infinite;
+}
+
+[data-theme="dark"] .unimart-global-loading-indicator {
+  background: linear-gradient(90deg, #be123c, #fb7185, #be123c);
+}
+
+@keyframes unimartGlobalBarSweep {
+  0% { transform: translateX(-110%); }
+  100% { transform: translateX(260%); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .unimart-global-loading-indicator {
+    animation: none;
+    width: 100%;
+    opacity: 0.85;
+  }
+}
+
+/* Reusable Chat & Admin Skeleton Primitives (O2.5) */
+.unimart-chat-skeleton-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+  padding: 0.75rem;
+}
+
+.unimart-chat-skeleton-row {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  padding: 0.6rem 0.65rem;
+  border-radius: 14px;
+  border: 1px solid var(--unimart-border-subtle);
+  background: var(--unimart-bg-surface);
+}
+
+.unimart-chat-skeleton-bubbles {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  padding: 1rem 0.5rem;
+}
+
+.unimart-chat-skeleton-bubble {
+  max-width: 72%;
+  border-radius: 16px;
+  padding: 0.65rem 0.85rem;
+  background: var(--unimart-bg-subtle);
+  border: 1px solid var(--unimart-border-subtle);
+}
+
+.unimart-chat-skeleton-bubble.is-mine {
+  align-self: flex-end;
+  min-width: 46%;
+}
+
+.unimart-chat-skeleton-bubble.is-host {
+  align-self: flex-start;
+  min-width: 56%;
+}
+
+.unimart-adm-skeleton-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+  padding: 1rem;
+}
+
+.unimart-adm-skeleton-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.9rem;
+  padding: 0.75rem 0.9rem;
+  border-radius: 12px;
+  border: 1px solid var(--unimart-border-subtle);
+  background: var(--unimart-bg-surface);
+}

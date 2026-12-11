@@ -9,6 +9,7 @@ import { categories } from '../lib/categories.js';
 import { isUserListingOwner } from '../lib/constants.js';
 import { canManageListing } from '../lib/permissions.js';
 import { canViewListingDetails } from '../lib/listingUtils.js';
+import { useBlockingLoadingEffect } from '../lib/loadingTracker.js';
 import { IS_DEMO_MODE } from '../lib/demoMode.js';
 import {
   fetchListings,
@@ -250,6 +251,7 @@ export default function SavedPage() {
   const isLoading =
     (wishlistStatus === 'loading' || (IS_DEMO_MODE && listingsStatus === 'loading')) &&
     displaySavedItems.length === 0;
+  useBlockingLoadingEffect(isLoading, 'saved');
 
   return (
     <div className="unimart-dashboard-wrap">

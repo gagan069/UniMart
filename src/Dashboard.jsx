@@ -6,6 +6,7 @@ import { useAuth } from './context/authContextState.js';
 import { useChat } from './context/chatContextState.js';
 import { useCart } from './context/cartContextState.js';
 import { canManageListing } from './lib/permissions.js';
+import { useBlockingLoadingEffect } from './lib/loadingTracker.js';
 import { IS_DEMO_MODE } from './lib/demoMode.js';
 import { categories } from './lib/categories.js';
 import { listingsApi } from './api/listingsApi.js';
@@ -616,6 +617,7 @@ export default function Dashboard({ onGoToLogin }) {
     [catalogTab, user, myListings, visibleListings, backendPublicState.items]
   );
   const myListingsCount = myListings.length;
+  useBlockingLoadingEffect(listingsStatus === 'loading' && activeScopedProducts.length === 0, 'dashboard');
 
   const { pendingCount, categoryCounts } = useMemo(() => {
     let pending = 0;
