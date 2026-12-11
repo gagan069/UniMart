@@ -3,9 +3,10 @@ import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { useSelector, useDispatch } from 'react-redux';
 import { useTheme } from './context/themeContextState.js';
 import { useAuth } from './context/authContextState.js';
-import { useChat } from './context/chatContextState.js';
+import { useChatSummary } from './context/chatContextState.js';
 import { useCart } from './context/cartContextState.js';
 import { canManageListing } from './lib/permissions.js';
+import { useBlockingLoadingEffect } from './lib/loadingTracker.js';
 import { IS_DEMO_MODE } from './lib/demoMode.js';
 import { categories } from './lib/categories.js';
 import { listingsApi } from './api/listingsApi.js';
@@ -76,7 +77,7 @@ export default function Dashboard({ onGoToLogin }) {
   const location = useLocation();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
-  const { openChatWithItem, closeChat, isOpen: isChatOpen, isMinimized: isChatMinimized } = useChat();
+  const { openChatWithItem, closeChat, isOpen: isChatOpen, isMinimized: isChatMinimized } = useChatSummary();
   const {
     adminAlert,
     setAdminAlert,
@@ -616,6 +617,12 @@ export default function Dashboard({ onGoToLogin }) {
     [catalogTab, user, myListings, visibleListings, backendPublicState.items]
   );
   const myListingsCount = myListings.length;
+
+  useBlockingLoadingEffect(
+    (IS_DEMO_MODE ? reduxListingsStatus : backendPublicState.status) === 'loading' &&
+      activeScopedProducts.length === 0,
+    'dashboard'
+  );
 
   const { pendingCount, categoryCounts } = useMemo(() => {
     let pending = 0;

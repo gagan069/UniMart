@@ -376,9 +376,16 @@ export default function ChatModal() {
             {/* Conversations List */}
             <div className="unimart-chat-sidebar-list">
               {!IS_DEMO_MODE && inboxPagination?.loading && conversations.length === 0 ? (
-                <div className="unimart-chat-empty-sidebar">
-                  <div className="spinner-border spinner-border-sm text-danger mb-2" role="status" aria-hidden="true" />
-                  <p className="unimart-chat-empty-text mb-0">Loading campus conversations...</p>
+                <div className="unimart-chat-skeleton-list" role="status" aria-busy="true" aria-label="Loading campus conversations">
+                  {[0, 1, 2, 3].map((idx) => (
+                    <div key={idx} className="unimart-chat-skeleton-row" aria-hidden="true">
+                      <div className="unimart-skeleton-block rounded-circle flex-shrink-0" style={{ width: '42px', height: '42px' }} />
+                      <div className="d-flex flex-column gap-2 flex-grow-1" style={{ minWidth: 0 }}>
+                        <div className="unimart-skeleton-block" style={{ height: '13px', width: '62%' }} />
+                        <div className="unimart-skeleton-block" style={{ height: '11px', width: '84%' }} />
+                      </div>
+                    </div>
+                  ))}
                 </div>
               ) : !IS_DEMO_MODE && inboxPagination?.error && conversations.length === 0 ? (
                 <div className="unimart-chat-empty-sidebar">
@@ -655,11 +662,17 @@ export default function ChatModal() {
                   )}
 
                   {!IS_DEMO_MODE && conv.loadingInitialHistory && (!conv.messages || conv.messages.length === 0) ? (
-                    <div className="unimart-chat-start-notice">
-                      <div className="spinner-border spinner-border-sm text-danger mb-2" role="status" aria-hidden="true" />
-                      <p className="text-muted mb-0" style={{ fontSize: '0.82rem' }}>
-                        Loading conversation history...
-                      </p>
+                    <div className="unimart-chat-skeleton-bubbles" role="status" aria-busy="true" aria-label="Loading conversation history">
+                      <div className="unimart-chat-skeleton-bubble is-host" aria-hidden="true">
+                        <div className="unimart-skeleton-block mb-2" style={{ height: '12px', width: '78%' }} />
+                        <div className="unimart-skeleton-block" style={{ height: '12px', width: '52%' }} />
+                      </div>
+                      <div className="unimart-chat-skeleton-bubble is-mine" aria-hidden="true">
+                        <div className="unimart-skeleton-block" style={{ height: '12px', width: '74%' }} />
+                      </div>
+                      <div className="unimart-chat-skeleton-bubble is-host" aria-hidden="true">
+                        <div className="unimart-skeleton-block" style={{ height: '12px', width: '64%' }} />
+                      </div>
                     </div>
                   ) : !IS_DEMO_MODE && conv.historyError && (!conv.messages || conv.messages.length === 0) ? (
                     <div className="unimart-chat-start-notice">

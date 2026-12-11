@@ -2,7 +2,7 @@ import React, { useState, useCallback, useMemo, useEffect, useRef } from 'react'
 import { useAuth } from './authContextState.js';
 import { getAccountKey } from '../lib/accountStorage.js';
 import { IS_DEMO_MODE } from '../lib/demoMode.js';
-import { ChatContext } from './chatContextState.js';
+import { ChatContext, ChatSummaryContext } from './chatContextState.js';
 import chatApi from '../api/chatApi.js';
 import { isAbortError } from '../api/httpClient.js';
 import {
@@ -1057,12 +1057,25 @@ export function ChatProvider({ children }) {
 
   const conversations = IS_DEMO_MODE ? chatStore.conversations : backendConversationsView;
 
+  const demoConversationsRef = useRef(chatStore.conversations);
+  useEffect(() => {
+    demoConversationsRef.current = chatStore.conversations;
+  }, [chatStore.conversations]);
+
   const demoUnreadTotal = useMemo(
     () => chatStore.conversations.reduce((acc, conv) => acc + (conv.unreadCount || 0), 0),
     [chatStore.conversations]
   );
 
   const unreadTotal = IS_DEMO_MODE ? demoUnreadTotal : unreadSummary.totalUnreadMessages;
+
+  const unreadConversationsCount = useMemo(
+    () =>
+      IS_DEMO_MODE
+        ? chatStore.conversations.filter((c) => (c.unreadCount || 0) > 0).length
+        : unreadSummary.unreadConversationsCount,
+    [chatStore.conversations, unreadSummary.unreadConversationsCount]
+  );
 
   const activeConversation = useMemo(() => {
     if (IS_DEMO_MODE) {
@@ -1125,7 +1138,7 @@ export function ChatProvider({ children }) {
           dateLabel: 'Today'
         };
 
-        const existing = chatStore.conversations.find(
+        const existing = demoConversationsRef.current.find(
           (c) => String(c.listing?.id) === String(item.id)
         );
 
@@ -1255,7 +1268,7 @@ export function ChatProvider({ children }) {
         throw err;
       }
     },
-    [chatStore.conversations, isCurrentScope, loadInboxPage, loadInitialHistory, setDemoConversations, upsertMappedConversation]
+    [isCurrentScope, loadInboxPage, loadInitialHistory, setDemoConversations, upsertMappedConversation]
   );
 
   const openConversation = useCallback(
@@ -1762,9 +1775,7 @@ export function ChatProvider({ children }) {
       isOpen,
       isMinimized,
       unreadTotal,
-      unreadConversationsCount: IS_DEMO_MODE
-        ? conversations.filter((c) => (c.unreadCount || 0) > 0).length
-        : unreadSummary.unreadConversationsCount,
+      unreadConversationsCount,
       composerDraft,
       setComposerDraft,
       inboxPagination,
@@ -1793,7 +1804,7 @@ export function ChatProvider({ children }) {
       isOpen,
       isMinimized,
       unreadTotal,
-      unreadSummary.unreadConversationsCount,
+      unreadConversationsCount,
       composerDraft,
       setComposerDraft,
       inboxPagination,
@@ -1817,5 +1828,44 @@ export function ChatProvider({ children }) {
     ]
   );
 
-  return <ChatContext.Provider value={chatValue}>{children}</ChatContext.Provider>;
+  const activeParticipantLabel = activeConversation?.participant
+    ? activeConversation.participant.shortName || activeConversation.participant.name || 'Conversations'
+    : activeConversation
+      ? 'Conversations'
+      : null;
+
+  const chatSummaryValue = useMemo(
+    () => ({
+      isOpen,
+      isMinimized,
+      unreadTotal,
+      unreadConversationsCount,
+      activeParticipantLabel,
+      openChatWithItem,
+      openConversation,
+      openInbox,
+      closeChat,
+      toggleChat,
+      toggleMinimize
+    }),
+    [
+      isOpen,
+      isMinimized,
+      unreadTotal,
+      unreadConversationsCount,
+      activeParticipantLabel,
+      openChatWithItem,
+      openConversation,
+      openInbox,
+      closeChat,
+      toggleChat,
+      toggleMinimize
+    ]
+  );
+
+  return (
+    <ChatSummaryContext.Provider value={chatSummaryValue}>
+      <ChatContext.Provider value={chatValue}>{children}</ChatContext.Provider>
+    </ChatSummaryContext.Provider>
+  );
 }

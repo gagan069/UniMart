@@ -3,12 +3,13 @@ import { Link, useNavigate } from 'react-router-dom';
 import { useDispatch, useSelector } from 'react-redux';
 import { useTheme } from '../context/themeContextState.js';
 import { useAuth } from '../context/authContextState.js';
-import { useChat } from '../context/chatContextState.js';
+import { useChatSummary } from '../context/chatContextState.js';
 import { useCart } from '../context/cartContextState.js';
 import { categories } from '../lib/categories.js';
 import { isUserListingOwner } from '../lib/constants.js';
 import { canManageListing } from '../lib/permissions.js';
 import { canViewListingDetails } from '../lib/listingUtils.js';
+import { useBlockingLoadingEffect } from '../lib/loadingTracker.js';
 import { IS_DEMO_MODE } from '../lib/demoMode.js';
 import {
   fetchListings,
@@ -43,7 +44,7 @@ export default function SavedPage() {
   const dispatch = useDispatch();
   const { theme, toggleTheme } = useTheme();
   const { user, logout } = useAuth() || {};
-  const { openChatWithItem, closeChat, isOpen: isChatOpen, isMinimized: isChatMinimized } = useChat();
+  const { openChatWithItem, closeChat, isOpen: isChatOpen, isMinimized: isChatMinimized } = useChatSummary();
   const {
     adminAlert,
     setAdminAlert,
@@ -250,6 +251,7 @@ export default function SavedPage() {
   const isLoading =
     (wishlistStatus === 'loading' || (IS_DEMO_MODE && listingsStatus === 'loading')) &&
     displaySavedItems.length === 0;
+  useBlockingLoadingEffect(isLoading, 'saved');
 
   return (
     <div className="unimart-dashboard-wrap">

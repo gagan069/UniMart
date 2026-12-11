@@ -4,7 +4,7 @@ import { useSelector } from 'react-redux';
 import { isAdmin as checkIsAdmin } from '../lib/permissions.js';
 import { IS_DEMO_MODE } from '../lib/demoMode.js';
 import { selectWishlistCount } from '../store/selectors.js';
-import { useChat } from '../context/chatContextState.js';
+import { useChatSummary } from '../context/chatContextState.js';
 import { useCart } from '../context/cartContextState.js';
 import { formatNotificationTime } from '../lib/accountStorage.js';
 import { formatListingPrice } from '../lib/constants.js';
@@ -64,7 +64,7 @@ const Navbar = memo(function Navbar({
     unreadTotal = 0,
     toggleChat,
     openChatWithItem
-  } = useChat() || {};
+  } = useChatSummary() || {};
 
   const {
     cartItems = [],

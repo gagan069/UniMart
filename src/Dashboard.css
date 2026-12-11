@@ -1144,8 +1144,7 @@
   height: 28px;
   border-radius: 50%;
   border: 1px solid rgba(255, 255, 255, 0.45);
-  background: rgba(15, 23, 42, 0.65);
-  backdrop-filter: blur(4px);
+  background: rgba(15, 23, 42, 0.82);
   color: #ffffff;
   display: flex;
   align-items: center;
@@ -1194,8 +1193,7 @@
   position: absolute;
   bottom: 8px;
   right: 8px;
-  background: rgba(15, 23, 42, 0.75);
-  backdrop-filter: blur(4px);
+  background: rgba(15, 23, 42, 0.86);
   color: #ffffff;
   font-size: 0.68rem;
   font-weight: 700;
@@ -1245,7 +1243,6 @@
   height: 56px;
   border-radius: 18px;
   background: rgba(255, 255, 255, 0.96);
-  backdrop-filter: blur(8px);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1270,7 +1267,6 @@
   padding: 0.26rem 0.85rem;
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.95);
-  backdrop-filter: blur(6px);
   color: #374151;
   white-space: nowrap;
   z-index: 3;
@@ -3146,8 +3142,6 @@
   align-items: flex-end;
   justify-content: space-around;
   background: rgba(255, 255, 255, 0.96);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
   border-top: 1px solid rgba(112, 24, 44, 0.1);
   box-shadow: 0 -6px 24px rgba(0, 0, 0, 0.06);
   padding: 0.4rem 0.25rem calc(0.4rem + var(--unimart-safe-bottom, 0px));
