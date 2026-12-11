@@ -123,7 +123,12 @@ export default function AdminPage() {
 
   const [adminPage, setAdminPage] = useState(1);
   const [adminRefreshNonce, setAdminRefreshNonce] = useState(0);
+  const [isAdminRefreshing, setIsAdminRefreshing] = useState(false);
+  const [lastUpdatedAt, setLastUpdatedAt] = useState(null);
+  const refreshSeqRef = useRef(0);
+  const lastAutoRefreshAtRef = useRef(0);
   const triggerAdminRefresh = useCallback(() => {
+    lastAutoRefreshAtRef.current = Date.now();
     setAdminRefreshNonce((n) => n + 1);
   }, []);
 
@@ -168,9 +173,33 @@ export default function AdminPage() {
   });
 
   useEffect(() => {
+    const requestSeq = ++refreshSeqRef.current;
+
     if (IS_DEMO_MODE) {
-      dispatch(fetchListings({ currentUser: user }));
-      return undefined;
+      let active = true;
+      let demoSettled = false;
+      Promise.resolve().then(() => {
+        if (active && !demoSettled && refreshSeqRef.current === requestSeq) {
+          setIsAdminRefreshing(true);
+        }
+      });
+      Promise.resolve(dispatch(fetchListings({ currentUser: user })))
+        .then((res) => {
+          demoSettled = true;
+          if (!active || refreshSeqRef.current !== requestSeq) return;
+          if (!res?.error) {
+            setLastUpdatedAt(new Date());
+          }
+        })
+        .finally(() => {
+          demoSettled = true;
+          if (active && refreshSeqRef.current === requestSeq) {
+            setIsAdminRefreshing(false);
+          }
+        });
+      return () => {
+        active = false;
+      };
     }
 
     const controller = new AbortController();
@@ -191,7 +220,8 @@ export default function AdminPage() {
 
     let settled = false;
     Promise.resolve().then(() => {
-      if (!settled && !controller.signal.aborted) {
+      if (!settled && !controller.signal.aborted && refreshSeqRef.current === requestSeq) {
+        setIsAdminRefreshing(true);
         setBackendPendingState((prev) => ({ ...prev, status: 'loading', error: null }));
         setBackendCatalogState((prev) => ({ ...prev, status: 'loading', error: null }));
       }
@@ -222,7 +252,7 @@ export default function AdminPage() {
     Promise.all([summaryPromise, pendingPromise, catalogPromise])
       .then(([sumRes, pendRes, catRes]) => {
         settled = true;
-        if (controller.signal.aborted) return;
+        if (controller.signal.aborted || refreshSeqRef.current !== requestSeq) return;
         setBackendSummary(sumRes.summary || null);
         setBackendPendingState({
           items: pendRes.items,
@@ -241,34 +271,46 @@ export default function AdminPage() {
         catRes.items.forEach((item) => item?.id != null && merged.set(String(item.id), item));
         pendRes.items.forEach((item) => item?.id != null && merged.set(String(item.id), item));
         dispatch(setListingsSnapshot([...merged.values()]));
+        setLastUpdatedAt(new Date());
       })
       .catch((err) => {
         settled = true;
-        if (isAbortError(err) || controller.signal.aborted) return;
+        if (isAbortError(err) || controller.signal.aborted || refreshSeqRef.current !== requestSeq) return;
         const msg = err.message || 'Unable to load moderation catalog.';
         setBackendPendingState((prev) => ({ ...prev, status: 'failed', error: msg }));
         setBackendCatalogState((prev) => ({ ...prev, status: 'failed', error: msg }));
+      })
+      .finally(() => {
+        if (!controller.signal.aborted && refreshSeqRef.current === requestSeq) {
+          setIsAdminRefreshing(false);
+        }
       });
 
     return () => controller.abort();
   }, [dispatch, user, statusFilter, categoryFilter, debouncedSearch, adminPage, adminRefreshNonce]);
 
   useEffect(() => {
-    if (IS_DEMO_MODE) return undefined;
-    const refreshIfIdle = () => {
-      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
-      if (confirmModal.isOpen || previewModalItem || isModeratingRef.current) return;
-      triggerAdminRefresh();
-    };
-    const intervalId = setInterval(refreshIfIdle, 25000);
+    if (IS_DEMO_MODE) {
+      if (typeof window === 'undefined') return undefined;
+      const handleStorage = (event) => {
+        if (event.key && event.key.startsWith('unimart_db_v6_')) {
+          triggerAdminRefresh();
+        }
+      };
+      window.addEventListener('storage', handleStorage);
+      return () => window.removeEventListener('storage', handleStorage);
+    }
+
     const handleVisibility = () => {
-      if (document.visibilityState === 'visible') refreshIfIdle();
+      if (typeof document === 'undefined' || document.visibilityState !== 'visible') return;
+      if (confirmModal.isOpen || previewModalItem || isModeratingRef.current) return;
+      if (Date.now() - lastAutoRefreshAtRef.current < 60_000) return;
+      triggerAdminRefresh();
     };
     if (typeof document !== 'undefined') {
       document.addEventListener('visibilitychange', handleVisibility);
     }
     return () => {
-      clearInterval(intervalId);
       if (typeof document !== 'undefined') {
         document.removeEventListener('visibilitychange', handleVisibility);
       }
@@ -844,13 +886,35 @@ export default function AdminPage() {
                 <h1 className="adm-page-title">{viewTitle}</h1>
                 <p className="adm-page-subtitle">{viewSubtitle}</p>
               </div>
-              {activeView === 'overview' && pendingCount > 0 && (
-                <div className="adm-head-status">
+              <div className="adm-head-status">
+                {activeView === 'overview' && pendingCount > 0 && (
                   <span className="adm-status-chip badge-pending">
                     {pendingCount} awaiting moderation
                   </span>
-                </div>
-              )}
+                )}
+                <span className="adm-last-updated" id="admin-last-updated" aria-live="polite">
+                  {lastUpdatedAt
+                    ? `Updated ${lastUpdatedAt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}`
+                    : 'Syncing...'}
+                </span>
+                <button
+                  type="button"
+                  id="admin-refresh-btn"
+                  className="adm-btn adm-btn-outline adm-refresh-btn"
+                  onClick={triggerAdminRefresh}
+                  disabled={isAdminRefreshing}
+                  aria-label="Refresh admin listings"
+                >
+                  <span
+                    className={`material-symbols-outlined ${isAdminRefreshing ? 'adm-spin' : ''}`}
+                    style={{ fontSize: '16px' }}
+                    aria-hidden="true"
+                  >
+                    refresh
+                  </span>
+                  <span>{isAdminRefreshing ? 'Refreshing...' : 'Refresh'}</span>
+                </button>
+              </div>
             </div>
 
             {/* Restrained Horizontal Statistics Band */}
@@ -876,7 +940,7 @@ export default function AdminPage() {
                 <button
                   type="button"
                   className="adm-btn adm-btn-primary"
-                  onClick={() => (IS_DEMO_MODE ? dispatch(fetchListings({ currentUser: user })) : triggerAdminRefresh())}
+                  onClick={triggerAdminRefresh}
                 >
                   Retry
                 </button>

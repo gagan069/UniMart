@@ -714,4 +714,44 @@ class AuthIntegrationTest {
         {"email":"purpose.test@chitkara.edu.in","password":"ResetPass#456"}
         """).statusCode());
   }
+
+  @Test
+  void campusNatAllowsThirtyPlusDistinctStudentsWhileEnforcingIpFailureLimit() throws Exception {
+    UserDao userDao = new UserDao(dbManager);
+    String sharedPassHash = new PasswordHasher().hash("CampusPass#2026");
+
+    // Seed 32 verified students sharing the same campus NAT IP
+    for (int i = 0; i < 32; i++) {
+      String email = "wifi.s" + i + "@chitkara.edu.in";
+      userDao.upsertDevelopmentAccount(
+          "Wifi Student " + i,
+          email,
+          String.format("251099%04d", 1000 + i),
+          "CSE",
+          "student",
+          sharedPassHash,
+          clock.instant()
+      );
+    }
+
+    for (int i = 0; i < 32; i++) {
+      HttpClient c = newCookieClient();
+      HttpResponse<String> ok = postJson(c, "/api/auth/login", String.format("""
+          {"email":"wifi.s%d@chitkara.edu.in","password":"CampusPass#2026"}
+          """, i));
+      assertEquals(200, ok.statusCode(), "Student " + i + " should sign in cleanly from shared campus IP");
+    }
+
+    // Repeated wrong logins across distinct accounts hit IP failure ceiling (25), without clearing earlier account buckets
+    for (int i = 0; i < 25; i++) {
+      HttpClient c = newCookieClient();
+      assertEquals(401, postJson(c, "/api/auth/login", String.format("""
+          {"email":"wifi.s%d@chitkara.edu.in","password":"WrongPassword123"}
+          """, i % 10)).statusCode());
+    }
+    HttpResponse<String> ipBlocked = postJson(newCookieClient(), "/api/auth/login", """
+        {"email":"wifi.s30@chitkara.edu.in","password":"CampusPass#2026"}
+        """);
+    assertEquals(429, ipBlocked.statusCode());
+  }
 }

@@ -181,6 +181,7 @@ export const listingsApi = {
         : null,
       meetupSpot: (data.meetupSpot || data.notes || data.meetup_spot || '').trim(),
       hasNotes: Boolean(data.hasNotes ?? data.has_notes),
+      ...(data.clientRequestId ? { clientRequestId: String(data.clientRequestId).trim() } : {}),
       photos
     };
 

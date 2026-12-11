@@ -677,4 +677,53 @@ class ListingIntegrationTest {
     ImageIO.write(img, "png", out);
     return "data:image/png;base64," + Base64.getEncoder().encodeToString(out.toByteArray());
   }
+
+  @Test
+  void clientRequestIdPreventsDuplicateRetryWhileSameTitleSeparateItemsSucceed() throws Exception {
+    HttpClient client = newCookieClient();
+    login(client, "alpha.m4@chitkara.edu.in", "AlphaPass#2026");
+
+    String png = samplePngDataUri(new Color(112, 24, 44), 300, 220);
+    String bodyA = String.format("""
+        {
+          "title": "TI-84 Plus Calculator",
+          "description": "Clean scientific graphing calculator used one semester.",
+          "category_id": "lab-engineering-gear",
+          "condition": "Like New",
+          "price": 2400,
+          "meetupSpot": "Turing Block",
+          "clientRequestId": "m9-req-retry-001",
+          "photos": [{"data": "%s"}]
+        }
+        """, png);
+
+    HttpResponse<String> first = postJson(client, "/api/listings", bodyA, true);
+    assertEquals(201, first.statusCode());
+    long firstId = JsonParser.parseString(first.body()).getAsJsonObject()
+        .getAsJsonObject("listing").get("id").getAsLong();
+
+    HttpResponse<String> retry = postJson(client, "/api/listings", bodyA, true);
+    assertEquals(201, retry.statusCode());
+    long retryId = JsonParser.parseString(retry.body()).getAsJsonObject()
+        .getAsJsonObject("listing").get("id").getAsLong();
+    assertEquals(firstId, retryId);
+
+    String bodyB = String.format("""
+        {
+          "title": "TI-84 Plus Calculator",
+          "description": "Second copy of graphing calculator in fair condition.",
+          "category_id": "lab-engineering-gear",
+          "condition": "Fair",
+          "price": 1700,
+          "meetupSpot": "Library",
+          "clientRequestId": "m9-req-retry-002",
+          "photos": [{"data": "%s"}]
+        }
+        """, png);
+    HttpResponse<String> second = postJson(client, "/api/listings", bodyB, true);
+    assertEquals(201, second.statusCode());
+    long secondId = JsonParser.parseString(second.body()).getAsJsonObject()
+        .getAsJsonObject("listing").get("id").getAsLong();
+    assertNotEquals(firstId, secondId);
+  }
 }

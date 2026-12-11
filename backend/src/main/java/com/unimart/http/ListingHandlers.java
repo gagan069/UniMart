@@ -98,6 +98,7 @@ public class ListingHandlers {
     String notes;
     Boolean hasNotes;
     Boolean has_notes;
+    String clientRequestId;
     List<PhotoItemPayload> photos;
   }
 
@@ -281,7 +282,8 @@ public class ListingHandlers {
         firstNonNull(req.origPrice, req.original_price, req.originalPrice),
         firstNonBlank(req.meetupSpot, req.meetup_spot, req.notes),
         req.hasNotes != null ? req.hasNotes : req.has_notes,
-        photoInputs
+        photoInputs,
+        req.clientRequestId
     );
 
     ListingRecord created = listingService.createListing(session.user(), command);

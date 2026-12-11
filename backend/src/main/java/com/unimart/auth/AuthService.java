@@ -298,32 +298,46 @@ public class AuthService {
   }
 
   public LoginOutcome login(String rawEmail, String rawPassword, boolean rememberMe, String clientIp) {
+    Duration loginWindow = Duration.ofMinutes(5);
+    // Generous request-volume ceiling per shared campus IP; separate from failed-attempt tracking
     rateLimiter.checkAndConsume(
-        "login:ip:" + clientIp,
+        "login:ip:req:" + clientIp,
+        120,
+        loginWindow,
+        "Too many sign-in requests from this network address. Please wait before trying again."
+    );
+
+    String ipFailKey = "login:ip:fail:" + clientIp;
+    rateLimiter.checkNotExceeded(
+        ipFailKey,
         25,
-        Duration.ofMinutes(5),
-        "Too many login attempts from this network address. Please wait before trying again."
+        loginWindow,
+        "Too many failed login attempts from this network address. Please wait before trying again."
     );
 
     String email = AuthValidator.normalizeEmail(rawEmail);
     String password = AuthValidator.validateLoginPassword(rawPassword);
 
     String accountKey = "login:acct:" + clientIp + ":" + email;
-    rateLimiter.checkAndConsume(
+    rateLimiter.checkNotExceeded(
         accountKey,
         8,
-        Duration.ofMinutes(5),
+        loginWindow,
         "Too many failed sign-in attempts for this account. Please wait a few minutes and try again."
     );
 
     Optional<UserDao.UserWithCredentials> maybeRecord = userDao.findWithCredentialsByEmail(email);
     if (maybeRecord.isEmpty()) {
       passwordHasher.performDummyVerify(password);
+      rateLimiter.recordAttempt(ipFailKey, loginWindow);
+      rateLimiter.recordAttempt(accountKey, loginWindow);
       throw ApiException.unauthorized("INVALID_CREDENTIALS", "Invalid email or password.");
     }
 
     UserDao.UserWithCredentials record = maybeRecord.get();
     if (record.passwordHash() == null || !passwordHasher.verify(password, record.passwordHash())) {
+      rateLimiter.recordAttempt(ipFailKey, loginWindow);
+      rateLimiter.recordAttempt(accountKey, loginWindow);
       throw ApiException.unauthorized("INVALID_CREDENTIALS", "Invalid email or password.");
     }
 
@@ -341,6 +355,7 @@ public class AuthService {
       );
     }
 
+    // Reset only this account's failed-attempt counter; do not clear IP-wide failure history
     rateLimiter.reset(accountKey);
     return issueSessionForUser(user, rememberMe, clock.instant());
   }

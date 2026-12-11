@@ -935,7 +935,8 @@ public class ListingDao {
       for (String term : query.searchTerms()) {
         String lowerTerm = term.toLowerCase(Locale.ROOT);
         if (lowerTerm.matches("^[a-z0-9]+$")) {
-          where.append(" AND REGEXP_LIKE(").append(haystackExpr).append(", ?)");
+          // Use `expr REGEXP ?` rather than `REGEXP_LIKE` for MySQL 8 and MariaDB compatibility
+          where.append(" AND (").append(haystackExpr).append(" REGEXP ?)");
           params.add("(^|[^a-z0-9])" + lowerTerm);
         } else {
           where.append(" AND ").append(haystackExpr).append(" LIKE ? ESCAPE '\\\\'");

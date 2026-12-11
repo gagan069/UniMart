@@ -80,7 +80,7 @@ public class MessageDao {
 
     try (Connection conn = dbManager.openConnection()) {
       boolean prevAuto = conn.getAutoCommit();
-      conn.setAutoCommit(false);
+      int prevIsolation = ConversationDao.enterReadCommittedTx(conn);
       try {
         ConversationDao.requireActiveVerifiedUser(conn, actor.id());
 
@@ -235,7 +235,7 @@ public class MessageDao {
         ConversationDao.safeRollback(conn, ex);
         throw ex;
       } finally {
-        ConversationDao.restoreAutoCommit(conn, prevAuto);
+        ConversationDao.restoreTx(conn, prevAuto, prevIsolation);
       }
     }
   }
@@ -357,7 +357,7 @@ public class MessageDao {
 
     try (Connection conn = dbManager.openConnection()) {
       boolean prevAuto = conn.getAutoCommit();
-      conn.setAutoCommit(false);
+      int prevIsolation = ConversationDao.enterReadCommittedTx(conn);
       try {
         ConversationDao.requireActiveVerifiedUser(conn, actor.id());
 
@@ -417,7 +417,7 @@ public class MessageDao {
         ConversationDao.safeRollback(conn, ex);
         throw ex;
       } finally {
-        ConversationDao.restoreAutoCommit(conn, prevAuto);
+        ConversationDao.restoreTx(conn, prevAuto, prevIsolation);
       }
     }
   }

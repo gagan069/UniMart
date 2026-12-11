@@ -190,6 +190,27 @@ export const listingsApi = {
     const users = getTable('users') || [];
     const pendingEdits = getTable('listing_pending_edits') || [];
 
+    const clientRequestId = data.clientRequestId ? String(data.clientRequestId).trim() : '';
+    const cleanedTitle = (data.title || '').trim();
+    if (clientRequestId) {
+      const existing = listings.find(
+        (l) => String(l.seller_id) === String(currentUser.id) && l.client_request_id === clientRequestId
+      );
+      if (existing) {
+        const samePayload =
+          existing.title === cleanedTitle &&
+          Number(existing.price) === Number(data.price) &&
+          existing.category_id === (data.category_id || 'books-notes');
+        if (!samePayload) {
+          throw new Error('This request key was already used for a different listing draft.');
+        }
+        return {
+          data: populateListing(existing, photosTable, users, pendingEdits),
+          message: 'Listing submitted for campus admin approval.'
+        };
+      }
+    }
+
     const prevListings = [...listings];
     const prevPhotos = [...photosTable];
 
@@ -197,7 +218,7 @@ export const listingsApi = {
     const newListing = {
       id: newId,
       seller_id: currentUser.id,
-      title: (data.title || '').trim(),
+      title: cleanedTitle,
       category_id: data.category_id || 'books-notes',
       subcategory_id: data.subcategory_id || null,
       price: Number(data.price),
@@ -206,6 +227,7 @@ export const listingsApi = {
       meetup_spot: data.notes || data.meetup_spot || 'Library Entrance',
       description: data.description || '',
       has_notes: Boolean(data.hasNotes || data.has_notes),
+      ...(clientRequestId ? { client_request_id: clientRequestId } : {}),
       badge: data.badge || null,
       status: 'pending', // Starts pending admin approval
       pending_type: 'new',

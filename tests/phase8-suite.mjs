@@ -46,7 +46,7 @@ async function signOut(client) {
   await wait(200);
   await client.evalExpr(`(() => {
     const btn = Array.from(document.querySelectorAll('button')).find(
-      (b) => /sign out/i.test(b.textContent || '') && b.offsetParent !== null
+      (b) => (/sign out/i.test(b.textContent || '') || /sign out/i.test(b.getAttribute('aria-label') || '')) && b.offsetParent !== null
     );
     if (btn) btn.click();
   })()`);

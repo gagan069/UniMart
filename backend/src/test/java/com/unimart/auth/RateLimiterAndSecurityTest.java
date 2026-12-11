@@ -79,6 +79,48 @@ class RateLimiterAndSecurityTest {
   }
 
   @Test
+  void sharedCampusIpAllowsSeparateFailureCountersAndWindowReset() {
+    MutableClock clock = new MutableClock(Instant.parse("2026-12-11T05:00:00Z"));
+    RateLimiter limiter = new RateLimiter(clock);
+    Duration window = Duration.ofMinutes(5);
+    String ipReqKey = "login:ip:req:10.0.1.50";
+    String ipFailKey = "login:ip:fail:10.0.1.50";
+
+    // Simulate 35 distinct legitimate logins from the same campus NAT IP
+    for (int i = 0; i < 35; i++) {
+      limiter.checkAndConsume(ipReqKey, 120, window, "Too many requests");
+      limiter.checkNotExceeded(ipFailKey, 25, window, "Too many failures");
+      limiter.checkNotExceeded("login:acct:10.0.1.50:s" + i + "@chitkara.edu.in", 8, window, "Too many acct failures");
+      limiter.reset("login:acct:10.0.1.50:s" + i + "@chitkara.edu.in");
+    }
+
+    // 8 failures on one account lock only that account while leaving a sibling student's counter untouched
+    String badAcct = "login:acct:10.0.1.50:bad@chitkara.edu.in";
+    for (int i = 0; i < 8; i++) {
+      limiter.checkNotExceeded(badAcct, 8, window, "Too many acct failures");
+      limiter.recordAttempt(ipFailKey, window);
+      limiter.recordAttempt(badAcct, window);
+    }
+    ApiException acctBlocked = assertThrows(ApiException.class, () ->
+        limiter.checkNotExceeded(badAcct, 8, window, "Too many acct failures"));
+    assertEquals(429, acctBlocked.statusCode());
+
+    // Another student on the same IP still passes checkNotExceeded & successful reset keeps ipFailKey intact
+    limiter.checkNotExceeded(ipFailKey, 25, window, "Too many failures");
+    limiter.reset("login:acct:10.0.1.50:good@chitkara.edu.in");
+
+    // 17 more failures across accounts reach 25 -> IP fail guard triggers until window expires
+    for (int i = 0; i < 17; i++) {
+      limiter.recordAttempt(ipFailKey, window);
+    }
+    assertEquals(429, assertThrows(ApiException.class, () ->
+        limiter.checkNotExceeded(ipFailKey, 25, window, "Too many failures")).statusCode());
+
+    clock.advance(window.plusSeconds(1));
+    limiter.checkNotExceeded(ipFailKey, 25, window, "Too many failures");
+  }
+
+  @Test
   void authSettingsRequireSecureCookiesForHttpsOriginsAndEmitCookieFlags() {
     assertThrows(IllegalStateException.class, () ->
         AuthSettings.load(Map.of(

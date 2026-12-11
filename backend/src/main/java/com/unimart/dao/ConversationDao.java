@@ -72,7 +72,7 @@ public class ConversationDao {
 
     try (Connection conn = dbManager.openConnection()) {
       boolean prevAuto = conn.getAutoCommit();
-      conn.setAutoCommit(false);
+      int prevIsolation = enterReadCommittedTx(conn);
       try {
         requireActiveVerifiedUser(conn, actor.id());
 
@@ -162,7 +162,7 @@ public class ConversationDao {
         safeRollback(conn, ex);
         throw ex;
       } finally {
-        restoreAutoCommit(conn, prevAuto);
+        restoreTx(conn, prevAuto, prevIsolation);
       }
     }
   }
@@ -287,7 +287,7 @@ public class ConversationDao {
 
     try (Connection conn = dbManager.openConnection()) {
       boolean prevAuto = conn.getAutoCommit();
-      conn.setAutoCommit(false);
+      int prevIsolation = enterReadCommittedTx(conn);
       try {
         requireActiveVerifiedUser(conn, actor.id());
 
@@ -347,7 +347,7 @@ public class ConversationDao {
         safeRollback(conn, ex);
         throw ex;
       } finally {
-        restoreAutoCommit(conn, prevAuto);
+        restoreTx(conn, prevAuto, prevIsolation);
       }
     }
   }
@@ -388,17 +388,17 @@ public class ConversationDao {
 
   static Optional<ConversationRecord> findByIdForUpdate(Connection conn, long conversationId)
       throws SQLException {
-    String sql = BASE_CONVERSATION_SELECT + " WHERE c.id = ? LIMIT 1 FOR UPDATE OF c";
-    try (PreparedStatement stmt = conn.prepareStatement(sql)) {
-      stmt.setLong(1, conversationId);
-      try (ResultSet rs = stmt.executeQuery()) {
-        if (!rs.next()) {
+    // Lock strictly the conversation row first (`FOR UPDATE` without `OF alias` works identically on MySQL 8 and MariaDB)
+    String lockSql = "SELECT id FROM conversations WHERE id = ? LIMIT 1 FOR UPDATE";
+    try (PreparedStatement lockStmt = conn.prepareStatement(lockSql)) {
+      lockStmt.setLong(1, conversationId);
+      try (ResultSet lockRs = lockStmt.executeQuery()) {
+        if (!lockRs.next()) {
           return Optional.empty();
         }
-        ConversationRecord row = mapConversationRow(rs);
-        return Optional.of(hydratePrimaryPhotos(conn, List.of(row)).get(0));
       }
     }
+    return findByIdWithConnection(conn, conversationId);
   }
 
   static void requireActiveVerifiedUser(Connection conn, long userId) throws SQLException {
@@ -568,6 +568,26 @@ public class ConversationDao {
       conn.rollback();
     } catch (SQLException rollbackEx) {
       primary.addSuppressed(rollbackEx);
+    }
+  }
+
+  static int enterReadCommittedTx(Connection conn) throws SQLException {
+    int prevIsolation = conn.getTransactionIsolation();
+    if (prevIsolation != Connection.TRANSACTION_READ_COMMITTED) {
+      conn.setTransactionIsolation(Connection.TRANSACTION_READ_COMMITTED);
+    }
+    conn.setAutoCommit(false);
+    return prevIsolation;
+  }
+
+  static void restoreTx(Connection conn, boolean prevAuto, int prevIsolation) {
+    restoreAutoCommit(conn, prevAuto);
+    try {
+      if (prevIsolation != Connection.TRANSACTION_READ_COMMITTED) {
+        conn.setTransactionIsolation(prevIsolation);
+      }
+    } catch (SQLException ignored) {
+      // Connection closing in try-with-resources
     }
   }
 

@@ -299,6 +299,10 @@ public class PhotoStorageService {
         throw ApiException.badRequest("INVALID_IMAGE", "Only base64-encoded image uploads are supported.");
       }
       declaredMime = header.substring(0, header.length() - ";base64".length()).trim();
+      if ("image/heic".equals(declaredMime) || "image/heif".equals(declaredMime)
+          || "image/heic-sequence".equals(declaredMime) || "image/heif-sequence".equals(declaredMime)) {
+        throw ApiException.badRequest("UNSUPPORTED_HEIC_FORMAT", HEIC_UNSUPPORTED_MESSAGE);
+      }
       if ("image/svg+xml".equals(declaredMime) || "text/html".equals(declaredMime)) {
         throw ApiException.badRequest("UNSUPPORTED_IMAGE_FORMAT", "SVG and HTML files are not permitted as product photos.");
       }
@@ -325,6 +329,10 @@ public class PhotoStorageService {
     }
     if (decoded.length > settings.maxPhotoBytes()) {
       throw ApiException.payloadTooLarge("Image exceeds maximum allowed size of " + settings.maxPhotoBytes() + " bytes.");
+    }
+
+    if (isHeicSignature(decoded)) {
+      throw ApiException.badRequest("UNSUPPORTED_HEIC_FORMAT", HEIC_UNSUPPORTED_MESSAGE);
     }
 
     String detectedMime = detectMimeFromSignature(decoded);
@@ -423,6 +431,24 @@ public class PhotoStorageService {
       return "image/webp";
     }
     return null;
+  }
+
+  private static final String HEIC_UNSUPPORTED_MESSAGE =
+      "This photo uses Apple's HEIC format. Please upload a JPEG or PNG image instead. "
+          + "On an iPhone, you can use Settings → Camera → Formats → Most Compatible for future photos, "
+          + "or convert this photo to JPEG before uploading.";
+
+  static boolean isHeicSignature(byte[] bytes) {
+    if (bytes == null || bytes.length < 12) {
+      return false;
+    }
+    // ISO Base Media File Format: bytes 4..7 == 'ftyp', bytes 8..11 == major brand
+    if (bytes[4] != 'f' || bytes[5] != 't' || bytes[6] != 'y' || bytes[7] != 'p') {
+      return false;
+    }
+    String brand = new String(bytes, 8, 4, StandardCharsets.US_ASCII).toLowerCase(Locale.ROOT);
+    return "heic".equals(brand) || "heix".equals(brand) || "hevc".equals(brand)
+        || "hevx".equals(brand) || "mif1".equals(brand) || "msf1".equals(brand);
   }
 
   private static int[] parseAndValidateWebpContainer(byte[] data) {

@@ -8,7 +8,7 @@ const assetLoaderSource = `
       return { shortCircuit: true, format: 'module', source: 'export default "stub-asset";' };
     }
     if (url.endsWith('/src/lib/demoMode.js')) {
-      return { shortCircuit: true, format: 'module', source: 'export const IS_DEMO_MODE = false;' };
+      return { shortCircuit: true, format: 'module', source: 'export const IS_DEMO_MODE = false; export const IS_PUBLIC_SHOWCASE = false;' };
     }
     return nextLoad(url, context);
   }

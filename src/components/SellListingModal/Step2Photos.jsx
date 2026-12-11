@@ -48,6 +48,7 @@ export default function Step2Photos({
           <button
             type="button"
             className="btn btn-sm btn-link text-decoration-none fw-semibold p-0 text-muted flex-shrink-0"
+            disabled={isSubmitting}
             onClick={() => setCurrentStep(1)}
             title="Edit item details"
           >
@@ -179,6 +180,7 @@ export default function Step2Photos({
                       <button
                         type="button"
                         className="unimart-photo-move-btn"
+                        disabled={isSubmitting}
                         onClick={(e) => {
                           e.stopPropagation();
                           handleMovePhoto(idx, -1);
@@ -193,6 +195,7 @@ export default function Step2Photos({
                       <button
                         type="button"
                         className="unimart-photo-move-btn"
+                        disabled={isSubmitting}
                         onClick={(e) => {
                           e.stopPropagation();
                           handleMovePhoto(idx, 1);
@@ -208,6 +211,7 @@ export default function Step2Photos({
                   <button
                     type="button"
                     className="unimart-photo-remove-btn"
+                    disabled={isSubmitting}
                     onClick={(e) => {
                       e.stopPropagation();
                       handleRemovePhoto(idx);

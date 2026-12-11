@@ -26,6 +26,7 @@ import java.sql.SQLException;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Business logic orchestrator for UniMart M4.1 persistent listings and product photographs.
@@ -44,8 +45,24 @@ public class ListingService {
       Object originalPrice,
       String meetupSpot,
       Boolean hasNotes,
-      List<PhotoUploadInput> photos
-  ) {}
+      List<PhotoUploadInput> photos,
+      String clientRequestId
+  ) {
+    public CreateListingCommand(
+        String title,
+        String description,
+        String categoryId,
+        String subcategoryId,
+        String condition,
+        Object price,
+        Object originalPrice,
+        String meetupSpot,
+        Boolean hasNotes,
+        List<PhotoUploadInput> photos
+    ) {
+      this(title, description, categoryId, subcategoryId, condition, price, originalPrice, meetupSpot, hasNotes, photos, null);
+    }
+  }
 
   public record PatchListingCommand(
       Integer version,
@@ -84,8 +101,15 @@ public class ListingService {
       boolean publicCacheable
   ) {}
 
+  private static final long CLIENT_REQUEST_TTL_MS = 5 * 60 * 1000L;
+  private static final int MAX_IDEMPOTENCY_ENTRIES = 2048;
+
+  private record CachedCreateEntry(long listingId, String fingerprint, long createdAtMs, ListingRecord snapshot) {}
+
   private final ListingDao listingDao;
   private final PhotoStorageService photoStorage;
+  private final ConcurrentHashMap<String, CachedCreateEntry> recentClientCreates = new ConcurrentHashMap<>();
+  private final ConcurrentHashMap<String, Object> createLocks = new ConcurrentHashMap<>();
 
   public ListingService(ListingDao listingDao, PhotoStorageService photoStorage) {
     this.listingDao = Objects.requireNonNull(listingDao, "ListingDao cannot be null");
@@ -156,6 +180,70 @@ public class ListingService {
         command.hasNotes()
     );
 
+    String clientReqId = normalizeClientRequestId(command.clientRequestId());
+    if (clientReqId == null) {
+      return executeCreateListing(actor, validated, command, stageFailureHook, dbFailureHook);
+    }
+
+    String idempKey = actor.id() + ":" + clientReqId;
+    String fingerprint = validated.title() + "|" + validated.categoryId() + "|" + validated.condition() + "|"
+        + validated.price() + "|" + validated.meetupSpot() + "|" + validated.description();
+    Object lock = createLocks.computeIfAbsent(idempKey, ignored -> new Object());
+    try {
+      synchronized (lock) {
+        pruneExpiredIdempotencyEntries();
+        CachedCreateEntry cached = recentClientCreates.get(idempKey);
+        if (cached != null) {
+          if (!cached.fingerprint().equals(fingerprint)) {
+            throw ApiException.conflict(
+                "IDEMPOTENCY_CONFLICT",
+                "clientRequestId has already been used for a different listing."
+            );
+          }
+          try {
+            return listingDao.findById(cached.listingId()).orElse(cached.snapshot());
+          } catch (SQLException ex) {
+            return cached.snapshot();
+          }
+        }
+        ListingRecord created = executeCreateListing(actor, validated, command, stageFailureHook, dbFailureHook);
+        recentClientCreates.put(
+            idempKey,
+            new CachedCreateEntry(created.id(), fingerprint, System.currentTimeMillis(), created)
+        );
+        return created;
+      }
+    } finally {
+      createLocks.remove(idempKey, lock);
+    }
+  }
+
+  private static String normalizeClientRequestId(String raw) {
+    if (raw == null || raw.isBlank()) {
+      return null;
+    }
+    String trimmed = raw.trim();
+    if (trimmed.length() > 80 || !trimmed.matches("^[A-Za-z0-9_.-]+$")) {
+      throw ApiException.badRequest("INVALID_CLIENT_REQUEST_ID", "clientRequestId contains invalid characters.");
+    }
+    return trimmed;
+  }
+
+  private void pruneExpiredIdempotencyEntries() {
+    long cutoff = System.currentTimeMillis() - CLIENT_REQUEST_TTL_MS;
+    recentClientCreates.entrySet().removeIf(entry -> entry.getValue().createdAtMs() < cutoff);
+    if (recentClientCreates.size() > MAX_IDEMPOTENCY_ENTRIES) {
+      recentClientCreates.clear();
+    }
+  }
+
+  private ListingRecord executeCreateListing(
+      AuthUser actor,
+      ValidatedListingInput validated,
+      CreateListingCommand command,
+      StageFailureHook stageFailureHook,
+      TransactionHook dbFailureHook
+  ) {
     StagedPhotoBatch staged;
     try {
       staged = photoStorage.stagePhotos(command.photos(), stageFailureHook);

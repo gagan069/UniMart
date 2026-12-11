@@ -62,6 +62,50 @@ public class RateLimiter {
     }
   }
 
+  /**
+   * Checks whether an already-recorded counter has reached {@code maxAttempts} without incrementing it.
+   * Use alongside {@link #recordAttempt(String, Duration)} so successful logins do not consume failure quota.
+   */
+  public void checkNotExceeded(String key, int maxAttempts, Duration window, String safeMessage) {
+    Instant now = clock.instant();
+    Bucket bucket = buckets.get(key);
+    if (bucket == null) {
+      return;
+    }
+    synchronized (bucket) {
+      Instant windowEnd = bucket.windowStart.plus(window);
+      if (!now.isBefore(windowEnd)) {
+        bucket.windowStart = now;
+        bucket.count = 0;
+        return;
+      }
+      if (bucket.count >= maxAttempts) {
+        long retryAfter = Math.max(1L, Duration.between(now, windowEnd).toSeconds());
+        throw ApiException.tooManyRequests(safeMessage, retryAfter);
+      }
+    }
+  }
+
+  /**
+   * Records a single attempt (e.g. failed credential check) into the bucket's current window.
+   */
+  public void recordAttempt(String key, Duration window) {
+    Instant now = clock.instant();
+    if (buckets.size() > MAX_BUCKETS) {
+      pruneExpired(now, window);
+    }
+
+    Bucket bucket = buckets.computeIfAbsent(key, ignored -> new Bucket(now));
+    synchronized (bucket) {
+      Instant windowEnd = bucket.windowStart.plus(window);
+      if (!now.isBefore(windowEnd)) {
+        bucket.windowStart = now;
+        bucket.count = 0;
+      }
+      bucket.count += 1;
+    }
+  }
+
   public void reset(String key) {
     if (key != null) {
       buckets.remove(key);

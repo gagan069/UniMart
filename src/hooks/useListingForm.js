@@ -39,6 +39,7 @@ export function useListingForm({ user, productList = [], dispatch, setAdminAlert
   const fileInputRef = useRef(null);
   const conditionDropdownRef = useRef(null);
   const isSubmittingRef = useRef(false);
+  const draftClientRequestIdRef = useRef(null);
   const autoCloseTimerRef = useRef(null);
   const editingItemRef = useRef(null);
 
@@ -61,6 +62,7 @@ export function useListingForm({ user, productList = [], dispatch, setAdminAlert
     setIsDragging(false);
     setIsConditionOpen(false);
     setSubmitError('');
+    draftClientRequestIdRef.current = null;
     setFormData({
       ...INITIAL_FORM_DATA,
       seller: user?.name || 'Campus Student'
@@ -697,6 +699,15 @@ export function useListingForm({ user, productList = [], dispatch, setAdminAlert
     }
 
     // New Listing
+    isSubmittingRef.current = true;
+    setIsSubmitting(true);
+    setSubmitError('');
+    if (!draftClientRequestIdRef.current) {
+      draftClientRequestIdRef.current =
+        typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+          ? crypto.randomUUID()
+          : `req-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+    }
     const newListing = {
       seller_id: user.id,
       title: cleanedTitle,
@@ -718,17 +729,15 @@ export function useListingForm({ user, productList = [], dispatch, setAdminAlert
       description: cleanedDesc,
       status: 'pending',
       pendingType: 'new',
+      clientRequestId: draftClientRequestIdRef.current,
       submittedAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
     };
-
-    isSubmittingRef.current = true;
-    setIsSubmitting(true);
-    setSubmitError('');
 
     try {
       const actionResult = await dispatch(createListing({ data: newListing, currentUser: user }));
       if (createListing.fulfilled.match(actionResult)) {
         const createdItem = actionResult.payload;
+        draftClientRequestIdRef.current = null;
         onMutationSuccess?.(createdItem || null);
         onNotify?.({
           eventKey: `create_${createdItem?.id || Date.now()}`,

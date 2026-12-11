@@ -712,6 +712,38 @@
   font-size: 0.85rem;
 }
 
+.adm-head-status {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  flex-wrap: wrap;
+}
+
+.adm-last-updated {
+  font-size: 0.78rem;
+  color: var(--adm-ink-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.adm-refresh-btn {
+  min-height: 34px;
+  padding: 0.35rem 0.75rem;
+  font-size: 0.8rem;
+}
+
+@keyframes adm-rotate {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.adm-spin {
+  animation: adm-rotate 0.85s linear infinite;
+}
+
 /* ================= SUMMARY STRIP ================= */
 .adm-summary-band {
   background: var(--adm-surface);

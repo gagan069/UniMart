@@ -2798,6 +2798,52 @@
   color: #ffffff;
 }
 
+[data-theme="dark"] .unimart-step-pill.active {
+  color: #fda4af;
+}
+
+[data-theme="dark"] .unimart-step-pill.active .unimart-step-num {
+  background: #be123c;
+  color: #ffffff;
+}
+
+[data-theme="dark"] .unimart-step-pill.inactive {
+  color: #cbd5e1;
+}
+
+[data-theme="dark"] .unimart-step-pill.inactive .unimart-step-num {
+  background: #334155;
+  color: #f8fafc;
+}
+
+[data-theme="dark"] .unimart-step-divider {
+  color: #64748b;
+}
+
+[data-theme="dark"] .btn-outline-secondary {
+  color: #cbd5e1;
+  border-color: rgba(148, 163, 184, 0.48);
+}
+
+[data-theme="dark"] .btn-outline-secondary:hover,
+[data-theme="dark"] .btn-outline-secondary:focus-visible {
+  color: #ffffff;
+  background-color: #475569;
+  border-color: #64748b;
+}
+
+[data-theme="dark"] .btn-outline-danger {
+  color: #fda4af;
+  border-color: rgba(251, 113, 133, 0.52);
+}
+
+[data-theme="dark"] .btn-outline-danger:hover,
+[data-theme="dark"] .btn-outline-danger:focus-visible {
+  color: #ffffff;
+  background-color: #be123c;
+  border-color: #e11d48;
+}
+
 [data-theme="dark"] .unimart-card-icon-btn {
   background: #fbf7ef;
   border-color: #d9cebe;

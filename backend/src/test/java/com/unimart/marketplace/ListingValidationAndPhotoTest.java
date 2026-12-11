@@ -196,6 +196,34 @@ class ListingValidationAndPhotoTest {
     );
   }
 
+  @Test
+  void rejectsHeicAndHeifUploadsWithExplicitIphoneGuidance(@TempDir Path tempDir) {
+    PhotoStorageService storage = new PhotoStorageService(MarketplaceSettings.withUploadDir(tempDir));
+
+    byte[] fakeHeicFtyp = new byte[]{
+        0x00, 0x00, 0x00, 0x18,
+        'f', 't', 'y', 'p',
+        'h', 'e', 'i', 'c',
+        0x00, 0x00, 0x00, 0x00
+    };
+    String heicMimePayload = "data:image/heic;base64," + Base64.getEncoder().encodeToString(fakeHeicFtyp);
+    ApiException ex1 = assertThrows(ApiException.class, () -> storage.decodeAndValidateImage(heicMimePayload));
+    assertEquals("UNSUPPORTED_HEIC_FORMAT", ex1.code());
+    assertTrue(ex1.getMessage().contains("Apple's HEIC format"));
+    assertTrue(ex1.getMessage().contains("Most Compatible"));
+
+    // Magic-byte HEIF detection even when MIME is spoofed/omitted
+    byte[] fakeMif1 = new byte[]{
+        0x00, 0x00, 0x00, 0x18,
+        'f', 't', 'y', 'p',
+        'm', 'i', 'f', '1',
+        0x00, 0x00, 0x00, 0x00
+    };
+    String spoofedPayload = "data:image/jpeg;base64," + Base64.getEncoder().encodeToString(fakeMif1);
+    ApiException ex2 = assertThrows(ApiException.class, () -> storage.decodeAndValidateImage(spoofedPayload));
+    assertEquals("UNSUPPORTED_HEIC_FORMAT", ex2.code());
+  }
+
   private static byte[] createSamplePng(int width, int height) throws IOException {
     BufferedImage img = new BufferedImage(width, height, BufferedImage.TYPE_INT_RGB);
     Graphics2D g = img.createGraphics();

@@ -813,6 +813,42 @@ export default function LoginPage({
     );
   }, [auth?.authConfig?.googleAuthConfigured]);
 
+  const isAuthLoading = Boolean(auth?.loading || auth?.authStatus === 'loading');
+  const isAuthenticated = Boolean(auth?.user);
+  const shouldRedirectAway =
+    isAuthenticated &&
+    !verifyState &&
+    !forgotOpen &&
+    !auth?.pendingGoogleCompletion &&
+    !location.state?.allowAuthenticated;
+
+  useEffect(() => {
+    if (!isAuthLoading && shouldRedirectAway) {
+      completeAuthRedirect(auth.user);
+    }
+  }, [isAuthLoading, shouldRedirectAway, auth?.user, completeAuthRedirect]);
+
+  if (isAuthLoading || shouldRedirectAway) {
+    return (
+      <div
+        className="unimart-app-shell d-flex align-items-center justify-content-center"
+        style={{ minHeight: '100vh', padding: '2rem' }}
+        role="status"
+        aria-live="polite"
+        aria-label={shouldRedirectAway ? 'Redirecting to marketplace' : 'Checking session'}
+      >
+        <div className="d-flex align-items-center gap-2 text-muted small fw-medium">
+          <div
+            className="spinner-border spinner-border-sm"
+            style={{ color: 'var(--unimart-maroon, #70182c)' }}
+            aria-hidden="true"
+          />
+          <span>{shouldRedirectAway ? 'Redirecting to marketplace...' : 'Checking session...'}</span>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="unimart-app-shell">
       <DemoShowcaseBanner />
