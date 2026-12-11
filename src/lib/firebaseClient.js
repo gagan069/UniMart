@@ -197,7 +197,9 @@ export async function subscribeToCloudInboxSignal(uid, onSignal, onError) {
     signalRef,
     (snapshot) => {
       if (typeof onSignal === 'function') {
-        onSignal(snapshot.exists() ? snapshot.data() : null);
+        onSignal(snapshot.exists() ? snapshot.data() : null, {
+          fromCache: Boolean(snapshot.metadata?.fromCache)
+        });
       }
     },
     (err) => {

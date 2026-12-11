@@ -277,11 +277,12 @@ export function registerCloudMediaRoutes(router) {
     }
 
     if (isPublicApproved) {
-      // Conservative public cache lifetime for approved catalog photos only.
-      // Documented limitation: removal does not purge edge CDN caches until s-maxage expires (300s).
+      // Approved catalog photos only (immutable content per photoId).
+      // Documented limitation: removal/rejection returns 404 at origin immediately, while browser/edge CDN
+      // caches may continue serving an approved photo for up to 300s (max-age) / 600s (s-maxage).
       sendBinary(res, 200, blobData.buffer, {
         'Content-Type': responseMime,
-        'Cache-Control': 'public, max-age=60, s-maxage=300'
+        'Cache-Control': 'public, max-age=300, s-maxage=600'
       });
     } else {
       sendBinary(res, 200, blobData.buffer, {

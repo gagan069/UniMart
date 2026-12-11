@@ -547,7 +547,7 @@ async function main() {
     // Approved public photo is now accessible without auth with conservative public cache header
     const pubPhoto = await apiReq(baseUrl, approvedArt.photos[0]);
     assert.equal(pubPhoto.status, 200);
-    assert.ok((pubPhoto.headers.get('cache-control') || '').includes('public, max-age=60, s-maxage=300'));
+    assert.ok((pubPhoto.headers.get('cache-control') || '').includes('public, max-age=300, s-maxage=600'));
     pass('Pending edit in-place, self-moderation block, concurrent admin approval race (1 win, 1 409, 1 notification) & public photo access');
 
     // ── 7. Word-Prefix Search, Filters, Sorting, Pagination & Public Field Isolation ──
