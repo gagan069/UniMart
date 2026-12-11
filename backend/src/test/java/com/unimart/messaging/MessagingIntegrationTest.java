@@ -108,8 +108,8 @@ class MessagingIntegrationTest {
     );
     dbManager = new DatabaseManager(testConfig);
     DatabaseReadiness readiness = dbManager.checkReadiness();
-    assertTrue(readiness.ready(), "Expected V007 messaging schema in " + testDb + ": " + readiness.message());
-    assertEquals("V007", readiness.schemaVersion());
+    assertTrue(readiness.ready(), "Expected V008 messaging schema in " + testDb + ": " + readiness.message());
+    assertEquals("V008", readiness.schemaVersion());
   }
 
   @BeforeEach
@@ -1030,6 +1030,167 @@ class MessagingIntegrationTest {
     }
   }
 
+  @Test
+  void f1MessagingLifecycleEndToEndWorksAndEnforcesIsolation() throws Exception {
+    HttpClient buyerClient = login(buyerA.email(), "BuyerPass#2026");
+    HttpClient sellerClient = login(sellerB.email(), "SellerPass#2026");
+    HttpClient intruderClient = login(outsiderC.email(), "OutsiderPass#2026");
+    HttpClient adminClient = login(adminUser.email(), "AdminPass#2026");
+    long listingId = createListing(sellerClient, "F1 Java Calculus Book");
+    assertEquals(200, postJson(adminClient, "/api/admin/listings/" + listingId + "/approve",
+        "{\"expectedListingVersion\":1}").statusCode());
+
+    long convId = startConversation(buyerClient, listingId);
+
+    // 1. Send initial message & seller reply
+    HttpResponse<String> s1 = postJson(buyerClient, "/api/conversations/" + convId + "/messages",
+        """
+        { "body": "Is this book still available?", "clientMessageId": "f1-j-1" }
+        """);
+    assertEquals(201, s1.statusCode(), s1.body());
+    long msg1Id = JsonParser.parseString(s1.body()).getAsJsonObject()
+        .getAsJsonObject("message").get("id").getAsLong();
+
+    HttpResponse<String> s2 = postJson(sellerClient, "/api/conversations/" + convId + "/messages",
+        """
+        { "body": "Yes, meet at Turing Block at 4 PM.", "clientMessageId": "f1-j-2" }
+        """);
+    assertEquals(201, s2.statusCode(), s2.body());
+    long msg2Id = JsonParser.parseString(s2.body()).getAsJsonObject()
+        .getAsJsonObject("message").get("id").getAsLong();
+
+    // 2. Reply to seller's message + reject cross-conversation reply target
+    HttpResponse<String> s3 = postJson(buyerClient, "/api/conversations/" + convId + "/messages",
+        """
+        { "body": "See you at 4 PM!", "clientMessageId": "f1-j-3", "replyToMessageId": %d }
+        """.formatted(msg2Id));
+    assertEquals(201, s3.statusCode(), s3.body());
+    var s3Reply = JsonParser.parseString(s3.body()).getAsJsonObject()
+        .getAsJsonObject("message").getAsJsonObject("replyTo");
+    assertEquals(msg2Id, s3Reply.get("messageId").getAsLong());
+    assertEquals("available", s3Reply.get("status").getAsString());
+
+    HttpResponse<String> badReply = postJson(buyerClient, "/api/conversations/" + convId + "/messages",
+        """
+        { "body": "Bad reply", "clientMessageId": "f1-j-bad", "replyToMessageId": 99999999 }
+        """);
+    assertEquals(400, badReply.statusCode(), badReply.body());
+
+    // 3. Edit sent message + reject non-sender + afterMutationRev sync
+    HttpResponse<String> intruderEdit = patchJson(intruderClient,
+        "/api/conversations/" + convId + "/messages/" + msg1Id,
+        """
+        { "body": "Hacked" }
+        """);
+    assertEquals(404, intruderEdit.statusCode());
+
+    HttpResponse<String> sellerEditBuyerMsg = patchJson(sellerClient,
+        "/api/conversations/" + convId + "/messages/" + msg1Id,
+        """
+        { "body": "Cannot edit others" }
+        """);
+    assertEquals(403, sellerEditBuyerMsg.statusCode());
+
+    HttpResponse<String> editOk = patchJson(buyerClient,
+        "/api/conversations/" + convId + "/messages/" + msg1Id,
+        """
+        { "body": "Is this calculus book still available?", "expectedMutationRev": 0 }
+        """);
+    assertEquals(200, editOk.statusCode(), editOk.body());
+    var editedMsgObj = JsonParser.parseString(editOk.body()).getAsJsonObject().getAsJsonObject("message");
+    assertEquals(true, editedMsgObj.get("isEdited").getAsBoolean());
+    long mutRev1 = editedMsgObj.get("mutationRev").getAsLong();
+    assertTrue(mutRev1 >= 1);
+
+    HttpResponse<String> deltaSync = get(sellerClient, "/api/conversations/" + convId + "/messages?afterMutationRev=0");
+    assertEquals(200, deltaSync.statusCode(), deltaSync.body());
+    assertTrue(deltaSync.body().contains("Is this calculus book still available?"));
+
+    // 4. Delete for me: buyer hides msg1, seller still sees it
+    HttpResponse<String> delMe = deleteReq(buyerClient,
+        "/api/conversations/" + convId + "/messages/" + msg1Id + "?scope=me");
+    assertEquals(200, delMe.statusCode(), delMe.body());
+
+    HttpResponse<String> buyerListAfterHide = get(buyerClient, "/api/conversations/" + convId + "/messages");
+    assertEquals(200, buyerListAfterHide.statusCode());
+    assertFalse(buyerListAfterHide.body().contains("Is this calculus book still available?"));
+
+    HttpResponse<String> sellerListAfterHide = get(sellerClient, "/api/conversations/" + convId + "/messages");
+    assertEquals(200, sellerListAfterHide.statusCode());
+    assertTrue(sellerListAfterHide.body().contains("Is this calculus book still available?"));
+
+    // 5. Delete for everyone: seller retracts msg2 -> clears reactions & redacts buyer's reply quote
+    HttpResponse<String> reactRes = postJson(buyerClient,
+        "/api/conversations/" + convId + "/messages/" + msg2Id + "/reactions",
+        """
+        { "emoji": "👍", "action": "set" }
+        """);
+    assertEquals(200, reactRes.statusCode(), reactRes.body());
+
+    HttpResponse<String> delEveryone = deleteReq(sellerClient,
+        "/api/conversations/" + convId + "/messages/" + msg2Id + "?scope=everyone");
+    assertEquals(200, delEveryone.statusCode(), delEveryone.body());
+    var delMsgObj = JsonParser.parseString(delEveryone.body()).getAsJsonObject().getAsJsonObject("message");
+    assertEquals(true, delMsgObj.get("deletedForEveryone").getAsBoolean());
+    assertEquals("", delMsgObj.get("body").getAsString());
+    assertEquals(0, delMsgObj.getAsJsonArray("reactions").size());
+
+    HttpResponse<String> buyerListAfterRetract = get(buyerClient, "/api/conversations/" + convId + "/messages");
+    assertEquals(200, buyerListAfterRetract.statusCode());
+    assertTrue(buyerListAfterRetract.body().contains("\"status\":\"deleted\""));
+
+    // 6. Archive, inbox search across scopes, and auto-unarchive on incoming message
+    HttpResponse<String> archRes = patchJson(buyerClient,
+        "/api/conversations/" + convId + "/archive",
+        """
+        { "archived": true }
+        """);
+    assertEquals(200, archRes.statusCode(), archRes.body());
+
+    HttpResponse<String> activeInbox = get(buyerClient, "/api/conversations?scope=active");
+    assertEquals(200, activeInbox.statusCode());
+    assertEquals(0, JsonParser.parseString(activeInbox.body()).getAsJsonObject().getAsJsonArray("items").size());
+    assertEquals(1, JsonParser.parseString(activeInbox.body()).getAsJsonObject().get("archivedCount").getAsLong());
+
+    HttpResponse<String> searchArchived = get(buyerClient, "/api/conversations?scope=archived&q=Calculus");
+    assertEquals(200, searchArchived.statusCode());
+    assertEquals(1, JsonParser.parseString(searchArchived.body()).getAsJsonObject().getAsJsonArray("items").size());
+
+    HttpResponse<String> s4 = postJson(sellerClient, "/api/conversations/" + convId + "/messages",
+        """
+        { "body": "Still coming at 4 PM?", "clientMessageId": "f1-j-4" }
+        """);
+    assertEquals(201, s4.statusCode(), s4.body());
+
+    HttpResponse<String> activeAfterIncoming = get(buyerClient, "/api/conversations?scope=active");
+    assertEquals(200, activeAfterIncoming.statusCode());
+    assertEquals(1, JsonParser.parseString(activeAfterIncoming.body()).getAsJsonObject().getAsJsonArray("items").size());
+
+    // 7. Clear chat for buyer: resets unread to 0, keeps seller's messages, admits new incoming message
+    HttpResponse<String> clearRes = postJson(buyerClient, "/api/conversations/" + convId + "/clear", "{}");
+    assertEquals(200, clearRes.statusCode(), clearRes.body());
+    assertEquals(0, JsonParser.parseString(clearRes.body()).getAsJsonObject().get("totalUnreadMessages").getAsLong());
+
+    HttpResponse<String> buyerAfterClear = get(buyerClient, "/api/conversations/" + convId + "/messages");
+    assertEquals(200, buyerAfterClear.statusCode());
+    assertEquals(0, JsonParser.parseString(buyerAfterClear.body()).getAsJsonObject().getAsJsonArray("items").size());
+
+    HttpResponse<String> sellerAfterClear = get(sellerClient, "/api/conversations/" + convId + "/messages");
+    assertEquals(200, sellerAfterClear.statusCode());
+    assertTrue(JsonParser.parseString(sellerAfterClear.body()).getAsJsonObject().getAsJsonArray("items").size() >= 3);
+
+    HttpResponse<String> s5 = postJson(sellerClient, "/api/conversations/" + convId + "/messages",
+        """
+        { "body": "Ping after clear", "clientMessageId": "f1-j-5" }
+        """);
+    assertEquals(201, s5.statusCode(), s5.body());
+
+    HttpResponse<String> buyerAfterNew = get(buyerClient, "/api/conversations/" + convId + "/messages");
+    assertEquals(200, buyerAfterNew.statusCode());
+    assertEquals(1, JsonParser.parseString(buyerAfterNew.body()).getAsJsonObject().getAsJsonArray("items").size());
+    assertTrue(buyerAfterNew.body().contains("Ping after clear"));
+  }
+
   private long startConversation(HttpClient client, long listingId) throws Exception {
     HttpResponse<String> res = postJson(client, "/api/conversations", "{\"listingId\":" + listingId + "}");
     assertTrue(res.statusCode() == 200 || res.statusCode() == 201, res.body());
@@ -1135,6 +1296,29 @@ class MessagingIntegrationTest {
             .header("X-Requested-With", "UniMart")
             .header("Content-Type", "application/json")
             .POST(HttpRequest.BodyPublishers.ofString(json))
+            .build(),
+        HttpResponse.BodyHandlers.ofString()
+    );
+  }
+
+  private HttpResponse<String> patchJson(HttpClient client, String path, String json) throws Exception {
+    return client.send(
+        HttpRequest.newBuilder(uri(path))
+            .header("Origin", "http://127.0.0.1:5173")
+            .header("X-Requested-With", "UniMart")
+            .header("Content-Type", "application/json")
+            .method("PATCH", HttpRequest.BodyPublishers.ofString(json))
+            .build(),
+        HttpResponse.BodyHandlers.ofString()
+    );
+  }
+
+  private HttpResponse<String> deleteReq(HttpClient client, String path) throws Exception {
+    return client.send(
+        HttpRequest.newBuilder(uri(path))
+            .header("Origin", "http://127.0.0.1:5173")
+            .header("X-Requested-With", "UniMart")
+            .DELETE()
             .build(),
         HttpResponse.BodyHandlers.ofString()
     );

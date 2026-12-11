@@ -396,7 +396,7 @@ public class MessagingHandlers {
 
   private void handleDeleteMessage(HttpExchange exchange) throws IOException {
     JsonUtil.applyNoStoreHeaders(exchange);
-    CsrfGuard.verifyJsonMutation(exchange, authSettings);
+    CsrfGuard.verifyActionMutation(exchange, authSettings);
     AuthSession session = authGuard.requireVerified(exchange);
     enforceRateLimit("msg:delete:" + session.user().id(), REACTION_LIMIT,
         "Too many delete requests. Please wait a moment and try again.");

@@ -249,7 +249,7 @@ public class DatabaseManager {
       }
 
       if (!hasExpectedMigration(conn, EXPECTED_SCHEMA_VERSION)) {
-        return DatabaseReadiness.unavailable("Required reaction constraint migration " + EXPECTED_SCHEMA_VERSION + " is missing");
+        return DatabaseReadiness.unavailable("Required F1 messaging migration " + EXPECTED_SCHEMA_VERSION + " is missing");
       }
 
       if (!hasRequiredTableColumns(conn, "users", REQUIRED_USERS_COLUMNS)) {

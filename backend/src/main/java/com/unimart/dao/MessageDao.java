@@ -863,8 +863,7 @@ public class MessageDao {
       long senderId,
       String clientMessageId
   ) throws SQLException {
-    String sql = """
-        SELECT """ + MESSAGE_COLUMNS + """
+    String sql = "SELECT " + MESSAGE_COLUMNS + """
         FROM messages m
         INNER JOIN users u ON u.id = m.sender_id
         WHERE m.conversation_id = ? AND m.sender_id = ? AND m.client_message_id = ?
