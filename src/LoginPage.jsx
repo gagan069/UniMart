@@ -3,7 +3,6 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from './context/authContextState.js';
 import { useTheme } from './context/themeContextState.js';
 import { SEEDED_USERS, findUserByCredentials, findUserByEmail, resetUserPassword, registerNewStudent } from './lib/mockUsers.js';
-import { generateOTP, sendOTPEmail } from './lib/emailService.js';
 import { signInWithGoogleOAuth, initializeGoogleId } from './lib/googleAuth.js';
 import { authApi } from './api/authApi.js';
 import { IS_DEMO_MODE, IS_PUBLIC_SHOWCASE, IS_CLOUD_MODE } from './lib/demoMode.js';
@@ -293,13 +292,12 @@ export default function LoginPage({
     }
     setForgotLoading(true);
     try {
-      const otp = generateOTP();
-      const result = await sendOTPEmail(trimEmail, user.name, otp);
+      const rand = new Uint32Array(1);
+      crypto.getRandomValues(rand);
+      const otp = String((rand[0] % 900000) + 100000);
       setForgotOtp(otp);
       setOtpExpiry(new Date(Date.now() + 10 * 60 * 1000)); // 10-min expiry
-      if (result.simulated) {
-        setSimulatedOtp(otp); // show on-screen in demo mode
-      }
+      setSimulatedOtp(otp); // show on-screen in demo mode
       setForgotStep('otp');
     } catch (err) {
       setForgotError(err.message || 'Failed to send OTP. Please try again.');

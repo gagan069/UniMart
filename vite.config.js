@@ -4,7 +4,7 @@ import { defineConfig, loadEnv } from 'vite'
 import react from '@vitejs/plugin-react'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
-const backendTarget = process.env.VITE_API_PROXY_TARGET || 'http://127.0.0.1:8080'
+const backendTarget = process.env.VITE_API_PROXY_TARGET || 'http://127.0.0.1:8081'
 
 function stripDemoDataPlugin(shouldStrip) {
   if (!shouldStrip) return null
@@ -68,6 +68,22 @@ export default defineConfig(({ mode }) => {
       absoluteSocialMetaPlugin(siteOrigin),
       react()
     ].filter(Boolean),
+    build: {
+      chunkSizeWarningLimit: 650,
+      rolldownOptions: {
+        output: {
+          codeSplitting: {
+            groups: [
+              { name: 'react-vendor', test: /[\\/]node_modules[\\/](react|react-dom|react-router|react-router-dom|scheduler)[\\/]/, priority: 20 },
+              { name: 'redux-vendor', test: /[\\/]node_modules[\\/](@reduxjs[\\/]toolkit|react-redux|redux|immer|reselect)[\\/]/, priority: 18 },
+              { name: 'firebase-auth', test: /[\\/]node_modules[\\/]@firebase[\\/]auth[\\/]/, priority: 16 },
+              { name: 'firebase-firestore', test: /[\\/]node_modules[\\/]@firebase[\\/]firestore[\\/]/, priority: 14 },
+              { name: 'firebase-core', test: /[\\/]node_modules[\\/](firebase|@firebase)[\\/]/, priority: 12 },
+            ],
+          },
+        },
+      },
+    },
     server: {
       proxy: {
         '/api': {
