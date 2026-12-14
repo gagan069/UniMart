@@ -173,6 +173,42 @@ html, body, .unimart-dashboard-wrap, .unimart-dash-nav, .unimart-subnav, .unimar
   transition: background-color 0.3s ease, border-color 0.3s ease, color 0.3s ease;
 }
 
+/* Global thin maroon/rose scrollbars matching Sell Modal */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(112, 24, 44, 0.22) transparent;
+}
+
+[data-theme="dark"] * {
+  scrollbar-color: rgba(251, 113, 133, 0.26) transparent;
+}
+
+*::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+  background: rgba(112, 24, 44, 0.22);
+  border-radius: 999px;
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background: rgba(112, 24, 44, 0.38);
+}
+
+[data-theme="dark"] *::-webkit-scrollbar-thumb {
+  background: rgba(251, 113, 133, 0.26);
+}
+
+[data-theme="dark"] *::-webkit-scrollbar-thumb:hover {
+  background: rgba(251, 113, 133, 0.42);
+}
+
 /* Hide scrollbars only on horizontal pill/carousel tracks where needed, preserving accessible page scrollbars */
 .unimart-cat-pills,
 .unimart-hero-grid {

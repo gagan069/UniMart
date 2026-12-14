@@ -1,0 +1,214 @@
+.unimart-loader-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: radial-gradient(circle at 50% 35%, #ffffff 0%, #f8f3ee 65%, #f2e9e4 100%);
+  color: #181b20;
+  opacity: 1;
+  visibility: visible;
+  transition: opacity 0.38s cubic-bezier(0.4, 0, 0.2, 1), visibility 0.38s ease;
+}
+
+[data-theme="dark"] .unimart-loader-overlay {
+  background: radial-gradient(circle at 50% 35%, #161b26 0%, #0d1119 65%, #080a0f 100%);
+  color: #f8fafc;
+}
+
+.unimart-loader-overlay.is-exiting {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.unimart-loader-inline {
+  min-height: 62vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: transparent;
+  color: var(--unimart-text-primary, #181b20);
+}
+
+[data-theme="dark"] .unimart-loader-inline {
+  color: var(--unimart-text-primary, #f8fafc);
+}
+
+.unimart-loader-card {
+  width: 100%;
+  max-width: 340px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  animation: unimartLoaderRise 0.45s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.unimart-loader-emblem-wrap {
+  position: relative;
+  width: 84px;
+  height: 84px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 18px;
+}
+
+.unimart-loader-ring {
+  position: absolute;
+  inset: 0;
+  border-radius: 26px;
+  border: 2px solid rgba(112, 24, 44, 0.16);
+  border-top-color: #70182c;
+  border-right-color: rgba(112, 24, 44, 0.45);
+  animation: unimartLoaderSpin 1.15s cubic-bezier(0.55, 0.15, 0.45, 0.85) infinite;
+}
+
+[data-theme="dark"] .unimart-loader-ring {
+  border-color: rgba(251, 113, 133, 0.18);
+  border-top-color: #fb7185;
+  border-right-color: rgba(251, 113, 133, 0.55);
+}
+
+.unimart-loader-emblem {
+  width: 62px;
+  height: 62px;
+  border-radius: 18px;
+  background: linear-gradient(135deg, #70182c 0%, #4e0f1e 100%);
+  box-shadow: 0 10px 24px rgba(112, 24, 44, 0.28);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  animation: unimartLoaderPulse 1.8s ease-in-out infinite;
+}
+
+[data-theme="dark"] .unimart-loader-emblem {
+  box-shadow: 0 10px 28px rgba(251, 113, 133, 0.22);
+}
+
+.unimart-loader-wordmark {
+  font-family: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-size: 1.55rem;
+  font-weight: 900;
+  letter-spacing: 0.04em;
+  line-height: 1.1;
+  color: #181b20;
+  margin: 0 0 6px;
+}
+
+[data-theme="dark"] .unimart-loader-wordmark {
+  color: #f8fafc;
+}
+
+.unimart-loader-wordmark-accent {
+  color: #70182c;
+}
+
+[data-theme="dark"] .unimart-loader-wordmark-accent {
+  color: #fb7185;
+}
+
+.unimart-loader-tagline {
+  font-size: 0.82rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #646b79;
+  margin: 0 0 18px;
+}
+
+[data-theme="dark"] .unimart-loader-tagline {
+  color: #94a3b8;
+}
+
+.unimart-loader-progress-track {
+  width: 210px;
+  height: 5px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: rgba(112, 24, 44, 0.12);
+  margin-bottom: 12px;
+}
+
+[data-theme="dark"] .unimart-loader-progress-track {
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.unimart-loader-progress-fill {
+  width: 45%;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #70182c 0%, #be123c 50%, #70182c 100%);
+  animation: unimartLoaderBar 1.35s ease-in-out infinite;
+}
+
+[data-theme="dark"] .unimart-loader-progress-fill {
+  background: linear-gradient(90deg, #e11d48 0%, #fb7185 50%, #e11d48 100%);
+}
+
+.unimart-loader-status {
+  font-size: 0.84rem;
+  font-weight: 500;
+  color: #646b79;
+  margin: 0;
+  min-height: 1.25em;
+}
+
+[data-theme="dark"] .unimart-loader-status {
+  color: #cbd5e1;
+}
+
+@keyframes unimartLoaderRise {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes unimartLoaderSpin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes unimartLoaderPulse {
+  0%, 100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.05);
+  }
+}
+
+@keyframes unimartLoaderBar {
+  0% {
+    transform: translateX(-110%);
+  }
+  100% {
+    transform: translateX(250%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .unimart-loader-overlay {
+    transition: none;
+  }
+  .unimart-loader-card,
+  .unimart-loader-ring,
+  .unimart-loader-emblem,
+  .unimart-loader-progress-fill {
+    animation: none !important;
+  }
+  .unimart-loader-progress-fill {
+    width: 100%;
+    transform: none;
+  }
+}
