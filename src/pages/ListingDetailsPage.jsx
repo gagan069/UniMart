@@ -54,6 +54,7 @@ import ToastAlert from '../components/ToastAlert.jsx';
 import ProductImageGallery from '../components/ProductImageGallery.jsx';
 import RelatedListings from '../components/RelatedListings.jsx';
 import ReportModal from '../components/ReportModal.jsx';
+import SellerReputationSection from '../components/SellerReputationSection.jsx';
 import FloatingChatButton from '../components/chat/FloatingChatButton.jsx';
 import '../Dashboard.css';
 import './ListingDetailsPage.css';
@@ -953,6 +954,15 @@ export default function ListingDetailsPage({ isModal = false, onClose = null } =
                               </button>
                             )}
                           </div>
+                          <div className="small text-muted mt-1">
+                            {item.sellerSummary?.ratingCount > 0 ? (
+                              <a href="#seller-reputation-section" className="text-decoration-none text-muted fw-semibold">
+                                ★ {Number(item.sellerSummary.ratingAvg).toFixed(1)} ({item.sellerSummary.ratingCount})
+                              </a>
+                            ) : (
+                              <span>Not rated yet</span>
+                            )}
+                          </div>
                         </div>
                       </div>
 
@@ -987,6 +997,29 @@ export default function ListingDetailsPage({ isModal = false, onClose = null } =
                   </div>
                 </div>
               </div>
+
+              {/* Seller Reputation & Reviews */}
+              {isAllowed && item.seller_id && (
+                <SellerReputationSection
+                  sellerId={item.seller_id}
+                  sellerName={getDisplaySellerName(item, user)}
+                  sellerDepartment={item.seller_department}
+                  initialSellerSummary={item.sellerSummary || null}
+                  user={user}
+                  isStudentModeActive={isStudentModeActive}
+                  onReportSeller={
+                    !isOwner
+                      ? () => {
+                          if (!user) {
+                            redirectGuestToLogin(null, `/listing/${item.id}`);
+                            return;
+                          }
+                          setReportModalConfig({ type: 'seller' });
+                        }
+                      : null
+                  }
+                />
+              )}
 
               {/* Related Products Discovery */}
               <RelatedListings

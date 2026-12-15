@@ -1,9 +1,37 @@
 import { IS_DEMO_MODE } from '../lib/demoMode.js';
-import { getAccountKey } from '../lib/accountStorage.js';
+import { getAccountKey, loadDemoConversations } from '../lib/accountStorage.js';
 import { apiRequest } from './httpClient.js';
 
 const DEMO_REPORTS_PREFIX = 'unimart_f2_demo_reports_v1';
 const DEMO_FEEDBACK_PREFIX = 'unimart_f2_demo_feedback_v1';
+const DEMO_REVIEWS_PREFIX = 'unimart_f2_demo_seller_reviews_v1';
+
+const DEMO_SEED_REVIEWS = [
+  {
+    id: 'demo_seed_rev_1',
+    sellerUid: 'demo-seller',
+    reviewerUid: 'demo_seed_buyer_1',
+    reviewerName: 'Ananya S. (CSE)',
+    rating: 5,
+    comment: 'Quick meetup outside Library Entrance and textbook was in great condition as described.',
+    interactionLabel: 'Interacted with seller',
+    hidden: false,
+    createdAt: '2026-02-12T10:30:00.000Z',
+    updatedAt: '2026-02-12T10:30:00.000Z'
+  },
+  {
+    id: 'demo_seed_rev_2',
+    sellerUid: 'demo-seller',
+    reviewerUid: 'demo_seed_buyer_2',
+    reviewerName: 'Rohan M. (ECE)',
+    rating: 4,
+    comment: 'Prompt replies on chat and smooth campus handover.',
+    interactionLabel: 'Interacted with seller',
+    hidden: false,
+    createdAt: '2026-02-04T15:20:00.000Z',
+    updatedAt: '2026-02-04T15:20:00.000Z'
+  }
+];
 
 function readDemoStore(key, fallback = []) {
   try {
@@ -250,6 +278,150 @@ export const trustApi = {
 
     return apiRequest(`/api/admin/feedback/${encodeURIComponent(feedbackId)}`, {
       method: 'PATCH',
+      body: JSON.stringify(payload)
+    });
+  },
+
+  async getSellerReviews(sellerId, { user = null, sellerName = 'Campus Member', sellerDepartment = null, page = 1, pageSize = 8, signal } = {}) {
+    if (IS_DEMO_MODE) {
+      const sid = String(sellerId || 'demo-seller');
+      const acct = getAccountKey(user);
+      const customReviews = readDemoStore(DEMO_REVIEWS_PREFIX);
+      const allForSeller = [
+        ...customReviews.filter((r) => String(r.sellerUid) === sid && r.status !== 'deleted'),
+        ...(sid === 'demo-seller' || sid.startsWith('demo_') ? DEMO_SEED_REVIEWS.map((r) => ({ ...r, sellerUid: sid })) : [])
+      ];
+      const visible = allForSeller.filter((r) => !r.hidden);
+      const sum = visible.reduce((acc, r) => acc + Number(r.rating || 0), 0);
+      const count = visible.length;
+      const hist = { '1': 0, '2': 0, '3': 0, '4': 0, '5': 0 };
+      visible.forEach((r) => {
+        const k = String(r.rating);
+        if (hist[k] !== undefined) hist[k] += 1;
+      });
+      const own = acct ? visible.find((r) => String(r.reviewerUid) === String(acct)) || null : null;
+      const demoConvs = acct ? loadDemoConversations(acct) : [];
+      const hasTwoWay = demoConvs.some((c) => {
+        const otherId = String(c.sellerId || c.participant?.id || '');
+        if (otherId !== sid) return false;
+        const msgs = Array.isArray(c.messages) ? c.messages : [];
+        const senders = new Set(msgs.map((m) => String(m.senderId || m.sender || '')));
+        return senders.size >= 2;
+      });
+
+      return {
+        seller: {
+          id: sid,
+          name: sellerName,
+          department: sellerDepartment,
+          verifiedStudent: true,
+          ratingAvg: count > 0 ? Number((sum / count).toFixed(2)) : 0,
+          ratingCount: count,
+          ratingHistogram: hist,
+          soldCount: 0
+        },
+        items: visible
+          .slice((page - 1) * pageSize, page * pageSize)
+          .map((r) => ({ ...r, isOwnReview: Boolean(acct && String(r.reviewerUid) === String(acct)) })),
+        eligibility: {
+          eligible: Boolean(acct && acct !== sid && (hasTwoWay || Boolean(own))),
+          reason: !acct ? 'AUTH_REQUIRED' : acct === sid ? 'SELF_REVIEW' : hasTwoWay ? 'TWO_WAY_CHAT' : 'NO_TWO_WAY_REPLY',
+          hasExistingReview: Boolean(own),
+          myReview: own ? { ...own, isOwnReview: true } : null
+        },
+        pagination: { page, pageSize, total: count, totalPages: Math.max(1, Math.ceil(count / pageSize)) }
+      };
+    }
+
+    const params = new URLSearchParams({ page: String(page), pageSize: String(pageSize) });
+    return apiRequest(`/api/sellers/${encodeURIComponent(sellerId)}/reviews?${params.toString()}`, { signal });
+  },
+
+  async createSellerReview(sellerId, user, payload) {
+    if (IS_DEMO_MODE) {
+      const acct = getAccountKey(user);
+      const custom = readDemoStore(DEMO_REVIEWS_PREFIX);
+      const dup = custom.find(
+        (r) => String(r.sellerUid) === String(sellerId) && String(r.reviewerUid) === String(acct) && r.status !== 'deleted'
+      );
+      if (dup) {
+        const err = new Error('You have already reviewed this seller. Please edit your existing review instead.');
+        err.code = 'DUPLICATE_REVIEW';
+        throw err;
+      }
+      const nowIso = new Date().toISOString();
+      const review = {
+        id: `${sellerId}__${acct}`,
+        sellerUid: String(sellerId),
+        reviewerUid: String(acct),
+        reviewerName: user?.name || 'Campus Student',
+        rating: Number(payload.rating),
+        comment: String(payload.comment || '').trim(),
+        interactionLabel: 'Interacted with seller',
+        isOwnReview: true,
+        hidden: false,
+        status: 'active',
+        createdAt: nowIso,
+        updatedAt: nowIso
+      };
+      writeDemoStore(DEMO_REVIEWS_PREFIX, [review, ...custom].slice(0, 150));
+      return { review };
+    }
+
+    return apiRequest(`/api/sellers/${encodeURIComponent(sellerId)}/reviews`, {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    });
+  },
+
+  async updateMySellerReview(sellerId, user, payload) {
+    if (IS_DEMO_MODE) {
+      const acct = getAccountKey(user);
+      const custom = readDemoStore(DEMO_REVIEWS_PREFIX);
+      const nowIso = new Date().toISOString();
+      const next = custom.map((r) =>
+        String(r.sellerUid) === String(sellerId) && String(r.reviewerUid) === String(acct) && r.status !== 'deleted'
+          ? { ...r, rating: Number(payload.rating), comment: String(payload.comment || '').trim(), updatedAt: nowIso }
+          : r
+      );
+      writeDemoStore(DEMO_REVIEWS_PREFIX, next);
+      return { review: next.find((r) => String(r.sellerUid) === String(sellerId) && String(r.reviewerUid) === String(acct)) };
+    }
+
+    return apiRequest(`/api/sellers/${encodeURIComponent(sellerId)}/reviews/mine`, {
+      method: 'PUT',
+      body: JSON.stringify(payload)
+    });
+  },
+
+  async deleteMySellerReview(sellerId, user) {
+    if (IS_DEMO_MODE) {
+      const acct = getAccountKey(user);
+      const custom = readDemoStore(DEMO_REVIEWS_PREFIX);
+      const next = custom.filter(
+        (r) => !(String(r.sellerUid) === String(sellerId) && String(r.reviewerUid) === String(acct))
+      );
+      writeDemoStore(DEMO_REVIEWS_PREFIX, next);
+      return { deleted: true };
+    }
+
+    return apiRequest(`/api/sellers/${encodeURIComponent(sellerId)}/reviews/mine`, {
+      method: 'DELETE'
+    });
+  },
+
+  async moderateSellerReview(reviewId, payload) {
+    if (IS_DEMO_MODE) {
+      const custom = readDemoStore(DEMO_REVIEWS_PREFIX);
+      const next = custom.map((r) =>
+        String(r.id) === String(reviewId) ? { ...r, hidden: Boolean(payload.hidden), moderationReason: payload.reason } : r
+      );
+      writeDemoStore(DEMO_REVIEWS_PREFIX, next);
+      return { review: next.find((r) => String(r.id) === String(reviewId)) };
+    }
+
+    return apiRequest(`/api/admin/reviews/${encodeURIComponent(reviewId)}/moderate`, {
+      method: 'POST',
       body: JSON.stringify(payload)
     });
   }

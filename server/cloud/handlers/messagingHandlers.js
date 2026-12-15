@@ -428,6 +428,12 @@ export async function sendCloudMessage({
       updatedAtMs: nowMs
     };
 
+    const prevBuyerSent = Number(conv.buyerSentCount || 0);
+    const prevSellerSent = Number(conv.sellerSentCount || 0);
+    const nextBuyerSent = isBuyer ? prevBuyerSent + 1 : prevBuyerSent;
+    const nextSellerSent = isSeller ? prevSellerSent + 1 : prevSellerSent;
+    const isFirstBuyerEnquiry = isBuyer && prevBuyerSent === 0;
+
     const updatedConv = {
       ...conv,
       lastMessageSeq: nextSeq,
@@ -443,6 +449,9 @@ export async function sendCloudMessage({
       sellerLastReadSeq: nextSellerReadSeq,
       buyerUnreadCount: nextBuyerUnread,
       sellerUnreadCount: nextSellerUnread,
+      buyerSentCount: nextBuyerSent,
+      sellerSentCount: nextSellerSent,
+      twoWayInteracted: nextBuyerSent > 0 && nextSellerSent > 0,
       updatedAt: nowIso,
       updatedAtMs: nowMs
     };
@@ -462,6 +471,15 @@ export async function sendCloudMessage({
       createdAtMs: nowMs
     });
     tx.set(convRef, updatedConv, { merge: true });
+    if (isFirstBuyerEnquiry && listingSnap.exists) {
+      tx.set(
+        listingRef,
+        {
+          enquiryCount: Number(listingDoc?.enquiryCount || 0) + 1
+        },
+        { merge: true }
+      );
+    }
 
     tx.set(
       buyerInboxRef,
@@ -1347,6 +1365,15 @@ export function registerCloudMessagingRoutes(router) {
             updatedAtMs: nowMs
           };
           tx.set(convRef, updatedConv, { merge: true });
+    if (isFirstBuyerEnquiry && listingSnap.exists) {
+      tx.set(
+        listingRef,
+        {
+          enquiryCount: Number(listingDoc?.enquiryCount || 0) + 1
+        },
+        { merge: true }
+      );
+    }
           tx.set(
             userInboxRef,
             {
@@ -1399,6 +1426,15 @@ export function registerCloudMessagingRoutes(router) {
           updatedAtMs: nowMs
         };
         tx.set(convRef, updatedConv, { merge: true });
+    if (isFirstBuyerEnquiry && listingSnap.exists) {
+      tx.set(
+        listingRef,
+        {
+          enquiryCount: Number(listingDoc?.enquiryCount || 0) + 1
+        },
+        { merge: true }
+      );
+    }
         tx.set(
           userInboxRef,
           {

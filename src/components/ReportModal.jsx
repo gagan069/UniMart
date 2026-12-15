@@ -24,16 +24,18 @@ export default function ReportModal({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
+  const [prevResetKey, setPrevResetKey] = useState('');
   const dialogRef = useRef(null);
 
-  useEffect(() => {
-    if (!isOpen) return;
+  const resetKey = `${isOpen}:${type}:${targetListingId}:${targetSellerId}`;
+  if (isOpen && resetKey !== prevResetKey) {
+    setPrevResetKey(resetKey);
     setReasonCategory(options[0].value);
     setExplanation('');
     setError('');
     setSuccessMsg('');
     setSubmitting(false);
-  }, [isOpen, type, targetListingId, targetSellerId]); // eslint-disable-line react-hooks/exhaustive-deps
+  }
 
   useEffect(() => {
     if (!isOpen) return undefined;

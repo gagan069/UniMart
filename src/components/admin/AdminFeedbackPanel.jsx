@@ -46,7 +46,7 @@ export default function AdminFeedbackPanel({ refreshNonce, showToast, onCounters
 
   useEffect(() => {
     const controller = new AbortController();
-    loadFeedback(controller.signal);
+    Promise.resolve().then(() => loadFeedback(controller.signal));
     return () => controller.abort();
   }, [loadFeedback, refreshNonce]);
 

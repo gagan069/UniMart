@@ -21,11 +21,12 @@ export default function FeedbackModal({ isOpen, onClose, user, onSubmitted }) {
   const [successMsg, setSuccessMsg] = useState('');
   const [myItems, setMyItems] = useState([]);
   const [historyLoading, setHistoryLoading] = useState(false);
+  const [prevOpen, setPrevOpen] = useState(false);
   const dialogRef = useRef(null);
   const requestKeyRef = useRef(null);
 
-  useEffect(() => {
-    if (!isOpen) return;
+  if (isOpen && !prevOpen) {
+    setPrevOpen(true);
     setTab('new');
     setCategory(FEEDBACK_CATEGORY_OPTIONS[0].value);
     setSubject('');
@@ -33,15 +34,23 @@ export default function FeedbackModal({ isOpen, onClose, user, onSubmitted }) {
     setError('');
     setSuccessMsg('');
     setSubmitting(false);
+  } else if (!isOpen && prevOpen) {
+    setPrevOpen(false);
+  }
+
+  useEffect(() => {
+    if (!isOpen) return;
     requestKeyRef.current = `fb_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
   }, [isOpen]);
 
   useEffect(() => {
     if (!isOpen || tab !== 'history' || !user?.id) return undefined;
     let active = true;
-    setHistoryLoading(true);
-    trustApi
-      .getMyFeedback(user)
+    Promise.resolve()
+      .then(() => {
+        if (active) setHistoryLoading(true);
+        return trustApi.getMyFeedback(user);
+      })
       .then((res) => {
         if (active) setMyItems(Array.isArray(res?.items) ? res.items : []);
       })

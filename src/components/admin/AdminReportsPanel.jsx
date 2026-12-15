@@ -54,7 +54,7 @@ export default function AdminReportsPanel({ user, refreshNonce, showToast, onOpe
 
   useEffect(() => {
     const controller = new AbortController();
-    loadReports(controller.signal);
+    Promise.resolve().then(() => loadReports(controller.signal));
     return () => controller.abort();
   }, [loadReports, refreshNonce]);
 

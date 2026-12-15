@@ -53,6 +53,7 @@ import {
 } from '../listingValidators.js';
 import { cleanupUnreferencedUploadsPostCommit } from '../mediaCleanup.js';
 import { notifyActiveAdmins } from '../notificationsHelper.js';
+import { buildSellerProfileSummary } from './sellerReviewHandlers.js';
 import { MAX_LISTING_JSON_BODY_BYTES } from '../config.js';
 
 export const MAX_SEARCH_CANDIDATE_SCAN = 500;
@@ -338,19 +339,30 @@ export function registerCloudListingRoutes(router) {
       applyNoStoreHeaders(res);
     }
 
-    let activePendingEdit = null;
-    if (isOwnerOrAdmin && doc.hasPendingEdit) {
-      const peSnap = await db.doc(`listings/${listingId}/pendingEdits/active`).get();
-      if (peSnap.exists && peSnap.data()?.reviewStatus === 'pending') {
-        activePendingEdit = { id: peSnap.id, ...peSnap.data() };
-      }
-    }
+    const [peSnap, sellerSnap] = await Promise.all([
+      isOwnerOrAdmin && doc.hasPendingEdit
+        ? db.doc(`listings/${listingId}/pendingEdits/active`).get()
+        : Promise.resolve(null),
+      doc.sellerId ? db.doc(`users/${doc.sellerId}`).get() : Promise.resolve(null)
+    ]);
+
+    const activePendingEdit =
+      peSnap?.exists && peSnap.data()?.reviewStatus === 'pending'
+        ? { id: peSnap.id, ...peSnap.data() }
+        : null;
+    const sellerSummary =
+      doc.sellerId && sellerSnap?.exists
+        ? buildSellerProfileSummary(doc.sellerId, sellerSnap.data())
+        : null;
 
     sendJson(res, 200, {
-      listing: toListingResponse(doc, {
-        includePrivateFields: isOwnerOrAdmin,
-        activePendingEdit
-      })
+      listing: {
+        ...toListingResponse(doc, {
+          includePrivateFields: isOwnerOrAdmin,
+          activePendingEdit
+        }),
+        ...(sellerSummary ? { sellerSummary } : {})
+      }
     });
   });
 
