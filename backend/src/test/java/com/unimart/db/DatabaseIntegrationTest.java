@@ -67,15 +67,17 @@ class DatabaseIntegrationTest {
     DatabaseManager manager = new DatabaseManager(testConfig);
 
     DatabaseReadiness readiness = manager.checkReadiness();
-    assertTrue(readiness.ready(), "Expected V008 messaging schema in " + testDb + ": " + readiness.message());
+    assertTrue(readiness.ready(), "Expected V009 F2 schema in " + testDb + ": " + readiness.message());
     assertEquals("connected", readiness.database());
-    assertEquals("V008", readiness.schemaVersion());
+    assertEquals("V009", readiness.schemaVersion());
 
     for (String tableName : java.util.List.of(
         "users", "listings", "listing_photos", "listing_pending_edits",
         "listing_pending_edit_photos", "notifications", "wishlist",
         "conversations", "messages", "message_reactions",
-        "conversation_participant_state", "hidden_messages"
+        "conversation_participant_state", "hidden_messages",
+        "reports", "website_feedback", "seller_reviews",
+        "saved_searches", "listing_daily_views", "listing_view_dedup"
     )) {
       try (Connection conn = manager.openConnection();
            PreparedStatement stmt = conn.prepareStatement(

@@ -15,11 +15,26 @@ public record ListingQuery(
     String meetupSpot,
     String sort,
     int page,
-    int pageSize
+    int pageSize,
+    Long sellerId
 ) {
   public static final int DEFAULT_PAGE = 1;
   public static final int DEFAULT_PAGE_SIZE = 20;
   public static final int MAX_PAGE_SIZE = 50;
+
+  public ListingQuery(
+      List<String> searchTerms,
+      String categoryId,
+      List<String> conditions,
+      BigDecimal minPrice,
+      BigDecimal maxPrice,
+      String meetupSpot,
+      String sort,
+      int page,
+      int pageSize
+  ) {
+    this(searchTerms, categoryId, conditions, minPrice, maxPrice, meetupSpot, sort, page, pageSize, null);
+  }
 
   public int offset() {
     return (page - 1) * pageSize;

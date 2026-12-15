@@ -126,7 +126,8 @@ export function filterListings(listings = [], filters = {}) {
     minPrice = '',
     maxPrice = '',
     conditions = [],
-    meetupSpot = ''
+    meetupSpot = '',
+    sellerId = ''
   } = filters;
 
   const parsedMin = minPrice !== '' && minPrice !== null ? Number(minPrice) : null;
@@ -189,6 +190,11 @@ export function filterListings(listings = [], filters = {}) {
     // 5. Search query
     if (searchQuery && searchQuery.trim()) {
       if (!matchesListingSearch(item, searchQuery)) return false;
+    }
+
+    // 6. Seller filter
+    if (sellerId && String(item.seller_id || item.sellerId || '') !== String(sellerId)) {
+      return false;
     }
 
     return true;
@@ -260,7 +266,7 @@ export function getRelatedListings(currentItem, visibleListings = [], maxItems =
     .filter((candidate) => {
       if (!candidate || String(candidate.id) === String(currentItem.id)) return false;
       // Exclude non-public items from related recommendations
-      if (candidate.status && candidate.status !== 'approved' && candidate.status !== 'reserved') {
+      if (candidate.status && candidate.status !== 'approved') {
         return false;
       }
       return true;
@@ -320,6 +326,7 @@ export function parseBrowseParams(searchString) {
     : [];
 
   const meetupSpot = (params.get('meetup') || '').trim();
+  const sellerId = (params.get('sellerId') || '').trim();
   const q = params.get('q') || '';
   const rawTab = params.get('tab');
   const tab = rawTab === 'my' ? 'my' : 'all';
@@ -328,7 +335,7 @@ export function parseBrowseParams(searchString) {
   const parsedPage = rawPage ? parseInt(rawPage, 10) : 1;
   const page = Number.isFinite(parsedPage) && parsedPage >= 1 ? parsedPage : 1;
 
-  return { category, q, minPrice, maxPrice, conditions, meetupSpot, sort, tab, page };
+  return { category, q, minPrice, maxPrice, conditions, meetupSpot, sellerId, sort, tab, page };
 }
 
 /**
@@ -341,6 +348,7 @@ export function serializeBrowseParams({
   maxPrice = '',
   conditions = [],
   meetupSpot = '',
+  sellerId = '',
   sort = 'default',
   tab = 'all',
   page = 1
@@ -354,6 +362,7 @@ export function serializeBrowseParams({
     params.set('condition', conditions.join(','));
   }
   if (meetupSpot && meetupSpot.trim()) params.set('meetup', meetupSpot.trim());
+  if (sellerId && sellerId.trim()) params.set('sellerId', sellerId.trim());
   if (sort && sort !== 'default' && VALID_SORT_VALUES.has(sort)) params.set('sort', sort);
   if (tab === 'my') params.set('tab', 'my');
   if (page && page > 1) params.set('page', String(page));

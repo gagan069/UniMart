@@ -23,6 +23,7 @@ import java.math.BigDecimal;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.SQLException;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -117,7 +118,35 @@ public class ListingService {
   }
 
   public PublicListingsPage listPublicListings(Map<String, String> queryParams) {
-    ListingQuery query = ListingValidator.validateSearchQuery(queryParams == null ? Map.of() : queryParams);
+    Map<String, String> safeParams = queryParams == null ? Map.of() : queryParams;
+    String rawIds = safeParams.get("ids");
+    if (rawIds != null && !rawIds.isBlank()) {
+      List<Long> parsedIds = new ArrayList<>();
+      for (String token : rawIds.split(",")) {
+        if (token == null || token.isBlank()) {
+          continue;
+        }
+        String trimmed = token.trim();
+        if (trimmed.matches("^[1-9][0-9]{0,18}$")) {
+          try {
+            parsedIds.add(Long.parseLong(trimmed));
+          } catch (NumberFormatException ignored) {
+            // ignore overflow
+          }
+        }
+        if (parsedIds.size() >= 20) {
+          break;
+        }
+      }
+      try {
+        List<ListingRecord> items = listingDao.findPublicByIds(parsedIds);
+        return new PublicListingsPage(items, items.size(), 1, Math.max(1, items.size()), items.isEmpty() ? 0 : 1);
+      } catch (SQLException ex) {
+        System.err.println("[LISTINGS] Public batch lookup failed: SQLState=" + ex.getSQLState());
+        throw ApiException.serviceUnavailable("DATABASE_UNAVAILABLE", "Marketplace database is temporarily unavailable.");
+      }
+    }
+    ListingQuery query = ListingValidator.validateSearchQuery(safeParams);
     try {
       return listingDao.findPublicListings(query);
     } catch (SQLException ex) {

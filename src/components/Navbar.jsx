@@ -4,6 +4,7 @@ import { useSelector } from 'react-redux';
 import { isAdmin as checkIsAdmin } from '../lib/permissions.js';
 import { IS_DEMO_MODE } from '../lib/demoMode.js';
 import { selectWishlistCount } from '../store/selectors.js';
+import { useAuth } from '../context/authContextState.js';
 import { useChatSummary } from '../context/chatContextState.js';
 import { useCart } from '../context/cartContextState.js';
 import { formatNotificationTime } from '../lib/accountStorage.js';
@@ -12,6 +13,7 @@ import { useSearchAutocomplete } from '../hooks/useSearchAutocomplete.js';
 import SearchSuggestions from './SearchSuggestions.jsx';
 import ListingImage from './ListingImage.jsx';
 import MeetupReviewModal from './MeetupReviewModal.jsx';
+import FeedbackModal from './FeedbackModal.jsx';
 
 const Navbar = memo(function Navbar({
   handleGoToLogin,
@@ -39,6 +41,8 @@ const Navbar = memo(function Navbar({
   const [isUserMenuOpen, setIsUserMenuOpen] = useState(false);
   const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
   const [isCartOpen, setIsCartOpen] = useState(false);
+  const [pendingAdminNotif, setPendingAdminNotif] = useState(null);
+  const [isFeedbackOpen, setIsFeedbackOpen] = useState(false);
   const [mobileActiveTab, setMobileActiveTab] = useState(mobileNavActiveTab);
   const [prevNavTab, setPrevNavTab] = useState(mobileNavActiveTab);
   const [prevUserId, setPrevUserId] = useState(() => user?.id || null);
@@ -59,6 +63,20 @@ const Navbar = memo(function Navbar({
   }
 
   const savedCount = useSelector(selectWishlistCount);
+  const {
+    canDualMode = false,
+    workspaceMode = 'student',
+    setWorkspaceMode
+  } = useAuth() || {};
+  const roleBadgeLabel = !user
+    ? 'Guest'
+    : checkIsAdmin(user)
+      ? canDualMode
+        ? workspaceMode === 'admin'
+          ? 'Admin Mode'
+          : 'Student Mode'
+        : 'Admin'
+      : 'Student';
   const {
     isOpen: isChatOpen,
     unreadTotal = 0,
@@ -133,9 +151,12 @@ const Navbar = memo(function Navbar({
 
     document.addEventListener('mousedown', handleClickOutside);
     document.addEventListener('keydown', handleKeyDown);
+    const openFeedbackListener = () => setIsFeedbackOpen(true);
+    window.addEventListener('unimart:open-feedback', openFeedbackListener);
     return () => {
       document.removeEventListener('mousedown', handleClickOutside);
       document.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('unimart:open-feedback', openFeedbackListener);
     };
   }, []);
 
@@ -163,6 +184,31 @@ const Navbar = memo(function Navbar({
 
   const unreadCount = notifications.filter((n) => !n.read).length;
   const totalCartCount = cartItems.length;
+
+  const getNotifCategoryLabel = (notif) => {
+    const cat = String(notif?.category || '');
+    if (cat === 'admin_moderation') return 'Moderation';
+    if (cat === 'admin_report') return 'Report';
+    if (cat === 'admin_feedback') return 'Feedback';
+    if (cat === 'price_drop') return 'Price Drop';
+    return null;
+  };
+
+  const handleOpenNotification = (notif) => {
+    if (!notif) return;
+    if (handleMarkNotificationRead) handleMarkNotificationRead(notif.id);
+    if (!notif.linkTo || !navigate) return;
+    setIsNotificationsOpen(false);
+    const needsAdminSwitch =
+      (notif.workspaceModeRequired === 'admin' || String(notif.linkTo).startsWith('/admin')) &&
+      canDualMode &&
+      workspaceMode === 'student';
+    if (needsAdminSwitch) {
+      setPendingAdminNotif(notif);
+      return;
+    }
+    navigate(notif.linkTo);
+  };
 
   return (
     <>
@@ -394,48 +440,48 @@ const Navbar = memo(function Navbar({
 
                   <div className="unimart-notif-list">
                     {notifications && notifications.length > 0 ? (
-                      notifications.map((notif) => (
-                        <div
-                          key={notif.id}
-                          className={`unimart-notif-item ${notif.read ? '' : 'unread'}`}
-                          onClick={() => {
-                            if (handleMarkNotificationRead) handleMarkNotificationRead(notif.id);
-                            if (notif.linkTo && navigate) {
-                              setIsNotificationsOpen(false);
-                              navigate(notif.linkTo);
-                            }
-                          }}
-                          role="button"
-                          tabIndex={0}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter' || e.key === ' ') {
-                              e.preventDefault();
-                              if (handleMarkNotificationRead) handleMarkNotificationRead(notif.id);
-                              if (notif.linkTo && navigate) {
-                                setIsNotificationsOpen(false);
-                                navigate(notif.linkTo);
+                      notifications.map((notif) => {
+                        const catLabel = getNotifCategoryLabel(notif);
+                        return (
+                          <div
+                            key={notif.id}
+                            className={`unimart-notif-item ${notif.read ? '' : 'unread'}`}
+                            onClick={() => handleOpenNotification(notif)}
+                            role="button"
+                            tabIndex={0}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' || e.key === ' ') {
+                                e.preventDefault();
+                                handleOpenNotification(notif);
                               }
-                            }
-                          }}
-                        >
-                          <div className="unimart-notif-icon-wrap">
-                            <span className="material-symbols-outlined" style={{ fontSize: '18px' }}>
-                              {notif.icon || 'notifications'}
-                            </span>
-                          </div>
-                          <div className="flex-grow-1" style={{ minWidth: 0 }}>
-                            <div className="d-flex justify-content-between align-items-center">
-                              <span className="fw-bold small text-dark text-truncate">{notif.title}</span>
-                              <span className="text-muted ms-2 flex-shrink-0" style={{ fontSize: '0.68rem' }}>
-                                {notif.time || formatNotificationTime(notif.createdAt)}
+                            }}
+                          >
+                            <div className="unimart-notif-icon-wrap">
+                              <span className="material-symbols-outlined" style={{ fontSize: '18px' }}>
+                                {notif.icon || 'notifications'}
                               </span>
                             </div>
-                            <p className="mb-0 text-muted small mt-1" style={{ fontSize: '0.78rem', lineHeight: '1.3' }}>
-                              {notif.desc}
-                            </p>
+                            <div className="flex-grow-1" style={{ minWidth: 0 }}>
+                              <div className="d-flex justify-content-between align-items-center gap-1">
+                                <span className="fw-bold small text-dark text-truncate">{notif.title}</span>
+                                <span className="text-muted ms-1 flex-shrink-0" style={{ fontSize: '0.68rem' }}>
+                                  {notif.time || formatNotificationTime(notif.createdAt)}
+                                </span>
+                              </div>
+                              {catLabel && (
+                                <div className="mt-1">
+                                  <span className="badge rounded-pill bg-secondary-subtle text-secondary-emphasis" style={{ fontSize: '0.62rem' }}>
+                                    {catLabel}
+                                  </span>
+                                </div>
+                              )}
+                              <p className="mb-0 text-muted small mt-1" style={{ fontSize: '0.78rem', lineHeight: '1.3' }}>
+                                {notif.desc}
+                              </p>
+                            </div>
                           </div>
-                        </div>
-                      ))
+                        );
+                      })
                     ) : (
                       <div className="text-center py-4 px-3 text-muted small">
                         {user
@@ -638,7 +684,7 @@ const Navbar = memo(function Navbar({
                     {!user ? 'Not signed in' : (user.student_id || user.studentId || (checkIsAdmin(user) ? 'ADMIN-001' : 'Student Account'))}
                   </span>
                   <span className="unimart-chip-role">
-                    {!user ? 'Guest' : checkIsAdmin(user) ? 'Admin' : 'Student'}
+                    {roleBadgeLabel}
                   </span>
                 </div>
               </div>
@@ -659,7 +705,7 @@ const Navbar = memo(function Navbar({
                           {user.student_id || user.studentId || (checkIsAdmin(user) ? 'ADMIN-001' : 'Student Account')}
                         </span>
                         <span className="fw-semibold" style={{ fontSize: '0.74rem', color: '#70182c' }}>
-                          {checkIsAdmin(user) ? 'Admin' : 'Student'}
+                          {roleBadgeLabel}
                         </span>
                       </div>
                     </div>
@@ -693,8 +739,41 @@ const Navbar = memo(function Navbar({
                     </button>
                   </div>
 
-                  {/* Admin route link if admin */}
-                  {checkIsAdmin(user) && (
+                  {/* Workspace Mode Switcher for authorized dual-mode admins, or direct Admin Dashboard link */}
+                  {checkIsAdmin(user) && canDualMode ? (
+                    <div className="unimart-mode-switch-card px-3 py-2 border-bottom">
+                      <div className="unimart-mode-switch-title">Workspace Mode</div>
+                      <div className="unimart-mode-switch-pills" role="group" aria-label="Switch workspace mode">
+                        <button
+                          type="button"
+                          id="nav-mode-student-btn"
+                          className={`unimart-mode-switch-pill ${workspaceMode === 'student' ? 'is-active' : ''}`}
+                          aria-pressed={workspaceMode === 'student'}
+                          onClick={() => {
+                            setWorkspaceMode?.('student');
+                            setIsUserMenuOpen(false);
+                          }}
+                        >
+                          <span className="material-symbols-outlined" style={{ fontSize: '15px' }}>storefront</span>
+                          <span>Student Mode</span>
+                        </button>
+                        <button
+                          type="button"
+                          id="nav-mode-admin-btn"
+                          className={`unimart-mode-switch-pill ${workspaceMode === 'admin' ? 'is-active' : ''}`}
+                          aria-pressed={workspaceMode === 'admin'}
+                          onClick={() => {
+                            setWorkspaceMode?.('admin');
+                            setIsUserMenuOpen(false);
+                            navigate('/admin');
+                          }}
+                        >
+                          <span className="material-symbols-outlined" style={{ fontSize: '15px' }}>admin_panel_settings</span>
+                          <span>Admin Mode</span>
+                        </button>
+                      </div>
+                    </div>
+                  ) : checkIsAdmin(user) ? (
                     <div className="py-1 border-bottom">
                       <button
                         type="button"
@@ -709,7 +788,26 @@ const Navbar = memo(function Navbar({
                         <span>Admin Dashboard</span>
                       </button>
                     </div>
-                  )}
+                  ) : null}
+
+                  {/* Send Website Feedback */}
+                  <div className="py-1 border-bottom">
+                    <button
+                      type="button"
+                      id="nav-dropdown-feedback-btn"
+                      className="dropdown-item d-flex align-items-center gap-2 px-3 py-2 fw-semibold"
+                      style={{ fontSize: '0.8rem' }}
+                      onClick={() => {
+                        setIsUserMenuOpen(false);
+                        setIsFeedbackOpen(true);
+                      }}
+                    >
+                      <span className="material-symbols-outlined" style={{ fontSize: '16px', color: 'var(--unimart-maroon)' }}>
+                        rate_review
+                      </span>
+                      <span>Send Feedback</span>
+                    </button>
+                  </div>
 
                   {/* Sign Out */}
                   <div className="p-2">
@@ -760,7 +858,7 @@ const Navbar = memo(function Navbar({
                     {user.name}
                   </div>
                   <div className="text-muted text-truncate" style={{ fontSize: '0.76rem' }}>
-                    {user.student_id || user.studentId || (checkIsAdmin(user) ? 'ADMIN-001' : 'Student Account')} • {checkIsAdmin(user) ? 'Admin' : 'Student'}
+                    {user.student_id || user.studentId || (checkIsAdmin(user) ? 'ADMIN-001' : 'Student Account')} • {roleBadgeLabel}
                   </div>
                   <div className="text-muted text-truncate" style={{ fontSize: '0.72rem' }}>
                     {user.email}
@@ -805,7 +903,40 @@ const Navbar = memo(function Navbar({
                 <span>Saved Items ({savedCount})</span>
               </button>
 
-              {checkIsAdmin(user) && (
+              {checkIsAdmin(user) && canDualMode ? (
+                <div className="unimart-mode-switch-card unimart-mode-switch-mobile">
+                  <div className="unimart-mode-switch-title">Workspace Mode</div>
+                  <div className="unimart-mode-switch-pills" role="group" aria-label="Switch workspace mode">
+                    <button
+                      type="button"
+                      id="mobile-mode-student-btn"
+                      className={`unimart-mode-switch-pill ${workspaceMode === 'student' ? 'is-active' : ''}`}
+                      aria-pressed={workspaceMode === 'student'}
+                      onClick={() => {
+                        setWorkspaceMode?.('student');
+                        setIsUserMenuOpen(false);
+                      }}
+                    >
+                      <span className="material-symbols-outlined" style={{ fontSize: '16px' }}>storefront</span>
+                      <span>Student Mode</span>
+                    </button>
+                    <button
+                      type="button"
+                      id="mobile-mode-admin-btn"
+                      className={`unimart-mode-switch-pill ${workspaceMode === 'admin' ? 'is-active' : ''}`}
+                      aria-pressed={workspaceMode === 'admin'}
+                      onClick={() => {
+                        setWorkspaceMode?.('admin');
+                        setIsUserMenuOpen(false);
+                        navigate('/admin');
+                      }}
+                    >
+                      <span className="material-symbols-outlined" style={{ fontSize: '16px' }}>admin_panel_settings</span>
+                      <span>Admin Mode</span>
+                    </button>
+                  </div>
+                </div>
+              ) : checkIsAdmin(user) ? (
                 <button
                   type="button"
                   className="btn btn-light border rounded-pill py-2 px-3 d-flex align-items-center justify-content-center gap-2 text-danger fw-semibold"
@@ -817,7 +948,19 @@ const Navbar = memo(function Navbar({
                   <span className="material-symbols-outlined" style={{ fontSize: '18px' }}>admin_panel_settings</span>
                   <span>Admin Dashboard</span>
                 </button>
-              )}
+              ) : null}
+
+              <button
+                type="button"
+                className="btn btn-light border rounded-pill py-2 px-3 d-flex align-items-center justify-content-center gap-2 fw-semibold"
+                onClick={() => {
+                  setIsUserMenuOpen(false);
+                  setIsFeedbackOpen(true);
+                }}
+              >
+                <span className="material-symbols-outlined" style={{ fontSize: '18px', color: 'var(--unimart-maroon)' }}>rate_review</span>
+                <span>Send Feedback</span>
+              </button>
 
               <button
                 type="button"
@@ -972,6 +1115,62 @@ const Navbar = memo(function Navbar({
           if (closeMeetupReview) closeMeetupReview();
         }}
       />
+
+      <FeedbackModal
+        isOpen={isFeedbackOpen}
+        onClose={() => setIsFeedbackOpen(false)}
+        user={user}
+      />
+
+      {pendingAdminNotif && (
+        <div
+          className="unimart-listing-modal-backdrop"
+          style={{ zIndex: 1080 }}
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setPendingAdminNotif(null);
+          }}
+          role="presentation"
+        >
+          <div
+            className="card shadow-lg border-0 rounded-4 p-4"
+            style={{ maxWidth: '420px', width: '100%' }}
+            role="dialog"
+            aria-modal="true"
+            aria-label="Switch to Admin Mode"
+          >
+            <div className="d-flex align-items-center gap-2 mb-2">
+              <span className="material-symbols-outlined text-danger">admin_panel_settings</span>
+              <h2 className="h6 fw-bold mb-0">Switch to Admin Mode?</h2>
+            </div>
+            <p className="small text-muted mb-3">
+              You are currently browsing in <strong>Student Mode</strong>. Opening{' '}
+              <strong>{pendingAdminNotif.title}</strong> requires switching to <strong>Admin Mode</strong>.
+            </p>
+            <div className="d-flex justify-content-end gap-2">
+              <button
+                type="button"
+                className="btn btn-sm btn-outline-secondary rounded-pill px-3"
+                onClick={() => setPendingAdminNotif(null)}
+              >
+                Stay in Student Mode
+              </button>
+              <button
+                type="button"
+                id="confirm-switch-admin-notif-btn"
+                className="btn btn-sm btn-danger rounded-pill px-3 fw-semibold"
+                onClick={() => {
+                  const targetUrl = pendingAdminNotif.linkTo || '/admin';
+                  setPendingAdminNotif(null);
+                  setWorkspaceMode?.('admin');
+                  navigate?.(targetUrl);
+                }}
+              >
+                Switch & Open
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </>
   );
 });

@@ -11,6 +11,7 @@ import com.unimart.model.PendingEditPhotoRecord;
 import com.unimart.model.PendingEditRecord;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
@@ -79,8 +80,11 @@ public class ListingDao {
 
   static final String BASE_LISTING_SELECT = """
       SELECT l.id, l.seller_id, u.name AS seller_name, u.department AS seller_department,
+             u.seller_rating_avg, u.seller_rating_count,
              l.title, l.description, l.category_id, l.subcategory_id, l.item_condition,
-             l.price, l.original_price, l.meetup_spot, l.has_notes, l.status, l.version,
+             l.price, l.original_price, l.previous_public_price, l.price_dropped_at, l.price_revision,
+             l.meetup_spot, l.has_notes, l.status, l.version,
+             l.view_count, l.wishlist_count, l.enquiry_count,
              l.created_at, l.updated_at, l.deleted_at,
              l.last_approved_at, l.rejection_reason, l.removal_reason
       FROM listings l
@@ -185,6 +189,19 @@ public class ListingDao {
           }
           photoStmt.executeBatch();
         }
+
+        NotificationDao.notifyActiveAdminsWithinTransaction(
+            conn,
+            "listing_created:" + listingId + ":v1",
+            "admin_moderation",
+            "admin_new_listing",
+            "New listing awaiting review",
+            "Submitted \"" + input.title() + "\" (" + input.categoryId() + ") for approval.",
+            listingId,
+            null,
+            null,
+            "/admin?view=pending&listingId=" + listingId
+        );
 
         conn.commit();
         return listingId;
@@ -300,22 +317,107 @@ public class ListingDao {
           ON pe.listing_id = l.id AND pe.review_status = 'pending'
         WHERE l.deleted_at IS NULL
         """;
-    try (Connection conn = dbManager.openConnection();
-         PreparedStatement stmt = conn.prepareStatement(sql);
-         ResultSet rs = stmt.executeQuery()) {
-      if (!rs.next()) {
-        return new AdminSummaryRecord(0, 0, 0, 0, 0, 0, 0, BigDecimal.ZERO);
+    try (Connection conn = dbManager.openConnection()) {
+      long totalListings = 0;
+      long pendingListings = 0;
+      long approvedListings = 0;
+      long rejectedListings = 0;
+      long soldListings = 0;
+      long pendingEditsCount = 0;
+      long needsReviewCount = 0;
+      BigDecimal approvedValue = BigDecimal.ZERO;
+
+      try (PreparedStatement stmt = conn.prepareStatement(sql);
+           ResultSet rs = stmt.executeQuery()) {
+        if (rs.next()) {
+          totalListings = rs.getLong("total_listings");
+          pendingListings = rs.getLong("pending_listings");
+          approvedListings = rs.getLong("approved_listings");
+          rejectedListings = rs.getLong("rejected_listings");
+          soldListings = rs.getLong("sold_listings");
+          pendingEditsCount = rs.getLong("pending_edits_count");
+          needsReviewCount = rs.getLong("needs_review_count");
+          BigDecimal val = rs.getBigDecimal("approved_value");
+          approvedValue = val == null ? BigDecimal.ZERO : val;
+        }
       }
+
+      long openReports = 0;
+      long underReviewReports = 0;
+      try (PreparedStatement rStmt = conn.prepareStatement("""
+          SELECT
+            COALESCE(SUM(CASE WHEN status = 'open' THEN 1 ELSE 0 END), 0) AS open_cnt,
+            COALESCE(SUM(CASE WHEN status = 'under_review' THEN 1 ELSE 0 END), 0) AS under_cnt
+          FROM reports
+          """);
+           ResultSet rs = rStmt.executeQuery()) {
+        if (rs.next()) {
+          openReports = rs.getLong("open_cnt");
+          underReviewReports = rs.getLong("under_cnt");
+        }
+      }
+
+      long unreviewedFeedback = 0;
+      try (PreparedStatement fStmt = conn.prepareStatement(
+          "SELECT COALESCE(COUNT(*), 0) FROM website_feedback WHERE status = 'new'");
+           ResultSet rs = fStmt.executeQuery()) {
+        if (rs.next()) {
+          unreviewedFeedback = rs.getLong(1);
+        }
+      }
+
       return new AdminSummaryRecord(
-          rs.getLong("total_listings"),
-          rs.getLong("pending_listings"),
-          rs.getLong("approved_listings"),
-          rs.getLong("rejected_listings"),
-          rs.getLong("sold_listings"),
-          rs.getLong("pending_edits_count"),
-          rs.getLong("needs_review_count"),
-          rs.getBigDecimal("approved_value")
+          totalListings,
+          pendingListings,
+          approvedListings,
+          rejectedListings,
+          soldListings,
+          pendingEditsCount,
+          needsReviewCount,
+          approvedValue,
+          openReports,
+          underReviewReports,
+          openReports + underReviewReports,
+          unreviewedFeedback
       );
+    }
+  }
+
+  public List<ListingRecord> findPublicByIds(List<Long> ids) throws SQLException {
+    if (ids == null || ids.isEmpty()) {
+      return List.of();
+    }
+    List<Long> deduped = ids.stream().filter(id -> id != null && id > 0).distinct().limit(20).toList();
+    if (deduped.isEmpty()) {
+      return List.of();
+    }
+    String placeholders = String.join(", ", Collections.nCopies(deduped.size(), "?"));
+    String sql = BASE_LISTING_SELECT
+        + " WHERE l.id IN (" + placeholders + ") AND l.status = 'approved' AND l.deleted_at IS NULL";
+    try (Connection conn = dbManager.openConnection();
+         PreparedStatement stmt = conn.prepareStatement(sql)) {
+      for (int i = 0; i < deduped.size(); i++) {
+        stmt.setLong(i + 1, deduped.get(i));
+      }
+      List<ListingRecord> raw = new ArrayList<>();
+      try (ResultSet rs = stmt.executeQuery()) {
+        while (rs.next()) {
+          raw.add(mapListingRow(rs));
+        }
+      }
+      List<ListingRecord> hydrated = hydratePhotos(conn, raw);
+      Map<Long, ListingRecord> byId = new LinkedHashMap<>();
+      for (ListingRecord rec : hydrated) {
+        byId.put(rec.id(), rec);
+      }
+      List<ListingRecord> ordered = new ArrayList<>(deduped.size());
+      for (Long id : deduped) {
+        ListingRecord found = byId.get(id);
+        if (found != null) {
+          ordered.add(found);
+        }
+      }
+      return ordered;
     }
   }
 
@@ -423,40 +525,157 @@ public class ListingDao {
       BigDecimal nextPrice,
       BigDecimal nextOriginalPrice
   ) throws SQLException {
-    String updateSql = """
-        UPDATE listings
-        SET price = ?, original_price = ?, version = version + 1
-        WHERE id = ? AND seller_id = ? AND version = ?
-          AND status IN ('approved', 'sold') AND deleted_at IS NULL
-        """;
     try (Connection conn = dbManager.openConnection()) {
-      int updated;
-      try (PreparedStatement stmt = conn.prepareStatement(updateSql)) {
-        stmt.setBigDecimal(1, nextPrice);
-        if (nextOriginalPrice == null) {
-          stmt.setNull(2, Types.DECIMAL);
-        } else {
-          stmt.setBigDecimal(2, nextOriginalPrice);
+      boolean prevAuto = conn.getAutoCommit();
+      conn.setAutoCommit(false);
+      try {
+        ListingRecord existing = findByIdForUpdate(conn, listingId).orElse(null);
+        if (existing == null || existing.deletedAt() != null) {
+          conn.rollback();
+          return new UpdateOutcome(MutationStatus.NOT_FOUND, null);
         }
-        stmt.setLong(3, listingId);
-        stmt.setLong(4, sellerId);
-        stmt.setInt(5, expectedVersion);
-        updated = stmt.executeUpdate();
+        if (existing.sellerId() != sellerId) {
+          conn.rollback();
+          return new UpdateOutcome(MutationStatus.FORBIDDEN, null);
+        }
+        if (!"approved".equals(existing.status()) && !"sold".equals(existing.status())) {
+          conn.rollback();
+          return new UpdateOutcome(MutationStatus.MODERATION_REQUIRED, null);
+        }
+        if (existing.version() != expectedVersion) {
+          conn.rollback();
+          return new UpdateOutcome(MutationStatus.STALE_VERSION, null);
+        }
+
+        boolean isPublicPriceDrop = "approved".equals(existing.status())
+            && existing.price() != null
+            && nextPrice.compareTo(existing.price()) < 0;
+        boolean isPriceIncrease = existing.price() != null && nextPrice.compareTo(existing.price()) > 0;
+        int nextPriceRevision = isPublicPriceDrop ? existing.priceRevision() + 1 : existing.priceRevision();
+
+        String txUpdateSql;
+        if (isPublicPriceDrop) {
+          txUpdateSql = """
+              UPDATE listings
+              SET price = ?, original_price = ?, previous_public_price = ?,
+                  price_dropped_at = CURRENT_TIMESTAMP(3), price_revision = ?, version = version + 1
+              WHERE id = ? AND seller_id = ? AND version = ?
+                AND status IN ('approved', 'sold') AND deleted_at IS NULL
+              """;
+        } else if (isPriceIncrease) {
+          txUpdateSql = """
+              UPDATE listings
+              SET price = ?, original_price = ?, previous_public_price = NULL,
+                  price_dropped_at = NULL, version = version + 1
+              WHERE id = ? AND seller_id = ? AND version = ?
+                AND status IN ('approved', 'sold') AND deleted_at IS NULL
+              """;
+        } else {
+          txUpdateSql = """
+              UPDATE listings
+              SET price = ?, original_price = ?, version = version + 1
+              WHERE id = ? AND seller_id = ? AND version = ?
+                AND status IN ('approved', 'sold') AND deleted_at IS NULL
+              """;
+        }
+
+        int updated;
+        try (PreparedStatement stmt = conn.prepareStatement(txUpdateSql)) {
+          int idx = 1;
+          stmt.setBigDecimal(idx++, nextPrice);
+          if (nextOriginalPrice == null) {
+            stmt.setNull(idx++, Types.DECIMAL);
+          } else {
+            stmt.setBigDecimal(idx++, nextOriginalPrice);
+          }
+          if (isPublicPriceDrop) {
+            stmt.setBigDecimal(idx++, existing.price());
+            stmt.setInt(idx++, nextPriceRevision);
+          }
+          stmt.setLong(idx++, listingId);
+          stmt.setLong(idx++, sellerId);
+          stmt.setInt(idx, expectedVersion);
+          updated = stmt.executeUpdate();
+        }
+        if (updated != 1) {
+          conn.rollback();
+          return new UpdateOutcome(MutationStatus.STALE_VERSION, null);
+        }
+
+        if (isPublicPriceDrop) {
+          String subSql = """
+              SELECT w.user_id
+              FROM wishlist w
+              INNER JOIN users u ON u.id = w.user_id
+              WHERE w.listing_id = ?
+                AND u.price_drop_alerts_enabled = 1
+                AND u.account_status = 'active'
+                AND u.id <> ?
+              """;
+          List<Long> subscriberIds = new ArrayList<>();
+          try (PreparedStatement subStmt = conn.prepareStatement(subSql)) {
+            subStmt.setLong(1, listingId);
+            subStmt.setLong(2, sellerId);
+            try (ResultSet rs = subStmt.executeQuery()) {
+              while (rs.next()) {
+                subscriberIds.add(rs.getLong("user_id"));
+              }
+            }
+          }
+          if (!subscriberIds.isEmpty()) {
+            BigDecimal dropAmt = existing.price().subtract(nextPrice);
+            int dropPct = existing.price().compareTo(BigDecimal.ZERO) > 0
+                ? dropAmt.multiply(BigDecimal.valueOf(100)).divide(existing.price(), 0, RoundingMode.HALF_UP).intValue()
+                : 0;
+            String eventId = "price_drop:" + listingId + ":rev" + nextPriceRevision;
+            String titleText = "Price dropped on saved item";
+            String msgText = "\"" + existing.title() + "\" dropped from Rs."
+                + existing.price().stripTrailingZeros().toPlainString()
+                + " to Rs." + nextPrice.stripTrailingZeros().toPlainString()
+                + " (-" + dropPct + "%).";
+            String metaJson = "{\"listingId\":" + listingId
+                + ",\"oldPrice\":" + existing.price().toPlainString()
+                + ",\"newPrice\":" + nextPrice.toPlainString()
+                + ",\"dropAmount\":" + dropAmt.toPlainString()
+                + ",\"dropPercent\":" + dropPct
+                + ",\"priceRevision\":" + nextPriceRevision + "}";
+            for (Long subId : subscriberIds) {
+              NotificationDao.insertIdempotentWithinTransaction(
+                  conn,
+                  subId,
+                  listingId,
+                  null,
+                  null,
+                  "wishlist",
+                  eventId,
+                  "price_drop",
+                  titleText,
+                  msgText,
+                  metaJson,
+                  "/listing/" + listingId,
+                  "student"
+              );
+            }
+          }
+        }
+
+        ListingRecord refreshed = findByIdWithConnection(conn, listingId, true).orElse(null);
+        conn.commit();
+        return new UpdateOutcome(MutationStatus.SUCCESS, refreshed);
+      } catch (SQLException | RuntimeException ex) {
+        try {
+          conn.rollback();
+        } catch (SQLException rollbackEx) {
+          ex.addSuppressed(rollbackEx);
+        }
+        throw ex;
+      } finally {
+        try {
+          conn.setAutoCommit(prevAuto);
+        } catch (SQLException ignored) {
+          // ignore
+        }
       }
-      if (updated == 1) {
-        return new UpdateOutcome(MutationStatus.SUCCESS, findByIdWithConnection(conn, listingId, true).orElse(null));
-      }
-      Optional<RowMeta> metaOpt = inspectRowMeta(conn, listingId);
-      if (metaOpt.isEmpty() || metaOpt.get().deletedAt() != null) {
-        return new UpdateOutcome(MutationStatus.NOT_FOUND, null);
-      }
-      if (metaOpt.get().sellerId() != sellerId) {
-        return new UpdateOutcome(MutationStatus.FORBIDDEN, null);
-      }
-      if (!"approved".equals(metaOpt.get().status()) && !"sold".equals(metaOpt.get().status())) {
-        return new UpdateOutcome(MutationStatus.MODERATION_REQUIRED, null);
-      }
-      return new UpdateOutcome(MutationStatus.STALE_VERSION, null);
     }
   }
 
@@ -580,6 +799,19 @@ public class ListingDao {
             return new ResubmitOutcome(MutationStatus.STALE_VERSION, null, List.of());
           }
         }
+
+        NotificationDao.notifyActiveAdminsWithinTransaction(
+            conn,
+            "listing_resubmitted:" + listingId + ":v" + (expectedVersion + 1),
+            "admin_moderation",
+            "admin_listing_resubmitted",
+            "Listing resubmitted for review",
+            "\"" + input.title() + "\" was revised and resubmitted for moderation.",
+            listingId,
+            null,
+            null,
+            "/admin?view=pending&listingId=" + listingId
+        );
 
         ListingRecord refreshed = findByIdWithConnection(conn, listingId, true).orElse(null);
         conn.commit();
@@ -907,6 +1139,10 @@ public class ListingDao {
   }
 
   private static void appendCommonSearchAndFilters(StringBuilder where, List<Object> params, ListingQuery query) {
+    if (query.sellerId() != null) {
+      where.append(" AND l.seller_id = ?");
+      params.add(query.sellerId());
+    }
     if (query.categoryId() != null) {
       where.append(" AND l.category_id = ?");
       params.add(query.categoryId());
@@ -1039,7 +1275,15 @@ public class ListingDao {
         rs.getString("rejection_reason"),
         rs.getString("removal_reason"),
         List.of(),
-        null
+        null,
+        rs.getBigDecimal("previous_public_price"),
+        toInstant(rs.getTimestamp("price_dropped_at")),
+        rs.getInt("price_revision"),
+        rs.getInt("view_count"),
+        rs.getInt("wishlist_count"),
+        rs.getInt("enquiry_count"),
+        rs.getBigDecimal("seller_rating_avg"),
+        rs.getInt("seller_rating_count")
     );
   }
 

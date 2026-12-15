@@ -17,6 +17,7 @@ import com.unimart.dao.MessageDao;
 import com.unimart.dao.ModerationDao;
 import com.unimart.dao.NotificationDao;
 import com.unimart.dao.SessionDao;
+import com.unimart.dao.TrustDao;
 import com.unimart.dao.UserDao;
 import com.unimart.dao.WishlistDao;
 import com.unimart.db.DatabaseManager;
@@ -28,6 +29,7 @@ import com.unimart.http.HealthHandlers;
 import com.unimart.http.ListingHandlers;
 import com.unimart.http.MessagingHandlers;
 import com.unimart.http.NotificationHandlers;
+import com.unimart.http.TrustHandlers;
 import com.unimart.http.WishlistHandlers;
 import com.unimart.marketplace.ListingService;
 import com.unimart.marketplace.ModerationService;
@@ -198,6 +200,7 @@ public final class Main {
     ConversationDao conversationDao = new ConversationDao(dbManager);
     MessageDao messageDao = new MessageDao(dbManager);
     MessagingService messagingService = new MessagingService(conversationDao, messageDao);
+    TrustDao trustDao = new TrustDao(dbManager);
 
     ApiRouter router = new ApiRouter();
     new HealthHandlers(dbManager::checkReadiness).registerRoutes(router);
@@ -208,6 +211,7 @@ public final class Main {
     new NotificationHandlers(notificationService, authGuard, authSettings).registerRoutes(router);
     new WishlistHandlers(wishlistService, authGuard, authSettings, rateLimiter).registerRoutes(router);
     new MessagingHandlers(messagingService, authGuard, authSettings, rateLimiter).registerRoutes(router);
+    new TrustHandlers(trustDao, authGuard, authSettings, rateLimiter).registerRoutes(router);
     return bindAndStartServer(host, port, router, executor);
   }
 

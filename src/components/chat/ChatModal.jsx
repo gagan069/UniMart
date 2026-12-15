@@ -9,6 +9,7 @@ import { IS_DEMO_MODE } from '../../lib/demoMode.js';
 import { MAX_CHAT_MESSAGE_LENGTH, SUPPORTED_CHAT_REACTIONS } from '../../api/chatMapper.js';
 import { useFocusTrap } from '../../hooks/useFocusTrap.js';
 import ListingImage from '../ListingImage.jsx';
+import ReportModal from '../ReportModal.jsx';
 import './Chat.css';
 
 export default function ChatModal() {
@@ -62,6 +63,7 @@ export default function ChatModal() {
   const [actionMenuMsg, setActionMenuMsg] = useState(null);
   const [confirmModal, setConfirmModal] = useState(null);
   const [showHeaderMenu, setShowHeaderMenu] = useState(false);
+  const [reportSellerTarget, setReportSellerTarget] = useState(null);
   const [copyNotice, setCopyNotice] = useState(null);
   const [highlightedMsgId, setHighlightedMsgId] = useState(null);
   const [actionBusy, setActionBusy] = useState(false);
@@ -955,6 +957,26 @@ export default function ChatModal() {
                             </span>
                             <span>{conv.archived ? 'Unarchive chat' : 'Archive chat'}</span>
                           </button>
+                          {conv.participant?.id && String(conv.participant.id) !== String(user?.id) && (
+                            <button
+                              type="button"
+                              role="menuitem"
+                              className="unimart-chat-menu-item is-danger"
+                              onClick={() => {
+                                setShowHeaderMenu(false);
+                                setReportSellerTarget({
+                                  sellerId: conv.participant.id,
+                                  sellerName: conv.participant?.name || conv.participant?.displayName || 'Campus Member',
+                                  conversationId: conv.id
+                                });
+                              }}
+                            >
+                              <span className="material-symbols-outlined" style={{ fontSize: '17px' }}>
+                                flag
+                              </span>
+                              <span>Report {conv.myRole === 'seller' ? 'buyer' : 'seller'}</span>
+                            </button>
+                          )}
                           <button
                             type="button"
                             role="menuitem"
@@ -1783,6 +1805,16 @@ export default function ChatModal() {
           </div>
         </div>
       )}
+
+      <ReportModal
+        isOpen={Boolean(reportSellerTarget)}
+        onClose={() => setReportSellerTarget(null)}
+        type="seller"
+        targetSellerId={reportSellerTarget?.sellerId}
+        targetSellerName={reportSellerTarget?.sellerName}
+        conversationId={reportSellerTarget?.conversationId}
+        user={user}
+      />
     </div>
   </div>
 );

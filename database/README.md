@@ -63,18 +63,18 @@ mysql -h 127.0.0.1 -P 3306 -u root -p --default-character-set=utf8mb4 unimart_te
 mysql -h 127.0.0.1 -P 3306 -u root -p --default-character-set=utf8mb4 unimart_test < database\migrations\V008__messaging_f1.sql
 ```
 
-### Existing `V007` Databases Upgrading to `V008`
-If `V001`–`V007` are already applied, back up `unimart` first and apply **only** [V008__messaging_f1.sql](migrations/V008__messaging_f1.sql) using UTF-8 input redirection:
+### Existing `V008` Databases Upgrading to `V009` (F2)
+If `V001`–`V008` are already applied, back up `unimart` first and apply **only** [V009__f2_marketplace_trust.sql](migrations/V009__f2_marketplace_trust.sql) using UTF-8 input redirection:
 
 ```cmd
 mysqldump -h 127.0.0.1 -P 3306 -u root -p --default-character-set=utf8mb4 --single-transaction unimart > unimart-backup.sql
-mysql -h 127.0.0.1 -P 3306 -u root -p --default-character-set=utf8mb4 unimart_test < database\migrations\V008__messaging_f1.sql
-mysql -h 127.0.0.1 -P 3306 -u root -p --default-character-set=utf8mb4 unimart < database\migrations\V008__messaging_f1.sql
+mysql -h 127.0.0.1 -P 3306 -u root -p --default-character-set=utf8mb4 unimart_test < database\migrations\V009__f2_marketplace_trust.sql
+mysql -h 127.0.0.1 -P 3306 -u root -p --default-character-set=utf8mb4 unimart < database\migrations\V009__f2_marketplace_trust.sql
 ```
 
 ---
 
-## 4. Schema Design Overview (`V001`–`V008`, 15 Tables)
+## 4. Schema Design Overview (`V001`–`V009`, 21 Tables)
 
 - **`users` (`V001`)**: `BIGINT AUTO_INCREMENT PRIMARY KEY`, normalized unique `email` (`@chitkara.edu.in`), unique `student_id`, salted PBKDF2-HMAC-SHA256 `password_hash`, authoritative `role ENUM('student','admin')`, `account_status ENUM('active','suspended')`, and `email_verified_at`.
 - **`sessions` (`V002`)**: Opaque server-side sessions (`token_hash CHAR(64) UNIQUE`, never raw session cookies), foreign key `user_id -> users(id) ON DELETE CASCADE`, `remember_me` flag, `expires_at`, `revoked_at`, and lookup index `(user_id, revoked_at, expires_at)`.
@@ -84,8 +84,9 @@ mysql -h 127.0.0.1 -P 3306 -u root -p --default-character-set=utf8mb4 unimart < 
 - **`listing_pending_edits` & `listing_pending_edit_photos` (`V004`)**: Normalized non-price proposed edits (`title`, `description`, `category_id`, `subcategory_id`, `item_condition`, `meetup_spot`, `has_notes`) with integer `proposal_version`, virtual-column active uniqueness constraint (`uq_pending_edits_active_listing`), and private `pending/` staged photo references (`existingPhotoId` reuse + new private uploads).
 - **`notifications` (`V004`)**: Persistent seller moderation notifications (`listing_approved`, `listing_rejected`, `pending_edit_approved`, `pending_edit_rejected`, `listing_removed`) written atomically inside moderation transactions.
 - **`wishlist` (`V005`)**: Account-scoped saved items (`PRIMARY KEY (user_id, listing_id)`, foreign keys `user_id -> users(id) ON DELETE CASCADE`, `listing_id -> listings(id) ON DELETE CASCADE`, ordered index `(user_id, created_at, listing_id)`).
-- **`conversations`, `messages`, `message_reactions`, `conversation_participant_state`, `hidden_messages` (`V006` + `V007` + `V008`)**: Native buyer-seller messaging tables (`UNIQUE (listing_id, buyer_id, seller_id)`, `CHECK (buyer_id <> seller_id)`, monotonic per-conversation `conversation_seq` with `UNIQUE (conversation_id, conversation_seq)`, idempotent `UNIQUE (conversation_id, sender_id, client_message_id)`, participant read cursors & unread counts, `utf8mb4_bin` emoji reactions enforcing `PRIMARY KEY (message_id, user_id)` in `V007`, and `V008` F1 extensions: `edited_at`, `deleted_for_everyone`, `deleted_at`, `reply_to_message_id`, `mutation_rev`, `last_mutation_rev`, `last_message_deleted`, per-participant `cleared_through_seq`/`archived` in `conversation_participant_state`, and per-user message hiding in `hidden_messages`).
-- **`schema_migrations`**: Explicit version tracking checked by `GET /api/ready` (`version = 'V008'`).
+- **`conversations`, `messages`, `message_reactions`, `conversation_participant_state`, `hidden_messages` (`V006` + `V007` + `V008` + `V009`)**: Native buyer-seller messaging tables (`UNIQUE (listing_id, buyer_id, seller_id)`, `CHECK (buyer_id <> seller_id)`, monotonic per-conversation `conversation_seq` with `UNIQUE (conversation_id, conversation_seq)`, idempotent `UNIQUE (conversation_id, sender_id, client_message_id)`, participant read cursors & unread counts, `utf8mb4_bin` emoji reactions enforcing `PRIMARY KEY (message_id, user_id)` in `V007`, `V008` F1 extensions, and `V009` `buyer_sent_count` / `seller_sent_count` for two-way review eligibility & distinct enquiry tracking).
+- **`reports`, `website_feedback`, `seller_reviews`, `saved_searches`, `listing_daily_views`, `listing_view_dedup` (`V009`)**: Trust & safety reports (listing & seller), authenticated website feedback, two-way-interaction-gated seller reviews with server-maintained `users.seller_rating_*` aggregates, bounded saved searches (`uq_saved_searches_user_hash`), wishlist price-drop alerts (`listings.previous_public_price`, `users.price_drop_alerts_enabled`), and 6-hour deduplicated listing view analytics.
+- **`schema_migrations`**: Explicit version tracking checked by `GET /api/ready` (`version = 'V009'`).
 
 ---
 

@@ -16,7 +16,7 @@ import java.util.List;
 import java.util.Objects;
 
 /**
- * JDBC Data Access Object for persistent seller moderation notifications ({@code notifications}).
+ * JDBC Data Access Object for unified persistent seller, price-drop, and admin notifications ({@code notifications}).
  */
 public class NotificationDao {
 
@@ -44,52 +44,147 @@ public class NotificationDao {
       String message,
       String metadataJson
   ) throws SQLException {
+    return insertIdempotentWithinTransaction(
+        conn,
+        recipientUserId,
+        listingId,
+        null,
+        null,
+        type != null && type.startsWith("admin_") ? "admin_moderation" : "moderation",
+        null,
+        type,
+        title,
+        message,
+        metadataJson,
+        null,
+        type != null && type.startsWith("admin_") ? "admin" : null
+    );
+  }
+
+  public static long insertIdempotentWithinTransaction(
+      Connection conn,
+      long recipientUserId,
+      Long listingId,
+      Long reportId,
+      Long feedbackId,
+      String category,
+      String eventId,
+      String type,
+      String title,
+      String message,
+      String metadataJson,
+      String linkTo,
+      String workspaceModeRequired
+  ) throws SQLException {
     String sql = """
-        INSERT INTO notifications (
-          recipient_user_id, listing_id, type, title, message, metadata_json
+        INSERT IGNORE INTO notifications (
+          recipient_user_id, listing_id, report_id, feedback_id, category, event_id,
+          type, title, message, metadata_json, link_to, workspace_mode_required
         )
-        VALUES (?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """;
     try (PreparedStatement stmt = conn.prepareStatement(sql, PreparedStatement.RETURN_GENERATED_KEYS)) {
       stmt.setLong(1, recipientUserId);
-      if (listingId == null) {
-        stmt.setNull(2, Types.BIGINT);
-      } else {
-        stmt.setLong(2, listingId);
-      }
-      stmt.setString(3, type);
-      stmt.setString(4, title);
-      stmt.setString(5, message);
+      setNullableLong(stmt, 2, listingId);
+      setNullableLong(stmt, 3, reportId);
+      setNullableLong(stmt, 4, feedbackId);
+      stmt.setString(5, category == null ? "moderation" : category);
+      setNullableString(stmt, 6, eventId);
+      stmt.setString(7, type);
+      stmt.setString(8, title);
+      stmt.setString(9, message);
       if (metadataJson == null) {
-        stmt.setNull(6, Types.LONGVARCHAR);
+        stmt.setNull(10, Types.LONGVARCHAR);
       } else {
-        stmt.setString(6, metadataJson);
+        stmt.setString(10, metadataJson);
       }
-      stmt.executeUpdate();
+      setNullableString(stmt, 11, linkTo);
+      setNullableString(stmt, 12, workspaceModeRequired);
+      int rows = stmt.executeUpdate();
+      if (rows == 0) {
+        return 0L; // Duplicate event_id ignored idempotently
+      }
       try (ResultSet keys = stmt.getGeneratedKeys()) {
-        if (!keys.next()) {
-          throw new SQLException("Inserting notification failed; no generated ID returned.");
+        if (keys.next()) {
+          return keys.getLong(1);
         }
-        return keys.getLong(1);
+        return 0L;
       }
     }
   }
 
+  public static void notifyActiveAdminsWithinTransaction(
+      Connection conn,
+      String eventId,
+      String category,
+      String type,
+      String title,
+      String message,
+      Long listingId,
+      Long reportId,
+      Long feedbackId,
+      String linkTo
+  ) throws SQLException {
+    String adminSql = """
+        SELECT id
+        FROM users
+        WHERE role = 'admin'
+          AND account_status = 'active'
+          AND email_verified_at IS NOT NULL
+        LIMIT 25
+        """;
+    List<Long> adminIds = new ArrayList<>();
+    try (PreparedStatement stmt = conn.prepareStatement(adminSql);
+         ResultSet rs = stmt.executeQuery()) {
+      while (rs.next()) {
+        adminIds.add(rs.getLong("id"));
+      }
+    }
+    for (Long adminId : adminIds) {
+      insertIdempotentWithinTransaction(
+          conn,
+          adminId,
+          listingId,
+          reportId,
+          feedbackId,
+          category,
+          eventId,
+          type,
+          title,
+          message,
+          null,
+          linkTo,
+          "admin"
+      );
+    }
+  }
+
   public NotificationsPage findByRecipient(long userId, int page, int pageSize) throws SQLException {
+    return findByRecipient(userId, true, page, pageSize);
+  }
+
+  public NotificationsPage findByRecipient(long userId, boolean includeAdminAlerts, int page, int pageSize)
+      throws SQLException {
     int safePage = Math.max(1, page);
     int safeSize = Math.min(Math.max(1, pageSize), ListingQuery.MAX_PAGE_SIZE);
     int offset = (safePage - 1) * safeSize;
 
+    String adminFilter = includeAdminAlerts
+        ? ""
+        : " AND category NOT LIKE 'admin\\_%' AND type NOT LIKE 'admin\\_%' ";
+
     String countSql = """
         SELECT COUNT(*) AS total,
-               SUM(CASE WHEN read_at IS NULL THEN 1 ELSE 0 END) AS unread_count
+               COALESCE(SUM(CASE WHEN read_at IS NULL THEN 1 ELSE 0 END), 0) AS unread_count
         FROM notifications
         WHERE recipient_user_id = ?
-        """;
+        """ + adminFilter;
     String listSql = """
-        SELECT id, recipient_user_id, listing_id, type, title, message, metadata_json, created_at, read_at
+        SELECT id, recipient_user_id, listing_id, report_id, feedback_id, category,
+               type, title, message, metadata_json, link_to, workspace_mode_required, created_at, read_at
         FROM notifications
         WHERE recipient_user_id = ?
+        """ + adminFilter + """
         ORDER BY created_at DESC, id DESC
         LIMIT ? OFFSET ?
         """;
@@ -123,14 +218,16 @@ public class NotificationDao {
     }
   }
 
-  public NotificationRecord markAsRead(long notificationId, long recipientUserId) throws SQLException {
+  public NotificationRecord markAsRead(long notificationId, long recipientUserId, boolean isAdmin) throws SQLException {
+    String adminFilter = isAdmin ? "" : " AND category NOT LIKE 'admin\\_%' AND type NOT LIKE 'admin\\_%' ";
     String updateSql = """
         UPDATE notifications
         SET read_at = COALESCE(read_at, CURRENT_TIMESTAMP)
         WHERE id = ? AND recipient_user_id = ?
-        """;
+        """ + adminFilter;
     String selectSql = """
-        SELECT id, recipient_user_id, listing_id, type, title, message, metadata_json, created_at, read_at
+        SELECT id, recipient_user_id, listing_id, report_id, feedback_id, category,
+               type, title, message, metadata_json, link_to, workspace_mode_required, created_at, read_at
         FROM notifications
         WHERE id = ? AND recipient_user_id = ?
         LIMIT 1
@@ -155,6 +252,10 @@ public class NotificationDao {
     }
   }
 
+  public NotificationRecord markAsRead(long notificationId, long recipientUserId) throws SQLException {
+    return markAsRead(notificationId, recipientUserId, true);
+  }
+
   public int markAllAsRead(long recipientUserId) throws SQLException {
     String updateSql = """
         UPDATE notifications
@@ -168,17 +269,58 @@ public class NotificationDao {
     }
   }
 
+  public boolean isPriceDropAlertsEnabled(long userId) throws SQLException {
+    String sql = "SELECT price_drop_alerts_enabled FROM users WHERE id = ? LIMIT 1";
+    try (Connection conn = dbManager.openConnection();
+         PreparedStatement stmt = conn.prepareStatement(sql)) {
+      stmt.setLong(1, userId);
+      try (ResultSet rs = stmt.executeQuery()) {
+        return !rs.next() || rs.getBoolean(1);
+      }
+    }
+  }
+
+  public boolean setPriceDropAlertsEnabled(long userId, boolean enabled) throws SQLException {
+    String sql = "UPDATE users SET price_drop_alerts_enabled = ? WHERE id = ?";
+    try (Connection conn = dbManager.openConnection();
+         PreparedStatement stmt = conn.prepareStatement(sql)) {
+      stmt.setBoolean(1, enabled);
+      stmt.setLong(2, userId);
+      stmt.executeUpdate();
+      return enabled;
+    }
+  }
+
+  private static void setNullableLong(PreparedStatement stmt, int idx, Long val) throws SQLException {
+    if (val == null) stmt.setNull(idx, Types.BIGINT);
+    else stmt.setLong(idx, val);
+  }
+
+  private static void setNullableString(PreparedStatement stmt, int idx, String val) throws SQLException {
+    if (val == null) stmt.setNull(idx, Types.VARCHAR);
+    else stmt.setString(idx, val);
+  }
+
   private static NotificationRecord mapRow(ResultSet rs) throws SQLException {
     long listingIdVal = rs.getLong("listing_id");
     Long listingId = rs.wasNull() ? null : listingIdVal;
+    long reportIdVal = rs.getLong("report_id");
+    Long reportId = rs.wasNull() ? null : reportIdVal;
+    long feedbackIdVal = rs.getLong("feedback_id");
+    Long feedbackId = rs.wasNull() ? null : feedbackIdVal;
     return new NotificationRecord(
         rs.getLong("id"),
         rs.getLong("recipient_user_id"),
         listingId,
+        reportId,
+        feedbackId,
+        rs.getString("category"),
         rs.getString("type"),
         rs.getString("title"),
         rs.getString("message"),
         rs.getString("metadata_json"),
+        rs.getString("link_to"),
+        rs.getString("workspace_mode_required"),
         toInstant(rs.getTimestamp("created_at")),
         toInstant(rs.getTimestamp("read_at"))
     );

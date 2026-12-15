@@ -21,12 +21,14 @@ export function normalizeBackendListing(raw) {
   const catObj = categories.find((c) => c.id === raw.category_id);
   const subcatObj = catObj?.subcategories?.find((s) => s.id === raw.subcategory_id);
 
-  const photoMeta = Array.isArray(raw.photoMeta) ? raw.photoMeta : [];
+  const photoMeta = Array.isArray(raw.photoMeta)
+    ? raw.photoMeta.map((p) => (p && typeof p === 'object' ? { ...p, id: p.id != null ? String(p.id) : null } : p))
+    : [];
   const photos = Array.isArray(raw.photos)
     ? raw.photos.filter(Boolean)
     : photoMeta.map((p) => p?.url).filter(Boolean);
 
-  const firstThumb = photoMeta[0]?.thumbUrl || raw.thumb || photos[0] || null;
+  const firstThumb = photoMeta[0]?.thumbUrl || photoMeta[0]?.thumbnailUrl || raw.thumb || photos[0] || null;
   const priceNum = raw.price != null ? Number(raw.price) : 0;
   const origPriceNum = raw.origPrice != null
     ? Number(raw.origPrice)
@@ -35,7 +37,9 @@ export function normalizeBackendListing(raw) {
   let normalizedPendingEdit = null;
   if (raw.pendingEdit && typeof raw.pendingEdit === 'object') {
     const pe = raw.pendingEdit;
-    const pePhotoMeta = Array.isArray(pe.photoMeta) ? pe.photoMeta : [];
+    const pePhotoMeta = Array.isArray(pe.photoMeta)
+      ? pe.photoMeta.map((p) => (p && typeof p === 'object' ? { ...p, id: p.id != null ? String(p.id) : null } : p))
+      : [];
     const pePhotos = Array.isArray(pe.photos)
       ? pe.photos.filter(Boolean)
       : pePhotoMeta.map((p) => p?.url).filter(Boolean);
@@ -97,25 +101,37 @@ export function normalizeBackendListing(raw) {
 export function normalizeBackendNotification(raw) {
   if (!raw || typeof raw !== 'object') return null;
   const type = raw.type || 'notification';
+  const category = raw.category || (String(type).startsWith('admin_') ? 'admin_moderation' : 'moderation');
   let icon = 'notifications';
   if (type === 'listing_approved' || type === 'pending_edit_approved') icon = 'verified';
   else if (type === 'listing_rejected' || type === 'pending_edit_rejected') icon = 'cancel';
   else if (type === 'listing_removed') icon = 'delete';
+  else if (type === 'admin_new_listing' || type === 'admin_pending_edit' || type === 'admin_listing_resubmitted') icon = 'pending_actions';
+  else if (type === 'admin_listing_report' || type === 'admin_seller_report' || category === 'admin_report') icon = 'flag';
+  else if (type === 'admin_feedback' || category === 'admin_feedback') icon = 'rate_review';
+  else if (type === 'price_drop' || category === 'price_drop') icon = 'trending_down';
 
   const listingId = raw.listingId != null ? String(raw.listingId) : null;
+  const reportId = raw.reportId != null ? String(raw.reportId) : null;
+  const feedbackId = raw.feedbackId != null ? String(raw.feedbackId) : null;
   const linkTo = raw.linkTo !== undefined
     ? raw.linkTo
-    : (listingId && type !== 'listing_removed' ? `/listing/${listingId}` : null);
+    : (listingId && type !== 'listing_removed' ? `/listing/${encodeURIComponent(listingId)}` : null);
 
   return {
     id: raw.id != null ? String(raw.id) : null,
+    category,
     type,
     title: raw.title || 'Moderation Update',
     desc: raw.desc || raw.message || '',
     message: raw.message || raw.desc || '',
     icon,
     listingId,
+    reportId,
+    feedbackId,
     linkTo,
+    workspaceModeRequired: raw.workspaceModeRequired || (String(category).startsWith('admin_') ? 'admin' : null),
+    meta: raw.meta && typeof raw.meta === 'object' ? raw.meta : null,
     read: Boolean(raw.read || raw.read_at),
     createdAt: raw.createdAt || raw.created_at || new Date().toISOString()
   };

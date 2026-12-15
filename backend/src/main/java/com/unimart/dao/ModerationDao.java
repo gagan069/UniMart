@@ -220,6 +220,21 @@ public class ModerationDao {
           insertPendingPhotoSlots(conn, listingId, pendingEditId, live.photos(), resolvedPhotoSlots);
         }
 
+        int nextProposalVersion = existingEdit == null ? 1 : existingEdit.proposalVersion() + 1;
+        String effectiveTitle = nextTitle != null ? nextTitle : live.title();
+        NotificationDao.notifyActiveAdminsWithinTransaction(
+            conn,
+            "pending_edit:" + listingId + ":p" + nextProposalVersion,
+            "admin_moderation",
+            "admin_pending_edit",
+            "Pending edit awaiting review",
+            "Seller submitted an edit proposal for \"" + effectiveTitle + "\".",
+            listingId,
+            null,
+            null,
+            "/admin?view=pending_edits&listingId=" + listingId
+        );
+
         ListingRecord updatedListing = ListingDao.findByIdWithConnection(conn, listingId, true).orElseThrow();
         conn.commit();
         return new PendingEditMutationOutcome(updatedListing, obsoletePendingKeys);

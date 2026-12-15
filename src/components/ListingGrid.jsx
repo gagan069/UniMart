@@ -1,9 +1,11 @@
-import React, { memo, useCallback, useMemo } from 'react';
+import React, { memo, useCallback, useMemo, useState } from 'react';
 import ListingCard from './ListingCard.jsx';
 import Pagination from './Pagination.jsx';
 import MarketplaceFilters from './MarketplaceFilters.jsx';
 import SortControl from './SortControl.jsx';
 import AppliedFilterChips from './AppliedFilterChips.jsx';
+import SellerInsightsPanel from './SellerInsightsPanel.jsx';
+import { savedSearchesApi } from '../api/savedSearchesApi.js';
 
 const PAGE_SIZE = 25;
 
@@ -24,6 +26,7 @@ const ListingGrid = memo(function ListingGrid({
   maxPrice = '',
   selectedConditions = [],
   meetupSpot = '',
+  sellerId = '',
   sortBy = 'default',
   onSortChange,
   availableConditions = [],
@@ -33,6 +36,8 @@ const ListingGrid = memo(function ListingGrid({
   onClearPriceFilter,
   onRemoveConditionFilter,
   onClearMeetupSpot,
+  onClearSeller,
+  onNotify,
   currentPage = 1,
   onPageChange,
   serverPagination = null,
@@ -79,6 +84,40 @@ const ListingGrid = memo(function ListingGrid({
   const hasAnyActiveQueryOrFilter =
     activeFilterCount > 0 || searchQuery.trim() !== '';
 
+  const canSaveSearch =
+    Boolean(user?.id) &&
+    catalogTab === 'all' &&
+    (hasAnyActiveQueryOrFilter || (sortBy && sortBy !== 'default' && sortBy !== 'newest'));
+
+  const [isSaveSearchOpen, setIsSaveSearchOpen] = useState(false);
+  const [saveSearchName, setSaveSearchName] = useState('');
+  const [savingSearch, setSavingSearch] = useState(false);
+
+  const handleSaveCurrentSearch = async (e) => {
+    e.preventDefault();
+    if (!user?.id || savingSearch) return;
+    setSavingSearch(true);
+    try {
+      const res = await savedSearchesApi.createSavedSearch(user, {
+        name: saveSearchName.trim(),
+        q: searchQuery.trim(),
+        categoryId: selectedCategory,
+        conditions: selectedConditions,
+        minPrice,
+        maxPrice,
+        meetupSpot,
+        sort: sortBy
+      });
+      setIsSaveSearchOpen(false);
+      setSaveSearchName('');
+      onNotify?.({ type: 'success', text: res.message || 'Search saved to your Saved Items page.' });
+    } catch (err) {
+      onNotify?.({ type: 'error', text: err?.message || 'Unable to save search.' });
+    } finally {
+      setSavingSearch(false);
+    }
+  };
+
   return (
     <>
       {/* ================= FEATURED PRODUCTS SECTION (DYNAMIC FILTERING & SORT) ================= */}
@@ -89,7 +128,8 @@ const ListingGrid = memo(function ListingGrid({
               <h3 className="unimart-section-title mb-0">
                 <span>Marketplace Catalog</span>
                 <span className="badge rounded-pill bg-light text-muted border fs-6 fw-semibold" aria-live="polite">
-                  {totalDisplayCount} {totalDisplayCount === 1 ? 'Item' : 'Items'} Available
+                  {totalDisplayCount}
+                  {serverPagination?.truncated ? '+ Matching' : ''} {totalDisplayCount === 1 && !serverPagination?.truncated ? 'Item' : 'Items'} Available
                 </span>
               </h3>
             </div>
@@ -146,8 +186,54 @@ const ListingGrid = memo(function ListingGrid({
               onResetFilters={onResetAllFilters}
             />
             <SortControl sortBy={sortBy} onChange={onSortChange} />
+            {canSaveSearch && (
+              <button
+                type="button"
+                id="save-current-search-btn"
+                className="btn btn-sm btn-outline-danger rounded-pill px-3 d-inline-flex align-items-center gap-1 fw-semibold"
+                onClick={() => setIsSaveSearchOpen((prev) => !prev)}
+                title="Save current search and filters"
+              >
+                <span className="material-symbols-outlined" style={{ fontSize: '16px' }}>bookmark_add</span>
+                <span className="d-none d-sm-inline">Save Search</span>
+              </button>
+            )}
           </div>
         </div>
+
+        {isSaveSearchOpen && canSaveSearch && (
+          <form
+            onSubmit={handleSaveCurrentSearch}
+            className="d-flex flex-wrap align-items-center gap-2 mt-2 p-2 px-3 rounded-3 border bg-body-tertiary"
+          >
+            <input
+              type="text"
+              id="save-search-name-input"
+              className="form-control form-control-sm rounded-pill flex-grow-1"
+              style={{ maxWidth: '300px' }}
+              maxLength={80}
+              placeholder="Optional search label (e.g. Budget Textbooks)"
+              value={saveSearchName}
+              onChange={(e) => setSaveSearchName(e.target.value)}
+              disabled={savingSearch}
+            />
+            <button
+              type="submit"
+              id="confirm-save-search-btn"
+              className="btn btn-sm btn-danger rounded-pill px-3 fw-semibold"
+              disabled={savingSearch}
+            >
+              {savingSearch ? 'Saving...' : 'Save'}
+            </button>
+            <button
+              type="button"
+              className="btn btn-sm btn-outline-secondary rounded-pill px-3"
+              onClick={() => setIsSaveSearchOpen(false)}
+            >
+              Cancel
+            </button>
+          </form>
+        )}
 
         {/* Dismissible Active Filter & Search Chips */}
         <AppliedFilterChips
@@ -162,10 +248,40 @@ const ListingGrid = memo(function ListingGrid({
           onRemoveCondition={onRemoveConditionFilter}
           meetupSpot={meetupSpot}
           onClearMeetupSpot={onClearMeetupSpot}
+          sellerId={sellerId}
+          onClearSeller={onClearSeller}
           categories={categories}
           onResetAll={onResetAllFilters}
         />
+
+        {serverPagination?.truncated && (
+          <div
+            className="alert alert-warning d-flex align-items-center justify-content-between gap-2 py-2 px-3 mt-2 mb-0 rounded-3 small"
+            role="status"
+            data-testid="search-truncation-notice"
+          >
+            <div className="d-flex align-items-center gap-2">
+              <span className="material-symbols-outlined" style={{ fontSize: '18px' }}>info</span>
+              <span>
+                Showing matches from the first {serverPagination.candidateCap || 500} catalog items. Add a category, price range, or more specific keyword to narrow your search.
+              </span>
+            </div>
+            {hasAnyActiveQueryOrFilter && (
+              <button
+                type="button"
+                className="btn btn-sm btn-outline-dark rounded-pill px-2 py-0 fw-semibold flex-shrink-0"
+                onClick={onResetAllFilters}
+              >
+                Reset
+              </button>
+            )}
+          </div>
+        )}
       </div>
+
+      {catalogTab === 'my' && user && (
+        <SellerInsightsPanel user={user} myListings={filteredProducts} />
+      )}
 
       {/* Product Cards Grid, Loading Skeleton, Error, or Empty State */}
       {listingsStatus === 'loading' && filteredProducts.length === 0 ? (

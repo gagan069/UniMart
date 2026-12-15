@@ -250,6 +250,19 @@ public class MessageDao {
 
         String preview = MessagingValidator.buildPreview(validatedBody);
         boolean senderIsBuyer = actor.id() == lockedConv.buyerId();
+        boolean isFirstBuyerMessage = false;
+        if (senderIsBuyer) {
+          try (PreparedStatement checkBuyerStmt = conn.prepareStatement(
+              "SELECT buyer_sent_count FROM conversations WHERE id = ? LIMIT 1")) {
+            checkBuyerStmt.setLong(1, conversationId);
+            try (ResultSet rs = checkBuyerStmt.executeQuery()) {
+              if (rs.next() && rs.getInt("buyer_sent_count") == 0) {
+                isFirstBuyerMessage = true;
+              }
+            }
+          }
+        }
+
         String updateConvSql = senderIsBuyer
             ? """
               UPDATE conversations
@@ -261,7 +274,8 @@ public class MessageDao {
                   last_message_at = ?,
                   last_activity_at = ?,
                   last_message_deleted = 0,
-                  seller_unread_count = seller_unread_count + 1
+                  seller_unread_count = seller_unread_count + 1,
+                  buyer_sent_count = buyer_sent_count + 1
               WHERE id = ?
               """
             : """
@@ -274,7 +288,8 @@ public class MessageDao {
                   last_message_at = ?,
                   last_activity_at = ?,
                   last_message_deleted = 0,
-                  buyer_unread_count = buyer_unread_count + 1
+                  buyer_unread_count = buyer_unread_count + 1,
+                  seller_sent_count = seller_sent_count + 1
               WHERE id = ?
               """;
 
@@ -288,6 +303,14 @@ public class MessageDao {
           updStmt.setTimestamp(7, msgCreatedTs);
           updStmt.setLong(8, conversationId);
           updStmt.executeUpdate();
+        }
+
+        if (isFirstBuyerMessage) {
+          try (PreparedStatement enqStmt = conn.prepareStatement(
+              "UPDATE listings SET enquiry_count = enquiry_count + 1 WHERE id = ?")) {
+            enqStmt.setLong(1, lockedConv.listingId());
+            enqStmt.executeUpdate();
+          }
         }
 
         // Auto-unarchive recipient if they had archived this conversation

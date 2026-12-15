@@ -65,6 +65,8 @@ function buildPublicQueryString(query = {}) {
   if (query.search && String(query.search).trim()) params.set('q', String(query.search).trim());
   const cat = query.category ?? query.category_id;
   if (cat && cat !== 'All') params.set('category', String(cat));
+  const subcat = query.subcategory ?? query.subcategory_id;
+  if (subcat && subcat !== 'All') params.set('subcategory', String(subcat));
   const rawConditions = Array.isArray(query.conditions)
     ? query.conditions.map((c) => String(c).trim()).filter(Boolean)
     : query.condition && String(query.condition).trim()
@@ -80,6 +82,7 @@ function buildPublicQueryString(query = {}) {
     params.set('maxPrice', String(query.maxPrice));
   }
   if (query.meetupSpot && String(query.meetupSpot).trim()) params.set('meetupSpot', String(query.meetupSpot).trim());
+  if (query.sellerId && String(query.sellerId).trim()) params.set('sellerId', String(query.sellerId).trim());
   if (query.sort && query.sort !== 'default') params.set('sort', String(query.sort));
   if (query.page) params.set('page', String(query.page));
   if (query.pageSize) params.set('pageSize', String(query.pageSize));
@@ -126,15 +129,48 @@ export const listingsApi = {
     return { items };
   },
 
+  async getListingsByIds(ids = [], { signal } = {}) {
+    const cleanIds = [...new Set((ids || []).map((id) => String(id).trim()).filter(Boolean))].slice(0, 20);
+    if (cleanIds.length === 0) return { items: [] };
+    if (IS_DEMO_MODE) {
+      const res = await demoListingsApi.getListings({});
+      const idSet = new Set(cleanIds);
+      return { items: (res.data || []).filter((item) => idSet.has(String(item.id)) && item.status === 'approved') };
+    }
+    const res = await apiRequest(`/api/listings?ids=${encodeURIComponent(cleanIds.join(','))}`, { signal });
+    const items = Array.isArray(res.items) ? res.items.map(normalizeBackendListing).filter(Boolean) : [];
+    return { items };
+  },
+
+  async getSellerPublicListings(sellerId, { excludeListingId = null, limit = 6, signal } = {}) {
+    if (!sellerId) return { items: [] };
+    if (IS_DEMO_MODE) {
+      const res = await demoListingsApi.getListings({});
+      const items = (res.data || []).filter(
+        (item) =>
+          item &&
+          String(item.seller_id || item.sellerId) === String(sellerId) &&
+          item.status === 'approved' &&
+          (!excludeListingId || String(item.id) !== String(excludeListingId))
+      );
+      return { items: items.slice(0, limit) };
+    }
+    const params = new URLSearchParams({ limit: String(limit) });
+    if (excludeListingId) params.set('excludeListingId', String(excludeListingId));
+    const res = await apiRequest(`/api/sellers/${encodeURIComponent(sellerId)}/listings?${params.toString()}`, { signal });
+    const items = Array.isArray(res.items) ? res.items.map(normalizeBackendListing).filter(Boolean) : [];
+    return { items };
+  },
+
   async getListings(params = {}, options = {}) {
     if (IS_DEMO_MODE) {
       return demoListingsApi.getListings(params);
     }
 
-    const { currentUser, signal: optSignal, ...query } = params || {};
+    const { currentUser, studentMode = false, signal: optSignal, ...query } = params || {};
     const signal = options?.signal || optSignal;
 
-    if (currentUser?.role === 'admin') {
+    if (currentUser?.role === 'admin' && !studentMode) {
       const adminPage = await listingsApi.getAdminListings(
         { status: 'all', page: 1, pageSize: 50, ...query },
         { signal }
@@ -547,6 +583,123 @@ export const listingsApi = {
       id: String(res.id ?? id),
       message: res.message || 'Listing removed by admin.'
     };
+  },
+
+  async getSellerAnalytics(user, { myListings = [], signal } = {}) {
+    if (!user?.id) {
+      return { overview: null, dailyTrend: [], listings: [] };
+    }
+    if (IS_DEMO_MODE) {
+      const days = [];
+      const now = Date.now();
+      for (let i = 6; i >= 0; i -= 1) {
+        days.push(new Date(now - i * 86_400_000).toISOString().slice(0, 10));
+      }
+      let viewsRaw = {};
+      try {
+        viewsRaw = JSON.parse(localStorage.getItem('unimart_demo_analytics_views_v1') || '{}') || {};
+      } catch {
+        viewsRaw = {};
+      }
+      const dayTotals = new Map(days.map((d) => [d, 0]));
+      let totalViews = 0;
+      const listingRows = myListings.map((item) => {
+        const entry = viewsRaw[String(item.id)] || {};
+        const vCount = Number(entry.total || 0);
+        totalViews += vCount;
+        for (const d of days) {
+          dayTotals.set(d, dayTotals.get(d) + Number(entry.byDay?.[d] || 0));
+        }
+        return {
+          id: String(item.id),
+          title: item.title,
+          status: item.status || 'approved',
+          price: Number(item.price || 0),
+          createdAt: item.created_at || item.createdAt || null,
+          viewCount: vCount,
+          wishlistCount: Number(item.wishlistCount || 0),
+          enquiryCount: Number(item.enquiryCount || 0)
+        };
+      });
+      return {
+        overview: {
+          totalListings: myListings.length,
+          approvedListings: myListings.filter((i) => i.status === 'approved').length,
+          pendingListings: myListings.filter((i) => i.status === 'pending').length,
+          rejectedListings: myListings.filter((i) => i.status === 'rejected').length,
+          soldListings: myListings.filter((i) => i.status === 'sold').length,
+          totalViews,
+          totalWishlistSaves: listingRows.reduce((s, r) => s + r.wishlistCount, 0),
+          totalEnquiries: listingRows.reduce((s, r) => s + r.enquiryCount, 0),
+          sellerRatingAvg: 0,
+          sellerRatingCount: 0,
+          analyticsStartedAt: new Date().toISOString().slice(0, 10),
+          dedupWindowHours: 6
+        },
+        dailyTrend: days.map((date) => ({ date, views: dayTotals.get(date) || 0 })),
+        listings: listingRows
+      };
+    }
+
+    return apiRequest('/api/listings/mine/analytics', { signal });
+  },
+
+  async recordListingView(listingId, { user = null } = {}) {
+    if (!listingId || typeof window === 'undefined') return { counted: false };
+    const lid = String(listingId);
+    const dedupKey = `unimart_detail_viewed_v1_${lid}`;
+    const SIX_HOURS_MS = 6 * 60 * 60 * 1000;
+
+    try {
+      const prev = Number(sessionStorage.getItem(dedupKey) || 0);
+      if (prev && Date.now() - prev < SIX_HOURS_MS) {
+        return { counted: false, reason: 'CLIENT_SESSION_DEDUP' };
+      }
+      sessionStorage.setItem(dedupKey, String(Date.now()));
+    } catch {
+      // continue if sessionStorage unavailable
+    }
+
+    if (IS_DEMO_MODE) {
+      try {
+        const today = new Date().toISOString().slice(0, 10);
+        const all = JSON.parse(localStorage.getItem('unimart_demo_analytics_views_v1') || '{}') || {};
+        const cur = all[lid] || { total: 0, byDay: {} };
+        cur.total = Number(cur.total || 0) + 1;
+        cur.byDay = cur.byDay || {};
+        cur.byDay[today] = Number(cur.byDay[today] || 0) + 1;
+        all[lid] = cur;
+        localStorage.setItem('unimart_demo_analytics_views_v1', JSON.stringify(all));
+      } catch {
+        // ignore
+      }
+      return { counted: true };
+    }
+
+    let viewerKey = null;
+    if (!user?.id) {
+      try {
+        viewerKey = sessionStorage.getItem('unimart_view_sess_v1');
+        if (!viewerKey) {
+          viewerKey =
+            typeof crypto !== 'undefined' && crypto.randomUUID
+              ? crypto.randomUUID().replace(/-/g, '')
+              : `vk_${Math.random().toString(36).slice(2)}${Date.now().toString(36)}`;
+          sessionStorage.setItem('unimart_view_sess_v1', viewerKey);
+        }
+      } catch {
+        viewerKey = null;
+      }
+    }
+
+    try {
+      return await apiRequest(`/api/listings/${encodeURIComponent(lid)}/view`, {
+        method: 'POST',
+        body: JSON.stringify(viewerKey ? { viewerKey } : {})
+      });
+    } catch {
+      return { counted: false };
+    }
   }
 };
 

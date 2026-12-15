@@ -21,7 +21,7 @@ import java.util.TreeMap;
  * Uses straightforward connection-per-operation semantics; never shares a global Connection across threads.
  */
 public class DatabaseManager {
-  public static final String EXPECTED_SCHEMA_VERSION = "V008";
+  public static final String EXPECTED_SCHEMA_VERSION = "V009";
   private static final List<String> REQUIRED_USERS_COLUMNS = List.of(
       "id",
       "name",
@@ -302,6 +302,19 @@ public class DatabaseManager {
 
       if (!hasExpectedPrimaryKey(conn, "message_reactions", List.of("message_id", "user_id"))) {
         return DatabaseReadiness.unavailable("message_reactions primary key does not enforce single reaction per user");
+      }
+
+      for (String v9Table : List.of(
+          "reports",
+          "website_feedback",
+          "seller_reviews",
+          "saved_searches",
+          "listing_daily_views",
+          "listing_view_dedup"
+      )) {
+        if (!hasRequiredTableColumns(conn, v9Table, List.of())) {
+          return DatabaseReadiness.unavailable("Required V009 table " + v9Table + " is missing");
+        }
       }
 
       return DatabaseReadiness.connected(EXPECTED_SCHEMA_VERSION);

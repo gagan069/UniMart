@@ -7,7 +7,12 @@ const RelatedListings = memo(function RelatedListings({
   onOpenListing,
   onWishlistClick,
   onChatClick,
-  onBuyClick
+  onBuyClick,
+  title = 'Similar Products',
+  subtitle = 'More available campus items from similar categories',
+  actionLabel = null,
+  onActionClick = null,
+  sectionId = null
 }) {
   const [photoIndexMap, setPhotoIndexMap] = useState({});
 
@@ -36,16 +41,31 @@ const RelatedListings = memo(function RelatedListings({
   }
 
   return (
-    <section className="unimart-related-section mt-5 pt-4 border-top" aria-label="Related Campus Listings">
-      <div className="d-flex align-items-center justify-content-between mb-3">
+    <section
+      id={sectionId || undefined}
+      className="unimart-related-section mt-5 pt-4 border-top"
+      aria-label={title}
+    >
+      <div className="d-flex align-items-center justify-content-between flex-wrap gap-2 mb-3">
         <div>
           <h3 className="fw-bold mb-1" style={{ fontSize: '1.25rem' }}>
-            Related Campus Listings
+            {title}
           </h3>
-          <p className="text-muted small mb-0">
-            More available items from similar campus categories
-          </p>
+          {subtitle && (
+            <p className="text-muted small mb-0">
+              {subtitle}
+            </p>
+          )}
         </div>
+        {actionLabel && onActionClick && (
+          <button
+            type="button"
+            className="btn btn-sm btn-outline-danger rounded-pill px-3 fw-semibold"
+            onClick={onActionClick}
+          >
+            {actionLabel}
+          </button>
+        )}
       </div>
 
       <div className="unimart-products-grid">

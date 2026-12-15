@@ -7,6 +7,8 @@ import com.unimart.http.ApiException;
 import com.unimart.model.AuthUser;
 import com.unimart.model.ListingRecord;
 
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -45,6 +47,23 @@ public class WishlistService {
           Map<String, Object> entry = new LinkedHashMap<>(listing.toResponseMap(includePrivate));
           entry.put("unavailable", false);
           entry.put("savedAt", row.savedAt() == null ? null : row.savedAt().toString());
+          entry.put("savedPrice", row.savedPrice());
+          BigDecimal refPrice = row.savedPrice() != null ? row.savedPrice() : listing.previousPublicPrice();
+          if (refPrice != null && listing.price() != null && listing.price().compareTo(refPrice) < 0) {
+            BigDecimal dropAmount = refPrice.subtract(listing.price());
+            int dropPercent = refPrice.compareTo(BigDecimal.ZERO) > 0
+                ? dropAmount.multiply(BigDecimal.valueOf(100)).divide(refPrice, 0, RoundingMode.HALF_UP).intValue()
+                : 0;
+            Map<String, Object> drop = new LinkedHashMap<>();
+            drop.put("previousPrice", refPrice);
+            drop.put("currentPrice", listing.price());
+            drop.put("dropAmount", dropAmount);
+            drop.put("dropPercent", dropPercent);
+            drop.put("droppedAt", listing.priceDroppedAt() == null ? null : listing.priceDroppedAt().toString());
+            entry.put("priceDrop", drop);
+          } else {
+            entry.put("priceDrop", null);
+          }
           items.add(entry);
         } else {
           Map<String, Object> stub = new LinkedHashMap<>();

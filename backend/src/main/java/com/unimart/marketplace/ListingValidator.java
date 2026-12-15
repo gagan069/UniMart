@@ -290,6 +290,12 @@ public final class ListingValidator {
     );
     int pageSize = Math.min(requestedPageSize, ListingQuery.MAX_PAGE_SIZE);
 
+    String rawSellerId = firstNonBlank(queryParams.get("sellerId"), queryParams.get("seller_id"));
+    Long sellerId = null;
+    if (rawSellerId != null) {
+      sellerId = parsePositiveId(rawSellerId, "INVALID_SELLER_ID", "sellerId must be a positive integer.");
+    }
+
     return new ListingQuery(
         terms,
         categoryId,
@@ -299,7 +305,8 @@ public final class ListingValidator {
         meetupSpot == null ? null : meetupSpot.trim(),
         sort,
         page,
-        pageSize
+        pageSize,
+        sellerId
     );
   }
 

@@ -38,6 +38,12 @@ public class NotificationHandlers {
     router.register("GET", "/api/notifications", this::handleListNotifications);
     router.register("POST", "/api/notifications/read-all", this::handleMarkAllAsRead);
     router.register("POST", "/api/notifications/{id}/read", this::handleMarkAsRead);
+    router.register("GET", "/api/notifications/preferences", this::handleGetPreferences);
+    router.register("PATCH", "/api/notifications/preferences", this::handlePatchPreferences);
+  }
+
+  private static final class PreferencesBody {
+    Boolean priceDrops;
   }
 
   private void handleListNotifications(HttpExchange exchange) throws IOException {
@@ -85,6 +91,25 @@ public class NotificationHandlers {
     AuthSession session = authGuard.requireVerified(exchange);
     int updatedCount = notificationService.markAllAsRead(session.user());
     JsonUtil.sendJson(exchange, 200, Map.of("updatedCount", updatedCount));
+  }
+
+  private void handleGetPreferences(HttpExchange exchange) throws IOException {
+    JsonUtil.applyNoStoreHeaders(exchange);
+    AuthSession session = authGuard.requireVerified(exchange);
+    boolean priceDrops = notificationService.getPriceDropAlertsEnabled(session.user());
+    JsonUtil.sendJson(exchange, 200, Map.of("preferences", Map.of("priceDrops", priceDrops)));
+  }
+
+  private void handlePatchPreferences(HttpExchange exchange) throws IOException {
+    JsonUtil.applyNoStoreHeaders(exchange);
+    CsrfGuard.verifyActionMutation(exchange, authSettings);
+    AuthSession session = authGuard.requireVerified(exchange);
+    PreferencesBody body = JsonUtil.readJsonObject(exchange, PreferencesBody.class);
+    if (body.priceDrops == null) {
+      throw ApiException.badRequest("INVALID_PREFERENCE", "Field 'priceDrops' must be a boolean.");
+    }
+    boolean priceDrops = notificationService.updatePriceDropAlertsEnabled(session.user(), body.priceDrops);
+    JsonUtil.sendJson(exchange, 200, Map.of("preferences", Map.of("priceDrops", priceDrops)));
   }
 
   private static int parsePositiveOrDefault(String raw, int fallback, String fieldName) {

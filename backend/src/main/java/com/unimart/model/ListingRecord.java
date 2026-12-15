@@ -36,8 +36,50 @@ public record ListingRecord(
     String rejectionReason,
     String removalReason,
     List<ListingPhotoRecord> photos,
-    PendingEditRecord pendingEdit
+    PendingEditRecord pendingEdit,
+    BigDecimal previousPublicPrice,
+    Instant priceDroppedAt,
+    int priceRevision,
+    int viewCount,
+    int wishlistCount,
+    int enquiryCount,
+    BigDecimal sellerRatingAvg,
+    int sellerRatingCount
 ) {
+  public ListingRecord(
+      long id,
+      long sellerId,
+      String sellerName,
+      String sellerDepartment,
+      String title,
+      String description,
+      String categoryId,
+      String subcategoryId,
+      String condition,
+      BigDecimal price,
+      BigDecimal originalPrice,
+      String meetupSpot,
+      boolean hasNotes,
+      String status,
+      int version,
+      Instant createdAt,
+      Instant updatedAt,
+      Instant deletedAt,
+      Instant lastApprovedAt,
+      String rejectionReason,
+      String removalReason,
+      List<ListingPhotoRecord> photos,
+      PendingEditRecord pendingEdit
+  ) {
+    this(
+        id, sellerId, sellerName, sellerDepartment, title, description,
+        categoryId, subcategoryId, condition, price, originalPrice, meetupSpot,
+        hasNotes, status, version, createdAt, updatedAt, deletedAt,
+        lastApprovedAt, rejectionReason, removalReason, photos, pendingEdit,
+        null, null, 0, 0, 0, 0, BigDecimal.ZERO, 0
+    );
+  }
+
   public ListingRecord withPhotos(List<ListingPhotoRecord> resolvedPhotos) {
     return new ListingRecord(
         id,
@@ -62,7 +104,15 @@ public record ListingRecord(
         rejectionReason,
         removalReason,
         resolvedPhotos == null ? List.of() : List.copyOf(resolvedPhotos),
-        pendingEdit
+        pendingEdit,
+        previousPublicPrice,
+        priceDroppedAt,
+        priceRevision,
+        viewCount,
+        wishlistCount,
+        enquiryCount,
+        sellerRatingAvg,
+        sellerRatingCount
     );
   }
 
@@ -90,7 +140,15 @@ public record ListingRecord(
         rejectionReason,
         removalReason,
         photos,
-        resolvedPendingEdit
+        resolvedPendingEdit,
+        previousPublicPrice,
+        priceDroppedAt,
+        priceRevision,
+        viewCount,
+        wishlistCount,
+        enquiryCount,
+        sellerRatingAvg,
+        sellerRatingCount
     );
   }
 
@@ -138,6 +196,22 @@ public record ListingRecord(
     map.put("photoMeta", photoMeta);
     map.put("created_at", createdAt == null ? null : createdAt.toString());
     map.put("updated_at", updatedAt == null ? null : updatedAt.toString());
+    map.put("previousPublicPrice", previousPublicPrice);
+    map.put("previous_public_price", previousPublicPrice);
+    map.put("priceDroppedAt", priceDroppedAt == null ? null : priceDroppedAt.toString());
+    map.put("price_dropped_at", priceDroppedAt == null ? null : priceDroppedAt.toString());
+    map.put("priceRevision", priceRevision);
+    map.put("price_revision", priceRevision);
+    map.put("viewCount", viewCount);
+    map.put("view_count", viewCount);
+    map.put("wishlistCount", wishlistCount);
+    map.put("wishlist_count", wishlistCount);
+    map.put("enquiryCount", enquiryCount);
+    map.put("enquiry_count", enquiryCount);
+    Map<String, Object> sellerSummary = new LinkedHashMap<>();
+    sellerSummary.put("ratingAvg", sellerRatingAvg == null ? 0.0 : sellerRatingAvg.doubleValue());
+    sellerSummary.put("ratingCount", sellerRatingCount);
+    map.put("sellerSummary", sellerSummary);
     if (includePrivateFields) {
       map.put("deleted_at", deletedAt == null ? null : deletedAt.toString());
       map.put("last_approved_at", lastApprovedAt == null ? null : lastApprovedAt.toString());
