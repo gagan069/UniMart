@@ -32,6 +32,7 @@ import { useListingForm } from '../hooks/useListingForm.js';
 import Navbar from '../components/Navbar.jsx';
 import ListingCard from '../components/ListingCard.jsx';
 import ToastAlert from '../components/ToastAlert.jsx';
+import ListingDetailsModal from '../components/ListingDetailsModal.jsx';
 import FloatingChatButton from '../components/chat/FloatingChatButton.jsx';
 import '../Dashboard.css';
 import './SavedPage.css';
@@ -55,6 +56,7 @@ export default function SavedPage() {
 
   const [navSearchQuery, setNavSearchQuery] = useState('');
   const [cardPhotoIndex, setCardPhotoIndex] = useState({});
+  const [selectedDetailListing, setSelectedDetailListing] = useState(null);
   const [hasLoadedChat, setHasLoadedChat] = useState(false);
 
   if (isChatOpen && !isChatMinimized && !hasLoadedChat) {
@@ -268,7 +270,7 @@ export default function SavedPage() {
           navigate(catId === 'All' ? '/' : `/?category=${encodeURIComponent(catId)}`);
         }}
         visibleListings={visibleListings}
-        onNavigateToListing={(target) => navigate(`/listing/${target.id}`, { state: { from: '/saved' } })}
+        onNavigateToListing={(target) => setSelectedDetailListing(target)}
         handleSellClick={listingForm.openSellModal}
         onSearchSubmit={(q) => navigate(q?.trim() ? `/?q=${encodeURIComponent(q.trim())}` : '/')}
         onSavedClick={() => navigate('/saved')}
@@ -382,7 +384,7 @@ export default function SavedPage() {
                   onEditListingClick={listingForm.handleEditListingClick}
                   onDeleteListingClick={handleDeleteListingClick}
                   onToggleSoldClick={handleToggleSoldClick}
-                  onOpenListing={(target) => navigate(`/listing/${target.id}`, { state: { from: '/saved' } })}
+                  onOpenListing={(target) => setSelectedDetailListing(target)}
                 />
               ))}
             </div>
@@ -430,12 +432,18 @@ export default function SavedPage() {
         </Suspense>
       )}
 
+      <ListingDetailsModal
+        listing={selectedDetailListing}
+        onClose={() => setSelectedDetailListing(null)}
+        onSelectListing={(target) => setSelectedDetailListing(target)}
+      />
+
       {hasLoadedChat && (
         <Suspense fallback={null}>
           <ChatModal />
         </Suspense>
       )}
-      {!listingForm.isSellModalOpen && <FloatingChatButton />}
+      {!listingForm.isSellModalOpen && !selectedDetailListing && <FloatingChatButton />}
     </div>
   );
 }

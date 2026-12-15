@@ -55,6 +55,7 @@ import CategoryBar from './components/CategoryBar.jsx';
 import SpotlightCard from './components/SpotlightCard.jsx';
 import ListingGrid from './components/ListingGrid.jsx';
 import CampusInfoModal from './components/CampusInfoModal.jsx';
+import ListingDetailsModal from './components/ListingDetailsModal.jsx';
 import FloatingChatButton from './components/chat/FloatingChatButton.jsx';
 import './Dashboard.css';
 
@@ -88,6 +89,7 @@ export default function Dashboard({ onGoToLogin }) {
 
   const [cardPhotoIndex, setCardPhotoIndex] = useState({});
   const [infoTopic, setInfoTopic] = useState(null);
+  const [selectedDetailListing, setSelectedDetailListing] = useState(null);
   const [hasLoadedChat, setHasLoadedChat] = useState(false);
 
   if (isChatOpen && !isChatMinimized && !hasLoadedChat) {
@@ -286,20 +288,10 @@ export default function Dashboard({ onGoToLogin }) {
     if (onGoToLogin) onGoToLogin();
   }, [closeChat, onGoToLogin]);
 
-  const handleOpenListing = useCallback(
-    (item) => {
-      if (!item) return;
-      try {
-        sessionStorage.setItem('unimart_restore_scroll_y', String(window.scrollY || 0));
-      } catch {
-        // ignore storage errors
-      }
-      navigate(`/listing/${item.id}`, {
-        state: { from: `${location.pathname}${location.search}` }
-      });
-    },
-    [navigate, location.pathname, location.search]
-  );
+  const handleOpenListing = useCallback((item) => {
+    if (!item) return;
+    setSelectedDetailListing(item);
+  }, []);
 
   const listingsStatus = IS_DEMO_MODE
     ? reduxListingsStatus
@@ -1171,14 +1163,20 @@ export default function Dashboard({ onGoToLogin }) {
 
       <CampusInfoModal topic={infoTopic} onClose={() => setInfoTopic(null)} />
 
+      <ListingDetailsModal
+        listing={selectedDetailListing}
+        onClose={() => setSelectedDetailListing(null)}
+        onSelectListing={(target) => setSelectedDetailListing(target)}
+      />
+
       {/* Campus Marketplace Chat (Demo Mode local state / Backend Mode persistent REST polling) */}
       {hasLoadedChat && (
         <Suspense fallback={null}>
           <ChatModal />
         </Suspense>
       )}
-      {/* Hide FloatingChatButton while Sell modal is open so it doesn't obstruct or show above backdrop */}
-      {!listingForm.isSellModalOpen && <FloatingChatButton />}
+      {/* Hide FloatingChatButton while Sell or Details modal is open so it doesn't obstruct or show above backdrop */}
+      {!listingForm.isSellModalOpen && !selectedDetailListing && <FloatingChatButton />}
     </div>
   );
 }

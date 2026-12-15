@@ -71,8 +71,16 @@ function formatListedDate(isoString) {
   }).format(date);
 }
 
-export default function ListingDetailsPage() {
-  const { id } = useParams();
+export default function ListingDetailsPage({
+  listingId: propListingId = null,
+  initialItem = null,
+  isModal = false,
+  onCloseModal = null,
+  onOpenListingModal = null,
+  modalCloseButtonRef = null
+} = {}) {
+  const { id: routeId } = useParams();
+  const id = propListingId !== undefined && propListingId !== null ? String(propListingId) : routeId;
   const navigate = useNavigate();
   const location = useLocation();
   const dispatch = useDispatch();
@@ -115,7 +123,11 @@ export default function ListingDetailsPage() {
     setDetailRefreshNonce((n) => n + 1);
   }, []);
 
-  const item = IS_DEMO_MODE ? reduxItem : (detailState.item || reduxItem);
+  const matchedInitialItem =
+    initialItem && String(initialItem.id) === String(id) ? initialItem : null;
+  const item = IS_DEMO_MODE
+    ? (reduxItem || matchedInitialItem)
+    : (detailState.item || reduxItem || matchedInitialItem);
   const listingsStatus = IS_DEMO_MODE ? reduxListingsStatus : detailState.status;
   const listingsError = IS_DEMO_MODE ? reduxListingsError : detailState.error;
 
@@ -133,10 +145,11 @@ export default function ListingDetailsPage() {
     }
   });
 
-  // Scroll to top when opening or switching listing details
+  // Scroll to top when opening or switching listing details in full-page mode
   useEffect(() => {
+    if (isModal) return;
     window.scrollTo({ top: 0, behavior: 'auto' });
-  }, [id]);
+  }, [id, isModal]);
 
   const userId = user?.id || null;
   const userRole = user?.role || null;
@@ -268,13 +281,18 @@ export default function ListingDetailsPage() {
   };
 
   useEffect(() => {
+    if (isModal) return undefined;
     document.title = item ? `${item.title} | UNIMART` : 'Listing Details | UNIMART';
     return () => {
       document.title = 'UNIMART | College Campus Marketplace';
     };
-  }, [item]);
+  }, [item, isModal]);
 
   const handleBackToMarketplace = () => {
+    if (isModal && onCloseModal) {
+      onCloseModal();
+      return;
+    }
     navigate(backTarget);
   };
 
@@ -289,6 +307,10 @@ export default function ListingDetailsPage() {
 
   const handleOpenListing = (targetItem) => {
     if (!targetItem) return;
+    if (isModal && onOpenListingModal) {
+      onOpenListingModal(targetItem);
+      return;
+    }
     navigate(`/listing/${targetItem.id}`, {
       state: { from: backTarget }
     });
@@ -367,8 +389,9 @@ export default function ListingDetailsPage() {
     handleAddToCart(targetItem);
   };
 
-  // Replay pending guest intent after returning from login
+  // Replay pending guest intent after returning from login (full-page mode only; parent handles in modal mode)
   useEffect(() => {
+    if (isModal) return;
     if (!user || listingsStatus !== 'succeeded') return;
     if (wishlistStatus !== 'succeeded' && wishlistStatus !== 'failed') return;
 
@@ -458,7 +481,8 @@ export default function ListingDetailsPage() {
     handleAddToCart,
     openChatWithItem,
     listingForm,
-    setAdminAlert
+    setAdminAlert,
+    isModal
   ]);
 
   const handleToggleSoldClick = async () => {
@@ -522,7 +546,11 @@ export default function ListingDetailsPage() {
         type: 'success',
         text: 'Listing deleted'
       });
-      navigate(backTarget);
+      if (isModal && onCloseModal) {
+        onCloseModal();
+      } else {
+        navigate(backTarget);
+      }
     } else {
       if (isConflictPayload(res.payload)) {
         triggerDetailRefresh();
@@ -572,43 +600,49 @@ export default function ListingDetailsPage() {
   const meetupSpot = isAllowed ? item.meetupSpot || item.notes || item.meetup_spot || item.pickupSpot : null;
   const listedDate = isAllowed ? formatListedDate(item.created_at) : null;
 
-  return (
-    <div className="unimart-dashboard-wrap unimart-detail-page-wrap">
-      <Navbar
-        handleGoToLogin={handleGoToLogin}
-        searchQuery={navSearchQuery}
-        setSearchQuery={setNavSearchQuery}
-        categories={categories}
-        selectedCategory="All"
-        setSelectedCategory={(catId) => {
-          navigate(catId === 'All' ? '/' : `/?category=${encodeURIComponent(catId)}`);
-        }}
-        visibleListings={visibleListings}
-        onNavigateToListing={(target) => handleOpenListing(target)}
-        handleSellClick={handleSellClickWithAuth}
-        onSearchSubmit={handleNavSearchSubmit}
-        onSavedClick={() => {
-          if (!user) {
-            redirectGuestToLogin(null, '/saved');
-            return;
-          }
-          navigate('/saved');
-        }}
-        theme={theme}
-        toggleTheme={toggleTheme}
-        user={user}
-        logout={logout}
-        closeChat={closeChat}
-        navigate={navigate}
-        hideMobileBottomNav={isAllowed && !canOwnerManage}
-      />
+  const detailContent = (
+    <div className="unimart-detail-container">
+      <ToastAlert toast={adminAlert} onClose={hideAdminAlert} />
 
-      <main id="main-content" tabIndex={-1} className="container-fluid px-lg-5 py-4 unimart-detail-main">
-        <div className="unimart-detail-container">
-          <ToastAlert toast={adminAlert} onClose={hideAdminAlert} />
-
-          {/* Top Navigation Bar: Back to Marketplace + Category Breadcrumb */}
-          <div className="d-flex align-items-center justify-content-between flex-wrap gap-2 mb-4">
+      {/* Top Navigation Bar: Back/Breadcrumb (Page) or Breadcrumb + Close (Modal) */}
+      <div className={`d-flex align-items-center justify-content-between flex-wrap gap-2 ${isModal ? 'mb-3 unimart-detail-modal-topbar' : 'mb-4'}`}>
+        {isModal ? (
+          isAllowed ? (
+            <nav aria-label="Breadcrumb" className="unimart-detail-breadcrumb d-flex align-items-center gap-2 small text-muted flex-wrap">
+              <Link
+                to={backTarget}
+                className="text-decoration-none text-muted"
+                onClick={(e) => {
+                  if (onCloseModal) {
+                    e.preventDefault();
+                    onCloseModal();
+                  }
+                }}
+              >
+                Marketplace
+              </Link>
+              <span aria-hidden="true">/</span>
+              <Link
+                to={`/?category=${encodeURIComponent(itemCatId)}`}
+                className="text-decoration-none text-muted"
+                onClick={() => {
+                  if (onCloseModal) onCloseModal();
+                }}
+              >
+                {catObj?.name || item.category}
+              </Link>
+              {subcategoryName && (
+                <>
+                  <span aria-hidden="true">/</span>
+                  <span className="fw-medium">{subcategoryName}</span>
+                </>
+              )}
+            </nav>
+          ) : (
+            <span className="small fw-semibold text-muted">Listing Details</span>
+          )
+        ) : (
+          <>
             <button
               type="button"
               className="unimart-back-link-btn"
@@ -639,7 +673,22 @@ export default function ListingDetailsPage() {
                 )}
               </nav>
             )}
-          </div>
+          </>
+        )}
+
+        {isModal && onCloseModal && (
+          <button
+            ref={modalCloseButtonRef}
+            type="button"
+            className="unimart-detail-modal-close-btn ms-auto"
+            onClick={onCloseModal}
+            aria-label="Close product details"
+            title="Close (Esc)"
+          >
+            <span className="material-symbols-outlined" style={{ fontSize: '20px' }}>close</span>
+          </button>
+        )}
+      </div>
 
           {/* 1. Loading Skeleton (prevents false Not Found during initial fetch/refresh) */}
           {isLoadingView ? (
@@ -809,8 +858,8 @@ export default function ListingDetailsPage() {
                       </div>
                     </div>
 
-                    {/* Availability & Action Buttons (Inline on Desktop or Owner View; Mobile buyer uses compact sticky bar) */}
-                    <div className={canOwnerManage ? 'unimart-detail-actions mt-3' : 'unimart-detail-actions mt-3 d-none d-md-block'}>
+                    {/* Availability & Action Buttons (Inline on Desktop, Owner View, or Modal; Mobile full-page uses compact sticky bar) */}
+                    <div className={(isModal || canOwnerManage) ? 'unimart-detail-actions mt-3' : 'unimart-detail-actions mt-3 d-none d-md-block'}>
                       {canOwnerManage ? (
                         <div className="d-flex flex-wrap gap-2">
                           {(item.status === 'approved' || item.status === 'sold') && (
@@ -946,6 +995,88 @@ export default function ListingDetailsPage() {
             </>
           )}
         </div>
+  );
+
+  if (isModal) {
+    return (
+      <>
+        {detailContent}
+        {listingForm.isSellModalOpen && (
+          <Suspense fallback={null}>
+            <SellListingModal
+              isOpen={listingForm.isSellModalOpen}
+              onClose={listingForm.closeSellModal}
+              isEditing={listingForm.isEditing}
+              currentStep={listingForm.currentStep}
+              setCurrentStep={listingForm.setCurrentStep}
+              isPublishedSuccess={listingForm.isPublishedSuccess}
+              setIsPublishedSuccess={listingForm.setIsPublishedSuccess}
+              editResultType={listingForm.editResultType}
+              formData={listingForm.formData}
+              setFormData={listingForm.setFormData}
+              formErrors={listingForm.formErrors}
+              categories={categories}
+              selectedCategoryObj={selectedCategoryObj}
+              isBooksCategory={isBooksCategory}
+              handleFieldChange={listingForm.handleFieldChange}
+              handleCategoryChange={listingForm.handleCategoryChange}
+              handleBlur={listingForm.handleBlur}
+              handleNextStep={listingForm.handleNextStep}
+              conditionDropdownRef={listingForm.conditionDropdownRef}
+              isConditionOpen={listingForm.isConditionOpen}
+              setIsConditionOpen={listingForm.setIsConditionOpen}
+              handleSelectCondition={listingForm.handleSelectCondition}
+              handleMeetupChange={listingForm.handleMeetupChange}
+              resetForm={listingForm.resetForm}
+              fileInputRef={listingForm.fileInputRef}
+              handlePhotoFiles={listingForm.handlePhotoFiles}
+              isDragging={listingForm.isDragging}
+              setIsDragging={listingForm.setIsDragging}
+              handleMovePhoto={listingForm.handleMovePhoto}
+              handleRemovePhoto={listingForm.handleRemovePhoto}
+              handlePublishListing={listingForm.handlePublishListing}
+              isSubmitting={listingForm.isSubmitting}
+              submitError={listingForm.submitError}
+            />
+          </Suspense>
+        )}
+      </>
+    );
+  }
+
+  return (
+    <div className="unimart-dashboard-wrap unimart-detail-page-wrap">
+      <Navbar
+        handleGoToLogin={handleGoToLogin}
+        searchQuery={navSearchQuery}
+        setSearchQuery={setNavSearchQuery}
+        categories={categories}
+        selectedCategory="All"
+        setSelectedCategory={(catId) => {
+          navigate(catId === 'All' ? '/' : `/?category=${encodeURIComponent(catId)}`);
+        }}
+        visibleListings={visibleListings}
+        onNavigateToListing={(target) => handleOpenListing(target)}
+        handleSellClick={handleSellClickWithAuth}
+        onSearchSubmit={handleNavSearchSubmit}
+        onSavedClick={() => {
+          if (!user) {
+            redirectGuestToLogin(null, '/saved');
+            return;
+          }
+          navigate('/saved');
+        }}
+        theme={theme}
+        toggleTheme={toggleTheme}
+        user={user}
+        logout={logout}
+        closeChat={closeChat}
+        navigate={navigate}
+        hideMobileBottomNav={isAllowed && !canOwnerManage}
+      />
+
+      <main id="main-content" tabIndex={-1} className="container-fluid px-lg-5 py-4 unimart-detail-main">
+        {detailContent}
       </main>
 
       {/* Mobile Compact Sticky Action Bar (< 768px) for viewable public listings */}

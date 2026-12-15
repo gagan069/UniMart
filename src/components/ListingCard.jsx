@@ -210,7 +210,7 @@ const ListingCard = memo(function ListingCard({
                 state={{ from: currentBrowseRoute }}
                 className="unimart-card-title-link"
                 onClick={(e) => {
-                  if (onOpenListing) {
+                  if (onOpenListing && e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
                     e.preventDefault();
                     onOpenListing(item);
                   }
@@ -330,7 +330,7 @@ const ListingCard = memo(function ListingCard({
               state={{ from: currentBrowseRoute }}
               className="unimart-card-title-link"
               onClick={(e) => {
-                if (onOpenListing) {
+                if (onOpenListing && e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
                   e.preventDefault();
                   onOpenListing(item);
                 }
