@@ -75,6 +75,39 @@ export const notificationsApi = {
   addDemoNotification(user, entries) {
     if (!IS_DEMO_MODE || !user?.id) return;
     writePersistedNotifications(user, (entries || []).slice(0, MAX_NOTIFICATIONS));
+  },
+
+  async getPreferences(user) {
+    if (!user?.id) return { priceDrops: true };
+    if (IS_DEMO_MODE) {
+      try {
+        const raw = localStorage.getItem(`unimart_notif_prefs_${user.id}`);
+        const parsed = raw ? JSON.parse(raw) : null;
+        return { priceDrops: parsed?.priceDrops !== false };
+      } catch {
+        return { priceDrops: true };
+      }
+    }
+    const res = await apiRequest('/api/notifications/preferences');
+    return res?.preferences || { priceDrops: true };
+  },
+
+  async updatePreferences(user, preferences) {
+    if (!user?.id) return { priceDrops: true };
+    if (IS_DEMO_MODE) {
+      const next = { priceDrops: preferences?.priceDrops !== false };
+      try {
+        localStorage.setItem(`unimart_notif_prefs_${user.id}`, JSON.stringify(next));
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    }
+    const res = await apiRequest('/api/notifications/preferences', {
+      method: 'PATCH',
+      body: JSON.stringify({ priceDrops: Boolean(preferences?.priceDrops) })
+    });
+    return res?.preferences || { priceDrops: Boolean(preferences?.priceDrops) };
   }
 };
 

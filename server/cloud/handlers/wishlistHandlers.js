@@ -44,7 +44,8 @@ export function registerCloudWishlistRoutes(router) {
 
     const entries = snap.docs.map((doc) => ({
       listingId: String(doc.id),
-      savedAt: doc.data()?.savedAt || null
+      savedAt: doc.data()?.savedAt || null,
+      savedAtMs: Number(doc.data()?.savedAtMs || 0)
     }));
 
     const listingRefs = entries.map((e) => db.doc(`listings/${e.listingId}`));
@@ -61,10 +62,30 @@ export function registerCloudWishlistRoutes(router) {
       const listingDoc = lSnap?.exists ? { id: lSnap.id, ...lSnap.data() } : null;
       if (canViewWishlistListing(listingDoc, session)) {
         const includePrivate = session.userDoc?.role === 'admin' || String(listingDoc.sellerId) === String(session.uid);
+        const curPrice = Number(listingDoc.price || 0);
+        const prevPubPrice = Number(listingDoc.previousPublicPrice || 0);
+        const droppedAtMs = Number(listingDoc.priceDroppedAtMs || 0);
+        let priceDrop = null;
+        if (
+          listingDoc.status === 'approved' &&
+          !listingDoc.isDeleted &&
+          prevPubPrice > curPrice &&
+          droppedAtMs >= entry.savedAtMs
+        ) {
+          const amountSaved = prevPubPrice - curPrice;
+          const pctSaved = Math.round((amountSaved * 100) / prevPubPrice);
+          priceDrop = {
+            previousPrice: prevPubPrice,
+            currentPrice: curPrice,
+            amountSaved,
+            pctSaved
+          };
+        }
         items.push({
           ...toListingResponse(listingDoc, { includePrivateFields: includePrivate }),
           unavailable: false,
-          savedAt: entry.savedAt
+          savedAt: entry.savedAt,
+          ...(priceDrop ? { priceDrop } : {})
         });
       } else {
         items.push({
@@ -105,15 +126,32 @@ export function registerCloudWishlistRoutes(router) {
     const nowMs = Date.now();
     const nowIso = new Date(nowMs).toISOString();
     const wishRef = db.doc(`users/${session.uid}/wishlist/${listingId}`);
+    const subRef = db.doc(`listingWishlistSubscribers/${listingId}/users/${session.uid}`);
+    const listRef = db.doc(`listings/${listingId}`);
 
     await db.runTransaction(async (tx) => {
-      const existing = await tx.get(wishRef);
+      const [existing, subSnap, listSnap] = await tx.getAll(wishRef, subRef, listRef);
       if (!existing.exists) {
         tx.set(wishRef, {
           listingId,
           savedAt: nowIso,
-          savedAtMs: nowMs
+          savedAtMs: nowMs,
+          savedPrice: Number(listingDoc.price || 0)
         });
+        if (!subSnap.exists) {
+          tx.set(subRef, {
+            uid: String(session.uid),
+            savedAtMs: nowMs,
+            savedPrice: Number(listingDoc.price || 0)
+          });
+        }
+        if (listSnap.exists) {
+          tx.set(
+            listRef,
+            { wishlistCount: Math.max(0, Number(listSnap.data()?.wishlistCount || 0)) + 1 },
+            { merge: true }
+          );
+        }
       }
     });
 
@@ -140,7 +178,26 @@ export function registerCloudWishlistRoutes(router) {
     });
 
     const listingId = validateCloudId(params.id, 'INVALID_LISTING_ID', 'Listing ID');
-    await db.doc(`users/${session.uid}/wishlist/${listingId}`).delete();
+    const wishRef = db.doc(`users/${session.uid}/wishlist/${listingId}`);
+    const subRef = db.doc(`listingWishlistSubscribers/${listingId}/users/${session.uid}`);
+    const listRef = db.doc(`listings/${listingId}`);
+
+    await db.runTransaction(async (tx) => {
+      const [wishSnap, subSnap, listSnap] = await tx.getAll(wishRef, subRef, listRef);
+      if (wishSnap.exists) {
+        tx.delete(wishRef);
+        if (listSnap.exists) {
+          tx.set(
+            listRef,
+            { wishlistCount: Math.max(0, Number(listSnap.data()?.wishlistCount || 0) - 1) },
+            { merge: true }
+          );
+        }
+      }
+      if (subSnap.exists) {
+        tx.delete(subRef);
+      }
+    });
 
     sendJson(res, 200, {
       listingId,

@@ -52,7 +52,7 @@ import {
   validateTitle
 } from '../listingValidators.js';
 import { cleanupUnreferencedUploadsPostCommit } from '../mediaCleanup.js';
-import { notifyActiveAdmins } from '../notificationsHelper.js';
+import { dispatchNotificationsToRecipients, notifyActiveAdmins } from '../notificationsHelper.js';
 import { buildSellerProfileSummary } from './sellerReviewHandlers.js';
 import { MAX_LISTING_JSON_BODY_BYTES } from '../config.js';
 
@@ -669,12 +669,33 @@ export function registerCloudListingRoutes(router) {
         }
 
         const nextPrice = body.price !== undefined ? validateSellPrice(body.price) : Number(existing.price);
+        const prevPrice = Number(existing.price);
         const rawOrig = clearOriginalPrice ? null : (reqOrig !== null ? reqOrig : existing.originalPrice);
         const nextOrig = validateOriginalPrice(rawOrig, nextPrice);
         const nextSavings = nextOrig !== null && nextOrig > nextPrice ? nextOrig - nextPrice : 0;
 
+        const isPublicPriceDrop = existing.status === 'approved' && !existing.isDeleted && nextPrice < prevPrice;
+        const isPriceIncrease = nextPrice > prevPrice;
+        const nextPriceRevision =
+          nextPrice !== prevPrice ? Number(existing.priceRevision || 0) + 1 : Number(existing.priceRevision || 0);
+
+        const priceDropFields = isPublicPriceDrop
+          ? {
+              priceRevision: nextPriceRevision,
+              previousPublicPrice: prevPrice,
+              priceDroppedAtMs: nowMs
+            }
+          : isPriceIncrease
+          ? {
+              priceRevision: nextPriceRevision,
+              previousPublicPrice: null,
+              priceDroppedAtMs: null
+            }
+          : {};
+
         const nextDoc = {
           ...existing,
+          ...priceDropFields,
           price: nextPrice,
           originalPrice: nextOrig,
           savings: nextSavings,
@@ -686,6 +707,7 @@ export function registerCloudListingRoutes(router) {
         tx.set(
           listingRef,
           {
+            ...priceDropFields,
             price: nextPrice,
             originalPrice: nextOrig,
             savings: nextSavings,
@@ -695,7 +717,21 @@ export function registerCloudListingRoutes(router) {
           },
           { merge: true }
         );
-        return nextDoc;
+        return {
+          listing: nextDoc,
+          priceDropEvent: isPublicPriceDrop
+            ? {
+                listingId,
+                title: existing.title,
+                sellerId: existing.sellerId,
+                prevPrice,
+                nextPrice,
+                priceRevision: nextPriceRevision,
+                nowIso,
+                nowMs
+              }
+            : null
+        };
       }
 
       // Pending (or rejected) listing editable in place
@@ -752,11 +788,71 @@ export function registerCloudListingRoutes(router) {
         },
         { merge: true }
       );
-      return nextDoc;
+      return { listing: nextDoc, priceDropEvent: null };
     });
 
+    const updatedListing = updated.listing;
+
+    if (updated.priceDropEvent) {
+      const ev = updated.priceDropEvent;
+      try {
+        const amountSaved = ev.prevPrice - ev.nextPrice;
+        const pctSaved = Math.round((amountSaved * 100) / ev.prevPrice);
+        const subsCol = db.collection(`listingWishlistSubscribers/${ev.listingId}/users`);
+        let cursor = null;
+        const PAGE = 100;
+        for (let pageIdx = 0; pageIdx < 20; pageIdx += 1) {
+          let q = subsCol.where('savedAtMs', '<=', ev.nowMs).orderBy('savedAtMs', 'asc').limit(PAGE);
+          if (cursor) q = q.startAfter(cursor);
+          const subSnap = await q.get();
+          if (subSnap.empty) break;
+
+          const candidateUids = subSnap.docs
+            .map((d) => String(d.id))
+            .filter((uid) => uid && uid !== String(ev.sellerId));
+
+          if (candidateUids.length > 0) {
+            const userSnaps = await db.getAll(...candidateUids.map((uid) => db.doc(`users/${uid}`)));
+            const eligibleUids = [];
+            for (const uSnap of userSnaps) {
+              if (!uSnap.exists) continue;
+              const ud = uSnap.data() || {};
+              if (ud.accountStatus !== 'active' || ud.emailVerified !== true) continue;
+              if (ud.notificationPrefs?.priceDrops === false) continue;
+              eligibleUids.push(String(uSnap.id));
+            }
+            if (eligibleUids.length > 0) {
+              await dispatchNotificationsToRecipients(db, {
+                recipientUids: eligibleUids,
+                eventId: `price_drop_${ev.listingId}_rev${ev.priceRevision}`,
+                category: 'price_drop',
+                type: 'price_drop',
+                title: 'Wishlist Price Drop!',
+                message: `"${ev.title}" dropped from ₹${ev.prevPrice.toLocaleString('en-IN')} to ₹${ev.nextPrice.toLocaleString('en-IN')} (save ₹${amountSaved.toLocaleString('en-IN')} / ${pctSaved}%).`,
+                listingId: ev.listingId,
+                linkTo: `/listing/${encodeURIComponent(ev.listingId)}`,
+                meta: {
+                  previousPrice: ev.prevPrice,
+                  newPrice: ev.nextPrice,
+                  amountSaved,
+                  pctSaved,
+                  priceRevision: ev.priceRevision
+                },
+                nowIso: ev.nowIso,
+                nowMs: ev.nowMs
+              });
+            }
+          }
+          if (subSnap.size < PAGE) break;
+          cursor = subSnap.docs[subSnap.docs.length - 1];
+        }
+      } catch (err) {
+        console.error('[price-drop] fan-out warning:', err?.message || err);
+      }
+    }
+
     let activePendingEdit = null;
-    if (updated.hasPendingEdit) {
+    if (updatedListing.hasPendingEdit) {
       const peSnap = await db.doc(`listings/${listingId}/pendingEdits/active`).get();
       if (peSnap.exists && peSnap.data()?.reviewStatus === 'pending') {
         activePendingEdit = { id: peSnap.id, ...peSnap.data() };
@@ -764,7 +860,7 @@ export function registerCloudListingRoutes(router) {
     }
 
     sendJson(res, 200, {
-      listing: toListingResponse(updated, { includePrivateFields: true, activePendingEdit }),
+      listing: toListingResponse(updatedListing, { includePrivateFields: true, activePendingEdit }),
       message: 'Listing updated.'
     });
   });

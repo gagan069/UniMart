@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState, lazy, Suspense } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useDispatch, useSelector } from 'react-redux';
 import { useTheme } from '../context/themeContextState.js';
 import { useAuth } from '../context/authContextState.js';
@@ -9,6 +9,7 @@ import { categories } from '../lib/categories.js';
 import { isUserListingOwner } from '../lib/constants.js';
 import { canManageListing } from '../lib/permissions.js';
 import { canViewListingDetails } from '../lib/listingUtils.js';
+import { notificationsApi } from '../api/notificationsApi.js';
 import { useBlockingLoadingEffect } from '../lib/loadingTracker.js';
 import { IS_DEMO_MODE } from '../lib/demoMode.js';
 import {
@@ -41,6 +42,7 @@ const ChatModal = lazy(() => import('../components/chat/ChatModal.jsx'));
 
 export default function SavedPage() {
   const navigate = useNavigate();
+  const location = useLocation();
   const dispatch = useDispatch();
   const { theme, toggleTheme } = useTheme();
   const { user, logout, isStudentModeActive = false } = useAuth() || {};
@@ -56,6 +58,8 @@ export default function SavedPage() {
   const [navSearchQuery, setNavSearchQuery] = useState('');
   const [cardPhotoIndex, setCardPhotoIndex] = useState({});
   const [hasLoadedChat, setHasLoadedChat] = useState(false);
+  const [priceDropPref, setPriceDropPref] = useState(true);
+  const [prefSaving, setPrefSaving] = useState(false);
 
   if (isChatOpen && !isChatMinimized && !hasLoadedChat) {
     setHasLoadedChat(true);
@@ -93,7 +97,32 @@ export default function SavedPage() {
     } else if (!IS_DEMO_MODE && user?.id) {
       dispatch(fetchWishlist(user.id));
     }
+    if (user?.id) {
+      notificationsApi
+        .getPreferences(user)
+        .then((prefs) => setPriceDropPref(prefs?.priceDrops !== false))
+        .catch(() => {});
+    }
   }, [dispatch, listingsStatus, user, isStudentModeActive]);
+
+  const handleTogglePriceDropPref = async () => {
+    if (!user?.id || prefSaving) return;
+    const nextVal = !priceDropPref;
+    setPrefSaving(true);
+    setPriceDropPref(nextVal);
+    try {
+      await notificationsApi.updatePreferences(user, { priceDrops: nextVal });
+      setAdminAlert({
+        type: 'info',
+        text: nextVal ? 'Wishlist price-drop alerts enabled.' : 'Wishlist price-drop alerts muted.'
+      });
+    } catch {
+      setPriceDropPref(!nextVal);
+      setAdminAlert({ type: 'error', text: 'Unable to update notification preference.' });
+    } finally {
+      setPrefSaving(false);
+    }
+  };
 
   // Separate accessible saved listings from unavailable/restricted IDs without leaking restricted data
   const { displaySavedItems, unavailableSavedIds } = useMemo(() => {
@@ -302,6 +331,23 @@ export default function SavedPage() {
                 Bookmarked campus items for {user?.name || 'your account'}. Availability and prices reflect live listing status.
               </p>
             </div>
+
+            {user?.id && (
+              <div className="form-check form-switch m-0">
+                <input
+                  className="form-check-input"
+                  type="checkbox"
+                  role="switch"
+                  id="saved-price-drop-pref-toggle"
+                  checked={priceDropPref}
+                  disabled={prefSaving}
+                  onChange={handleTogglePriceDropPref}
+                />
+                <label className="form-check-label small fw-semibold" htmlFor="saved-price-drop-pref-toggle">
+                  Price-drop alerts
+                </label>
+              </div>
+            )}
           </div>
 
           {/* Feedback banner when some previously saved listings were deleted or hidden */}
@@ -382,7 +428,11 @@ export default function SavedPage() {
                   onEditListingClick={listingForm.handleEditListingClick}
                   onDeleteListingClick={handleDeleteListingClick}
                   onToggleSoldClick={handleToggleSoldClick}
-                  onOpenListing={(target) => navigate(`/listing/${target.id}`, { state: { from: '/saved' } })}
+                  onOpenListing={(target) =>
+                    navigate(`/listing/${target.id}`, {
+                      state: { from: '/saved', backgroundLocation: location }
+                    })
+                  }
                 />
               ))}
             </div>

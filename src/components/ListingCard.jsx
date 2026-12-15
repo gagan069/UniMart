@@ -251,6 +251,18 @@ const ListingCard = memo(function ListingCard({
                 {hasDiscount && discountPct > 0 && (
                   <span className="unimart-discount-tag">{discountPct}% OFF</span>
                 )}
+                {catalogTab === 'saved' && item.priceDrop && Number(item.priceDrop.amountSaved) > 0 && (
+                  <span
+                    className="badge rounded-pill bg-success-subtle text-success-emphasis d-inline-flex align-items-center gap-1"
+                    style={{ fontSize: '0.68rem' }}
+                    title={`Previously ₹${Number(item.priceDrop.previousPrice).toLocaleString('en-IN')}`}
+                  >
+                    <span className="material-symbols-outlined" style={{ fontSize: '13px' }}>trending_down</span>
+                    <span>
+                      Dropped ₹{Number(item.priceDrop.amountSaved).toLocaleString('en-IN')} ({item.priceDrop.pctSaved}%)
+                    </span>
+                  </span>
+                )}
                 {item.isNegotiable && (
                   <span className="badge bg-light text-dark border ms-1" style={{ fontSize: '0.65rem' }}>
                     Negotiable
