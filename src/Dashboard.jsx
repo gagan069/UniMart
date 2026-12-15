@@ -295,10 +295,13 @@ export default function Dashboard({ onGoToLogin }) {
         // ignore storage errors
       }
       navigate(`/listing/${item.id}`, {
-        state: { from: `${location.pathname}${location.search}` }
+        state: {
+          from: `${location.pathname}${location.search}`,
+          backgroundLocation: location
+        }
       });
     },
-    [navigate, location.pathname, location.search]
+    [navigate, location]
   );
 
   const listingsStatus = IS_DEMO_MODE
