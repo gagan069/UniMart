@@ -1,5 +1,6 @@
 import { IS_DEMO_MODE } from '../lib/demoMode.js';
-import { getAccountKey, loadDemoConversations } from '../lib/accountStorage.js';
+import { getAccountKey } from '../lib/accountStorage.js';
+import { loadDemoConversations } from '../context/chatHelpers.js';
 import { apiRequest } from './httpClient.js';
 
 const DEMO_REPORTS_PREFIX = 'unimart_f2_demo_reports_v1';
