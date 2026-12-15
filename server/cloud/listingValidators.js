@@ -619,15 +619,27 @@ export function toListingResponse(doc, { includePrivateFields = false, activePen
 
 export function toNotificationResponse(doc) {
   const listingId = doc.listingId != null ? String(doc.listingId) : null;
+  const reportId = doc.reportId != null ? String(doc.reportId) : null;
+  const feedbackId = doc.feedbackId != null ? String(doc.feedbackId) : null;
   const type = doc.type || 'notification';
+  const category = doc.category || (String(type).startsWith('admin_') ? 'admin_moderation' : 'moderation');
+  const computedLink =
+    doc.linkTo !== undefined
+      ? doc.linkTo
+      : (listingId && type !== 'listing_removed' ? `/listing/${encodeURIComponent(listingId)}` : null);
   return {
     id: String(doc.id),
+    category,
     type,
     title: doc.title || 'Moderation Update',
     message: doc.message || '',
     desc: doc.message || '',
     listingId,
-    linkTo: listingId && type !== 'listing_removed' ? `/listing/${encodeURIComponent(listingId)}` : null,
+    reportId,
+    feedbackId,
+    linkTo: computedLink,
+    workspaceModeRequired: doc.workspaceModeRequired || (String(category).startsWith('admin_') ? 'admin' : null),
+    meta: doc.meta && typeof doc.meta === 'object' ? doc.meta : null,
     read: Boolean(doc.read || doc.readAt),
     read_at: doc.readAt || null,
     createdAt: doc.createdAt || null,

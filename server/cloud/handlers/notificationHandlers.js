@@ -15,8 +15,10 @@ import {
 import {
   ApiError,
   applyNoStoreHeaders,
+  readJsonBody,
   sendJson
 } from '../httpUtils.js';
+import { MAX_AUTH_BODY_BYTES } from '../config.js';
 import {
   DEFAULT_PAGE,
   DEFAULT_PAGE_SIZE,
@@ -55,16 +57,38 @@ export function registerCloudNotificationRoutes(router) {
     const offset = (page - 1) * pageSize;
 
     const notifCol = db.collection(`users/${session.uid}/notifications`);
-    const [totalAgg, unreadAgg, pageSnap] = await Promise.all([
-      notifCol.count().get(),
-      notifCol.where('read', '==', false).count().get(),
-      notifCol.orderBy('createdAtMs', 'desc').offset(offset).limit(pageSize).get()
-    ]);
+    const isCurrentAdmin = session.userDoc?.role === 'admin';
 
-    const total = Number(totalAgg.data()?.count || 0);
-    const unreadCount = Number(unreadAgg.data()?.count || 0);
+    let items = [];
+    let total = 0;
+    let unreadCount = 0;
+
+    if (isCurrentAdmin) {
+      const [totalAgg, unreadAgg, pageSnap] = await Promise.all([
+        notifCol.count().get(),
+        notifCol.where('read', '==', false).count().get(),
+        notifCol.orderBy('createdAtMs', 'desc').offset(offset).limit(pageSize).get()
+      ]);
+      total = Number(totalAgg.data()?.count || 0);
+      unreadCount = Number(unreadAgg.data()?.count || 0);
+      items = pageSnap.docs.map((doc) => toNotificationResponse({ id: doc.id, ...doc.data() }));
+    } else {
+      // Non-admin (including demoted former admins) must never see private admin_* alerts
+      const scanSnap = await notifCol.orderBy('createdAtMs', 'desc').limit(200).get();
+      const filteredDocs = scanSnap.docs.filter((doc) => {
+        const d = doc.data() || {};
+        const cat = String(d.category || '');
+        const typ = String(d.type || '');
+        return !cat.startsWith('admin_') && !typ.startsWith('admin_') && d.workspaceModeRequired !== 'admin';
+      });
+      total = filteredDocs.length;
+      unreadCount = filteredDocs.filter((d) => !d.data()?.read && !d.data()?.readAt).length;
+      items = filteredDocs
+        .slice(offset, offset + pageSize)
+        .map((doc) => toNotificationResponse({ id: doc.id, ...doc.data() }));
+    }
+
     const totalPages = total === 0 ? 0 : Math.ceil(total / pageSize);
-    const items = pageSnap.docs.map((doc) => toNotificationResponse({ id: doc.id, ...doc.data() }));
 
     sendJson(res, 200, {
       items,
@@ -102,6 +126,13 @@ export function registerCloudNotificationRoutes(router) {
         throw ApiError.notFound('NOTIFICATION_NOT_FOUND', 'Notification not found.');
       }
       const data = snap.data();
+      const isAdminAlert =
+        String(data.category || '').startsWith('admin_') ||
+        String(data.type || '').startsWith('admin_') ||
+        data.workspaceModeRequired === 'admin';
+      if (isAdminAlert && session.userDoc?.role !== 'admin') {
+        throw ApiError.notFound('NOTIFICATION_NOT_FOUND', 'Notification not found.');
+      }
       if (data.read) {
         return { id: snap.id, ...data };
       }
@@ -166,6 +197,60 @@ export function registerCloudNotificationRoutes(router) {
     sendJson(res, 200, {
       updatedCount,
       hasMore
+    });
+  });
+
+  // ── Account-Scoped Notification Preferences (e.g. priceDrops) ───────────────
+  router.register('GET', '/api/notifications/preferences', async ({ req, res }) => {
+    applyNoStoreHeaders(res);
+    const session = await requireVerified(req, res);
+    const prefs = session.userDoc?.notificationPrefs || {};
+    sendJson(res, 200, {
+      preferences: {
+        priceDrops: prefs.priceDrops !== false
+      }
+    });
+  });
+
+  router.register('PATCH', '/api/notifications/preferences', async ({ req, res }) => {
+    applyNoStoreHeaders(res);
+    const { db, config } = getCloudAdmin();
+    verifyCsrf(req, config, { requireJsonContentType: true });
+    const session = await requireVerified(req, res);
+
+    await enforceDistributedRateLimit({
+      db,
+      key: `cloud:notifications:prefs:${session.uid}`,
+      maxAttempts: 30,
+      windowSeconds: 60,
+      message: 'Too many preference updates. Please wait briefly.'
+    });
+
+    const body = await readJsonBody(req, MAX_AUTH_BODY_BYTES);
+    if (typeof body.priceDrops !== 'boolean') {
+      throw ApiError.badRequest('INVALID_PREFERENCE', "Field 'priceDrops' must be a boolean.");
+    }
+
+    const nextPrefs = {
+      ...(session.userDoc?.notificationPrefs && typeof session.userDoc.notificationPrefs === 'object'
+        ? session.userDoc.notificationPrefs
+        : {}),
+      priceDrops: body.priceDrops
+    };
+
+    await db.doc(`users/${session.uid}`).set(
+      {
+        notificationPrefs: nextPrefs,
+        updatedAt: new Date().toISOString(),
+        updatedAtMs: Date.now()
+      },
+      { merge: true }
+    );
+
+    sendJson(res, 200, {
+      preferences: {
+        priceDrops: nextPrefs.priceDrops !== false
+      }
     });
   });
 }

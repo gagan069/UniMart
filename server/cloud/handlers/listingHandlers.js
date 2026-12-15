@@ -52,6 +52,7 @@ import {
   validateTitle
 } from '../listingValidators.js';
 import { cleanupUnreferencedUploadsPostCommit } from '../mediaCleanup.js';
+import { notifyActiveAdmins } from '../notificationsHelper.js';
 import { MAX_LISTING_JSON_BODY_BYTES } from '../config.js';
 
 export const MAX_SEARCH_CANDIDATE_SCAN = 500;
@@ -562,6 +563,20 @@ export function registerCloudListingRoutes(router) {
 
       return { created: true, listing: listingDoc };
     });
+
+    if (txOutcome.created && txOutcome.listing?.status === 'pending') {
+      await notifyActiveAdmins(db, {
+        eventId: `admin_new_listing_${txOutcome.listing.id}_v${txOutcome.listing.version || 1}`,
+        category: 'admin_moderation',
+        type: 'admin_new_listing',
+        title: 'New Listing Awaiting Review',
+        message: `"${txOutcome.listing.title}" by ${txOutcome.listing.sellerName || 'Student'} needs approval.`,
+        listingId: txOutcome.listing.id,
+        linkTo: `/admin?view=pending&listingId=${encodeURIComponent(txOutcome.listing.id)}`,
+        nowIso,
+        nowMs
+      }).catch(() => {});
+    }
 
     sendJson(res, txOutcome.created ? 201 : 200, {
       listing: toListingResponse(txOutcome.listing, { includePrivateFields: true }),
@@ -1090,6 +1105,20 @@ export function registerCloudListingRoutes(router) {
     // External Blob cleanup ALWAYS occurs post-commit (never inside transaction callbacks)
     await cleanupUnreferencedUploadsPostCommit(db, config, txResult.obsoleteUploads);
 
+    if (txResult.listing?.status === 'pending') {
+      await notifyActiveAdmins(db, {
+        eventId: `admin_resubmit_${listingId}_v${txResult.listing.version}`,
+        category: 'admin_moderation',
+        type: 'admin_listing_resubmitted',
+        title: 'Listing Resubmitted for Review',
+        message: `"${txResult.listing.title}" was revised and resubmitted for approval.`,
+        listingId,
+        linkTo: `/admin?view=pending&listingId=${encodeURIComponent(listingId)}`,
+        nowIso,
+        nowMs
+      }).catch(() => {});
+    }
+
     sendJson(res, 200, {
       listing: toListingResponse(txResult.listing, { includePrivateFields: true }),
       message: 'Listing resubmitted for campus admin review.'
@@ -1418,6 +1447,20 @@ export function registerCloudListingRoutes(router) {
 
     await cleanupUnreferencedUploadsPostCommit(db, config, txResult.obsoletePendingUploads);
 
+    if (txResult.activePendingEdit?.proposalId) {
+      await notifyActiveAdmins(db, {
+        eventId: `admin_pending_edit_${listingId}_${txResult.activePendingEdit.proposalId}`,
+        category: 'admin_moderation',
+        type: 'admin_pending_edit',
+        title: 'Listing Edit Awaiting Review',
+        message: `"${txResult.listing.title}" has proposed edits awaiting review.`,
+        listingId,
+        linkTo: `/admin?view=pending&listingId=${encodeURIComponent(listingId)}`,
+        nowIso,
+        nowMs
+      }).catch(() => {});
+    }
+
     sendJson(res, 200, {
       listing: toListingResponse(txResult.listing, {
         includePrivateFields: true,
@@ -1523,6 +1566,20 @@ export function registerCloudListingRoutes(router) {
     });
 
     await cleanupUnreferencedUploadsPostCommit(db, config, txResult.obsoletePendingUploads);
+
+    if (txResult.activePendingEdit?.proposalId) {
+      await notifyActiveAdmins(db, {
+        eventId: `admin_pending_edit_${listingId}_${txResult.activePendingEdit.proposalId}`,
+        category: 'admin_moderation',
+        type: 'admin_pending_edit',
+        title: 'Listing Edit Awaiting Review',
+        message: `"${txResult.listing.title}" has proposed edits awaiting review.`,
+        listingId,
+        linkTo: `/admin?view=pending&listingId=${encodeURIComponent(listingId)}`,
+        nowIso,
+        nowMs
+      }).catch(() => {});
+    }
 
     sendJson(res, 200, {
       deleted: true,

@@ -40,6 +40,7 @@ const Navbar = memo(function Navbar({
   const [isUserMenuOpen, setIsUserMenuOpen] = useState(false);
   const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
   const [isCartOpen, setIsCartOpen] = useState(false);
+  const [pendingAdminNotif, setPendingAdminNotif] = useState(null);
   const [mobileActiveTab, setMobileActiveTab] = useState(mobileNavActiveTab);
   const [prevNavTab, setPrevNavTab] = useState(mobileNavActiveTab);
   const [prevUserId, setPrevUserId] = useState(() => user?.id || null);
@@ -178,6 +179,31 @@ const Navbar = memo(function Navbar({
 
   const unreadCount = notifications.filter((n) => !n.read).length;
   const totalCartCount = cartItems.length;
+
+  const getNotifCategoryLabel = (notif) => {
+    const cat = String(notif?.category || '');
+    if (cat === 'admin_moderation') return 'Moderation';
+    if (cat === 'admin_report') return 'Report';
+    if (cat === 'admin_feedback') return 'Feedback';
+    if (cat === 'price_drop') return 'Price Drop';
+    return null;
+  };
+
+  const handleOpenNotification = (notif) => {
+    if (!notif) return;
+    if (handleMarkNotificationRead) handleMarkNotificationRead(notif.id);
+    if (!notif.linkTo || !navigate) return;
+    setIsNotificationsOpen(false);
+    const needsAdminSwitch =
+      (notif.workspaceModeRequired === 'admin' || String(notif.linkTo).startsWith('/admin')) &&
+      canDualMode &&
+      workspaceMode === 'student';
+    if (needsAdminSwitch) {
+      setPendingAdminNotif(notif);
+      return;
+    }
+    navigate(notif.linkTo);
+  };
 
   return (
     <>
@@ -409,48 +435,48 @@ const Navbar = memo(function Navbar({
 
                   <div className="unimart-notif-list">
                     {notifications && notifications.length > 0 ? (
-                      notifications.map((notif) => (
-                        <div
-                          key={notif.id}
-                          className={`unimart-notif-item ${notif.read ? '' : 'unread'}`}
-                          onClick={() => {
-                            if (handleMarkNotificationRead) handleMarkNotificationRead(notif.id);
-                            if (notif.linkTo && navigate) {
-                              setIsNotificationsOpen(false);
-                              navigate(notif.linkTo);
-                            }
-                          }}
-                          role="button"
-                          tabIndex={0}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter' || e.key === ' ') {
-                              e.preventDefault();
-                              if (handleMarkNotificationRead) handleMarkNotificationRead(notif.id);
-                              if (notif.linkTo && navigate) {
-                                setIsNotificationsOpen(false);
-                                navigate(notif.linkTo);
+                      notifications.map((notif) => {
+                        const catLabel = getNotifCategoryLabel(notif);
+                        return (
+                          <div
+                            key={notif.id}
+                            className={`unimart-notif-item ${notif.read ? '' : 'unread'}`}
+                            onClick={() => handleOpenNotification(notif)}
+                            role="button"
+                            tabIndex={0}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' || e.key === ' ') {
+                                e.preventDefault();
+                                handleOpenNotification(notif);
                               }
-                            }
-                          }}
-                        >
-                          <div className="unimart-notif-icon-wrap">
-                            <span className="material-symbols-outlined" style={{ fontSize: '18px' }}>
-                              {notif.icon || 'notifications'}
-                            </span>
-                          </div>
-                          <div className="flex-grow-1" style={{ minWidth: 0 }}>
-                            <div className="d-flex justify-content-between align-items-center">
-                              <span className="fw-bold small text-dark text-truncate">{notif.title}</span>
-                              <span className="text-muted ms-2 flex-shrink-0" style={{ fontSize: '0.68rem' }}>
-                                {notif.time || formatNotificationTime(notif.createdAt)}
+                            }}
+                          >
+                            <div className="unimart-notif-icon-wrap">
+                              <span className="material-symbols-outlined" style={{ fontSize: '18px' }}>
+                                {notif.icon || 'notifications'}
                               </span>
                             </div>
-                            <p className="mb-0 text-muted small mt-1" style={{ fontSize: '0.78rem', lineHeight: '1.3' }}>
-                              {notif.desc}
-                            </p>
+                            <div className="flex-grow-1" style={{ minWidth: 0 }}>
+                              <div className="d-flex justify-content-between align-items-center gap-1">
+                                <span className="fw-bold small text-dark text-truncate">{notif.title}</span>
+                                <span className="text-muted ms-1 flex-shrink-0" style={{ fontSize: '0.68rem' }}>
+                                  {notif.time || formatNotificationTime(notif.createdAt)}
+                                </span>
+                              </div>
+                              {catLabel && (
+                                <div className="mt-1">
+                                  <span className="badge rounded-pill bg-secondary-subtle text-secondary-emphasis" style={{ fontSize: '0.62rem' }}>
+                                    {catLabel}
+                                  </span>
+                                </div>
+                              )}
+                              <p className="mb-0 text-muted small mt-1" style={{ fontSize: '0.78rem', lineHeight: '1.3' }}>
+                                {notif.desc}
+                              </p>
+                            </div>
                           </div>
-                        </div>
-                      ))
+                        );
+                      })
                     ) : (
                       <div className="text-center py-4 px-3 text-muted small">
                         {user
@@ -1053,6 +1079,56 @@ const Navbar = memo(function Navbar({
           if (closeMeetupReview) closeMeetupReview();
         }}
       />
+
+      {pendingAdminNotif && (
+        <div
+          className="unimart-listing-modal-backdrop"
+          style={{ zIndex: 1080 }}
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setPendingAdminNotif(null);
+          }}
+          role="presentation"
+        >
+          <div
+            className="card shadow-lg border-0 rounded-4 p-4"
+            style={{ maxWidth: '420px', width: '100%' }}
+            role="dialog"
+            aria-modal="true"
+            aria-label="Switch to Admin Mode"
+          >
+            <div className="d-flex align-items-center gap-2 mb-2">
+              <span className="material-symbols-outlined text-danger">admin_panel_settings</span>
+              <h2 className="h6 fw-bold mb-0">Switch to Admin Mode?</h2>
+            </div>
+            <p className="small text-muted mb-3">
+              You are currently browsing in <strong>Student Mode</strong>. Opening{' '}
+              <strong>{pendingAdminNotif.title}</strong> requires switching to <strong>Admin Mode</strong>.
+            </p>
+            <div className="d-flex justify-content-end gap-2">
+              <button
+                type="button"
+                className="btn btn-sm btn-outline-secondary rounded-pill px-3"
+                onClick={() => setPendingAdminNotif(null)}
+              >
+                Stay in Student Mode
+              </button>
+              <button
+                type="button"
+                id="confirm-switch-admin-notif-btn"
+                className="btn btn-sm btn-danger rounded-pill px-3 fw-semibold"
+                onClick={() => {
+                  const targetUrl = pendingAdminNotif.linkTo || '/admin';
+                  setPendingAdminNotif(null);
+                  setWorkspaceMode?.('admin');
+                  navigate?.(targetUrl);
+                }}
+              >
+                Switch & Open
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </>
   );
 });
