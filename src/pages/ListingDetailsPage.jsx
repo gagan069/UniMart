@@ -292,11 +292,16 @@ export default function ListingDetailsPage({ isModal = false, onClose = null } =
     navigate('/login');
   };
 
+  const lastRecordedViewIdRef = useRef(null);
   useEffect(() => {
-    if (item?.id && item?.status === 'approved') {
-      recordRecentlyViewed(user, item.id);
-    }
-  }, [item?.id, item?.status, user]);
+    if (!item?.id || item?.status !== 'approved') return;
+    recordRecentlyViewed(user, item.id);
+    if (isUserListingOwner(item, user)) return;
+    const viewSig = `${item.id}:${user?.id || 'guest'}`;
+    if (lastRecordedViewIdRef.current === viewSig) return;
+    lastRecordedViewIdRef.current = viewSig;
+    listingsApi.recordListingView(item.id, { user });
+  }, [item, user]);
 
   useEffect(() => {
     document.title = item ? `${item.title} | UNIMART` : 'Listing Details | UNIMART';
@@ -591,7 +596,7 @@ export default function ListingDetailsPage({ isModal = false, onClose = null } =
         .slice(0, 6);
     }
     return sellerOtherItems.filter((cand) => String(cand.id) !== String(item.id));
-  }, [item?.id, item?.seller_id, visibleListings, sellerOtherItems]);
+  }, [item, visibleListings, sellerOtherItems]);
 
   const selectedCategoryObj = categories.find((c) => c.id === listingForm.formData.category_id);
   const isBooksCategory = selectedCategoryObj?.name === 'Books & Notes' || selectedCategoryObj?.id === 'books-notes';

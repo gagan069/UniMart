@@ -675,6 +675,123 @@ export const listingsApi = {
       id: String(res.id ?? id),
       message: res.message || 'Listing removed by admin.'
     };
+  },
+
+  async getSellerAnalytics(user, { myListings = [], signal } = {}) {
+    if (!user?.id) {
+      return { overview: null, dailyTrend: [], listings: [] };
+    }
+    if (IS_DEMO_MODE) {
+      const days = [];
+      const now = Date.now();
+      for (let i = 6; i >= 0; i -= 1) {
+        days.push(new Date(now - i * 86_400_000).toISOString().slice(0, 10));
+      }
+      let viewsRaw = {};
+      try {
+        viewsRaw = JSON.parse(localStorage.getItem('unimart_demo_analytics_views_v1') || '{}') || {};
+      } catch {
+        viewsRaw = {};
+      }
+      const dayTotals = new Map(days.map((d) => [d, 0]));
+      let totalViews = 0;
+      const listingRows = myListings.map((item) => {
+        const entry = viewsRaw[String(item.id)] || {};
+        const vCount = Number(entry.total || 0);
+        totalViews += vCount;
+        for (const d of days) {
+          dayTotals.set(d, dayTotals.get(d) + Number(entry.byDay?.[d] || 0));
+        }
+        return {
+          id: String(item.id),
+          title: item.title,
+          status: item.status || 'approved',
+          price: Number(item.price || 0),
+          createdAt: item.created_at || item.createdAt || null,
+          viewCount: vCount,
+          wishlistCount: Number(item.wishlistCount || 0),
+          enquiryCount: Number(item.enquiryCount || 0)
+        };
+      });
+      return {
+        overview: {
+          totalListings: myListings.length,
+          approvedListings: myListings.filter((i) => i.status === 'approved').length,
+          pendingListings: myListings.filter((i) => i.status === 'pending').length,
+          rejectedListings: myListings.filter((i) => i.status === 'rejected').length,
+          soldListings: myListings.filter((i) => i.status === 'sold').length,
+          totalViews,
+          totalWishlistSaves: listingRows.reduce((s, r) => s + r.wishlistCount, 0),
+          totalEnquiries: listingRows.reduce((s, r) => s + r.enquiryCount, 0),
+          sellerRatingAvg: 0,
+          sellerRatingCount: 0,
+          analyticsStartedAt: new Date().toISOString().slice(0, 10),
+          dedupWindowHours: 6
+        },
+        dailyTrend: days.map((date) => ({ date, views: dayTotals.get(date) || 0 })),
+        listings: listingRows
+      };
+    }
+
+    return apiRequest('/api/listings/mine/analytics', { signal });
+  },
+
+  async recordListingView(listingId, { user = null } = {}) {
+    if (!listingId || typeof window === 'undefined') return { counted: false };
+    const lid = String(listingId);
+    const dedupKey = `unimart_detail_viewed_v1_${lid}`;
+    const SIX_HOURS_MS = 6 * 60 * 60 * 1000;
+
+    try {
+      const prev = Number(sessionStorage.getItem(dedupKey) || 0);
+      if (prev && Date.now() - prev < SIX_HOURS_MS) {
+        return { counted: false, reason: 'CLIENT_SESSION_DEDUP' };
+      }
+      sessionStorage.setItem(dedupKey, String(Date.now()));
+    } catch {
+      // continue if sessionStorage unavailable
+    }
+
+    if (IS_DEMO_MODE) {
+      try {
+        const today = new Date().toISOString().slice(0, 10);
+        const all = JSON.parse(localStorage.getItem('unimart_demo_analytics_views_v1') || '{}') || {};
+        const cur = all[lid] || { total: 0, byDay: {} };
+        cur.total = Number(cur.total || 0) + 1;
+        cur.byDay = cur.byDay || {};
+        cur.byDay[today] = Number(cur.byDay[today] || 0) + 1;
+        all[lid] = cur;
+        localStorage.setItem('unimart_demo_analytics_views_v1', JSON.stringify(all));
+      } catch {
+        // ignore
+      }
+      return { counted: true };
+    }
+
+    let viewerKey = null;
+    if (!user?.id) {
+      try {
+        viewerKey = sessionStorage.getItem('unimart_view_sess_v1');
+        if (!viewerKey) {
+          viewerKey =
+            typeof crypto !== 'undefined' && crypto.randomUUID
+              ? crypto.randomUUID().replace(/-/g, '')
+              : `vk_${Math.random().toString(36).slice(2)}${Date.now().toString(36)}`;
+          sessionStorage.setItem('unimart_view_sess_v1', viewerKey);
+        }
+      } catch {
+        viewerKey = null;
+      }
+    }
+
+    try {
+      return await apiRequest(`/api/listings/${encodeURIComponent(lid)}/view`, {
+        method: 'POST',
+        body: JSON.stringify(viewerKey ? { viewerKey } : {})
+      });
+    } catch {
+      return { counted: false };
+    }
   }
 };
 

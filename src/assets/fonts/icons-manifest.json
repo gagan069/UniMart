@@ -1,8 +1,8 @@
 {
   "sourceFontBytes": 4029180,
-  "subsetFontBytes": 12896,
-  "reductionPercent": 99.68,
-  "iconCount": 151,
+  "subsetFontBytes": 13108,
+  "reductionPercent": 99.67,
+  "iconCount": 153,
   "skippedNonIconIdentifiers": [],
   "icons": [
     "add",
@@ -10,6 +10,7 @@
     "add_photo_alternate",
     "add_shopping_cart",
     "admin_panel_settings",
+    "analytics",
     "apps",
     "archive",
     "arrow_back",
@@ -128,6 +129,7 @@
     "search_off",
     "sell",
     "send",
+    "share",
     "shield_lock",
     "shopping_bag",
     "shopping_cart",

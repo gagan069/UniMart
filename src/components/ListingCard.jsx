@@ -272,7 +272,11 @@ const ListingCard = memo(function ListingCard({
 
               {/* Only inside "My Listings" tab, show Mark as Sold, Edit, and Delete */}
               {catalogTab === 'my' && isListingOwner(user, item) ? (
-                <div className="d-flex align-items-center gap-1 unimart-my-card-actions">
+                <div className="d-flex flex-column align-items-end gap-1">
+                  <div className="text-muted" style={{ fontSize: '0.68rem' }}>
+                    {Number(item.viewCount || 0)} views · {Number(item.wishlistCount || 0)} saves · {Number(item.enquiryCount || 0)} enquiries
+                  </div>
+                  <div className="d-flex align-items-center gap-1 unimart-my-card-actions">
                   {(item.status === 'approved' || item.status === 'sold') && (
                     <button
                       type="button"
@@ -304,6 +308,7 @@ const ListingCard = memo(function ListingCard({
                   >
                     <span className="material-symbols-outlined" style={{ fontSize: '17px' }}>delete</span>
                   </button>
+                  </div>
                 </div>
               ) : (
                 <button 

@@ -4,6 +4,7 @@ import Pagination from './Pagination.jsx';
 import MarketplaceFilters from './MarketplaceFilters.jsx';
 import SortControl from './SortControl.jsx';
 import AppliedFilterChips from './AppliedFilterChips.jsx';
+import SellerInsightsPanel from './SellerInsightsPanel.jsx';
 import { savedSearchesApi } from '../api/savedSearchesApi.js';
 
 const PAGE_SIZE = 25;
@@ -277,6 +278,10 @@ const ListingGrid = memo(function ListingGrid({
           </div>
         )}
       </div>
+
+      {catalogTab === 'my' && user && (
+        <SellerInsightsPanel user={user} myListings={filteredProducts} />
+      )}
 
       {/* Product Cards Grid, Loading Skeleton, Error, or Empty State */}
       {listingsStatus === 'loading' && filteredProducts.length === 0 ? (
