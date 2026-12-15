@@ -54,13 +54,13 @@ export default function Pagination({
         <span className="fw-bold text-body">{endItem}</span> of{' '}
         <span className="fw-bold text-body">{totalItems}</span> {itemLabel}
         {totalPages > 1 && (
-          <span className="ms-1.5 opacity-75">
+          <span className="ms-2 opacity-75">
             (Page {currentPage} of {totalPages})
           </span>
         )}
       </div>
 
-      <div className="unimart-pagination-controls d-flex align-items-center gap-1.5" role="navigation" aria-label="Pagination Navigation">
+      <div className="unimart-pagination-controls d-flex align-items-center gap-2" role="navigation" aria-label="Pagination Navigation">
         {/* Previous Page Button */}
         <button
           type="button"
@@ -79,7 +79,7 @@ export default function Pagination({
           {getPageNumbers().map((p, idx) => {
             if (p === '...') {
               return (
-                <span key={`ellipsis-${idx}`} className="unimart-page-ellipsis px-1.5 text-muted">
+                <span key={`ellipsis-${idx}`} className="unimart-page-ellipsis px-2 text-muted">
                   …
                 </span>
               );

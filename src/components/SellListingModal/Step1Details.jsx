@@ -1,10 +1,14 @@
 import React from 'react';
+import { useSelector } from 'react-redux';
 import { CONDITION_OPTIONS, MEETUP_OPTIONS } from '../../lib/constants.js';
+import { useAuth } from '../../context/authContextState.js';
+import { selectMyListings } from '../../store/selectors.js';
 
 export default function Step1Details({
   formData,
   setFormData,
   formErrors,
+  isEditing = false,
   categories,
   selectedCategoryObj,
   isBooksCategory,
@@ -18,6 +22,18 @@ export default function Step1Details({
   handleSelectCondition,
   handleMeetupChange
 }) {
+  const { user } = useAuth() || {};
+  const myListings = useSelector(selectMyListings(user?.id));
+  const trimmedTitle = (formData.title || '').trim().toLowerCase();
+  const hasDuplicateTitle =
+    !isEditing &&
+    trimmedTitle.length >= 5 &&
+    myListings.some(
+      (item) =>
+        item.status !== 'rejected' &&
+        (item.title || '').trim().toLowerCase() === trimmedTitle
+    );
+
   return (
     <form onSubmit={handleNextStep} noValidate>
       {/* Item Title */}
@@ -37,6 +53,12 @@ export default function Step1Details({
         {formErrors.title && (
           <div className="invalid-feedback d-block text-danger small mt-1" role="alert">
             {formErrors.title}
+          </div>
+        )}
+        {!formErrors.title && hasDuplicateTitle && (
+          <div className="text-warning-emphasis small mt-1 d-flex align-items-center gap-1" role="status" id="sell-duplicate-title-warning">
+            <span className="material-symbols-outlined" style={{ fontSize: '15px' }} aria-hidden="true">warning</span>
+            <span>Heads up: you already have an active listing with this exact title.</span>
           </div>
         )}
       </div>
@@ -115,7 +137,7 @@ export default function Step1Details({
       )}
 
       {/* Price & Original Price Row */}
-      <div className="row g-3 mb-3">
+      <div className="row g-3 mb-3 align-items-end">
         <div className="col-md-6">
           <label className="form-label small fw-semibold" htmlFor="listing-price">
             Selling Price (₹ INR) <span className="unimart-req-asterisk">*</span>
@@ -143,7 +165,7 @@ export default function Step1Details({
 
         <div className="col-md-6">
           <label className="form-label small fw-semibold" htmlFor="listing-orig-price">
-            Original MRP / Retail Price (₹) <span className="text-muted fw-normal">(Optional)</span>
+            Original MRP (₹) <span className="text-muted fw-normal">(Optional)</span>
           </label>
           <div className="input-group">
             <span className="input-group-text bg-light text-muted fw-bold">₹</span>
@@ -153,11 +175,17 @@ export default function Step1Details({
               min="1"
               max="200000"
               placeholder="e.g. 1499 (for discount tag)"
-              className="form-control rounded-end-3 py-2"
+              className={`form-control rounded-end-3 py-2 ${formErrors.origPrice ? 'is-invalid border-danger' : ''}`}
               value={formData.origPrice || ''}
               onChange={(e) => handleFieldChange('origPrice', e.target.value)}
+              onBlur={() => handleBlur('origPrice')}
             />
           </div>
+          {formErrors.origPrice && (
+            <div className="invalid-feedback d-block text-danger small mt-1" role="alert">
+              {formErrors.origPrice}
+            </div>
+          )}
         </div>
       </div>
 
@@ -170,16 +198,30 @@ export default function Step1Details({
           <button
             type="button"
             id="listing-condition-trigger"
-            className={`form-select text-start rounded-3 py-2 d-flex justify-content-between align-items-center ${
+            className={`form-control unimart-condition-trigger text-start rounded-3 py-2 d-flex justify-content-between align-items-center ${
               formErrors.condition ? 'is-invalid border-danger' : ''
             }`}
             onClick={() => setIsConditionOpen(!isConditionOpen)}
+            onKeyDown={(e) => {
+              if (e.key === 'ArrowDown') {
+                e.preventDefault();
+                if (!isConditionOpen) {
+                  setIsConditionOpen(true);
+                } else {
+                  const firstOpt = conditionDropdownRef.current?.querySelector('[role="option"]');
+                  firstOpt?.focus();
+                }
+              } else if (e.key === 'Escape' && isConditionOpen) {
+                e.stopPropagation();
+                setIsConditionOpen(false);
+              }
+            }}
             onBlur={() => handleBlur('condition')}
+            aria-haspopup="listbox"
             aria-expanded={isConditionOpen}
             style={{
               cursor: 'pointer',
-              background: '#fff',
-              borderColor: formErrors.condition ? '#dc3545' : isConditionOpen ? 'var(--unimart-maroon)' : '#dee2e6'
+              borderColor: formErrors.condition ? '#dc3545' : isConditionOpen ? 'var(--unimart-maroon)' : undefined
             }}
           >
             <span className={formData.condition ? 'text-dark text-truncate' : 'text-muted'}>
@@ -195,12 +237,38 @@ export default function Step1Details({
           </button>
 
           {isConditionOpen && (
-            <div className="unimart-condition-dropdown">
-              {CONDITION_OPTIONS.map((opt) => (
+            <div className="unimart-condition-dropdown" role="listbox" aria-label="Item condition options">
+              {CONDITION_OPTIONS.map((opt, idx) => (
                 <div
                   key={opt.value}
+                  role="option"
+                  tabIndex={0}
+                  aria-selected={formData.condition === opt.value}
                   className={`unimart-condition-item ${formData.condition === opt.value ? 'selected' : ''}`}
                   onMouseDown={(e) => { e.preventDefault(); handleSelectCondition(opt.value); }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      handleSelectCondition(opt.value);
+                    } else if (e.key === 'Escape') {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setIsConditionOpen(false);
+                      document.getElementById('listing-condition-trigger')?.focus();
+                    } else if (e.key === 'ArrowDown') {
+                      e.preventDefault();
+                      const opts = conditionDropdownRef.current?.querySelectorAll('[role="option"]');
+                      opts?.[Math.min(idx + 1, opts.length - 1)]?.focus();
+                    } else if (e.key === 'ArrowUp') {
+                      e.preventDefault();
+                      const opts = conditionDropdownRef.current?.querySelectorAll('[role="option"]');
+                      if (idx === 0) {
+                        document.getElementById('listing-condition-trigger')?.focus();
+                      } else {
+                        opts?.[idx - 1]?.focus();
+                      }
+                    }
+                  }}
                 >
                   <div className="unimart-condition-name">{opt.label}</div>
                   <div className="unimart-condition-hint">{opt.hint}</div>

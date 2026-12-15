@@ -6,22 +6,30 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
+    "build:icons": "node scripts/subset-material-symbols.mjs",
     "lint": "oxlint",
     "preview": "vite preview"
   },
   "dependencies": {
     "@emailjs/browser": "^5.0.3",
     "@reduxjs/toolkit": "^2.13.0",
+    "bootstrap": "^5.3.3",
+    "material-symbols": "^0.50.0",
     "react": "^19.2.8",
     "react-dom": "^19.2.8",
     "react-redux": "^9.3.0",
     "react-router-dom": "^7.18.4"
   },
   "devDependencies": {
+    "@iconify-json/material-symbols": "^1.2.102",
     "@types/react": "^19.2.17",
     "@types/react-dom": "^19.2.3",
     "@vitejs/plugin-react": "^6.0.4",
+    "axe-core": "^4.14.1",
     "oxlint": "^1.75.0",
+    "svg2ttf": "^6.1.0",
+    "svgicons2svgfont": "^15.0.1",
+    "ttf2woff2": "^8.0.1",
     "vite": "^8.2.0"
   }
 }

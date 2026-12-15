@@ -1,4 +1,5 @@
 import { categories } from './categories.js';
+import { IS_DEMO_MODE } from './demoMode.js';
 
 export const CONDITION_OPTIONS = [
   { value: 'Brand New', label: 'Brand New', hint: 'Unused, sealed or with tags' },
@@ -55,10 +56,18 @@ export const resolveCategoryId = (item) => {
 
 export const isUserListingOwner = (item, currentUser) => {
   if (!currentUser || !item) return false;
-  if (item.seller_id && currentUser.id && item.seller_id === currentUser.id) return true;
+  if (!IS_DEMO_MODE) {
+    if (item.seller_id !== undefined && item.seller_id !== null && currentUser.id !== undefined && currentUser.id !== null) {
+      return String(item.seller_id) === String(currentUser.id);
+    }
+    return false;
+  }
+  if (item.seller_id && currentUser.id) {
+    return String(item.seller_id) === String(currentUser.id);
+  }
   const baseName = (item.seller || '').replace(/\s*\(You\)/i, '').trim().toLowerCase();
   const userName = (currentUser.name || '').trim().toLowerCase();
-  return Boolean(userName && (baseName === userName || baseName.startsWith(userName)));
+  return Boolean(userName && baseName && baseName === userName);
 };
 
 export const getDisplaySellerName = (item, currentUser) => {
@@ -66,4 +75,16 @@ export const getDisplaySellerName = (item, currentUser) => {
   const baseName = item.seller.replace(/\s*\(You\)/i, '').trim();
   const isOwner = isUserListingOwner(item, currentUser);
   return isOwner ? `${baseName} (You)` : baseName;
+};
+
+export const hasValidListingPrice = (price) => {
+  if (price === null || price === undefined || price === '') return false;
+  const num = Number(price);
+  return Number.isFinite(num) && num >= 0;
+};
+
+export const formatListingPrice = (price, fallback = 'Price unavailable') => {
+  if (!hasValidListingPrice(price)) return fallback;
+  const num = Number(price);
+  return num === 0 ? 'Free' : `₹${num.toLocaleString('en-IN')}`;
 };

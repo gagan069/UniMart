@@ -1,0 +1,155 @@
+/* ================= UNIMART SAVED PAGE & PHASE 4 OVERLAYS ================= */
+.unimart-saved-container {
+  max-width: 1380px;
+  margin: 0 auto;
+  width: 100%;
+}
+
+.unimart-saved-unavailable-banner {
+  padding: 0.75rem 1rem;
+  border-radius: 14px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  color: #334155;
+}
+
+/* Shared Fallback Container */
+.unimart-img-fallback-box {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: #f3f5f8;
+  color: var(--unimart-maroon, #70182c);
+  flex-shrink: 0;
+}
+
+[data-theme="dark"] .unimart-saved-unavailable-banner {
+  background: #171c26;
+  border-color: rgba(255, 255, 255, 0.12);
+  color: #cbd5e1;
+}
+
+[data-theme="dark"] .unimart-img-fallback-box {
+  background: rgba(255, 255, 255, 0.08);
+  color: #fda4af;
+}
+
+/* Meetup Review Modal */
+.unimart-meetup-modal-box {
+  max-width: 600px;
+}
+
+.unimart-meetup-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.55rem;
+  padding: 0.7rem 0.9rem;
+  border-radius: 12px;
+  background: #fbf3f5;
+  border: 1px solid #edd2d7;
+  color: #4e0f1e;
+  font-size: 0.8rem;
+  line-height: 1.45;
+}
+
+.unimart-meetup-seller-card {
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 16px;
+  padding: 0.95rem 1.05rem;
+}
+
+.unimart-meetup-item-thumb {
+  width: 44px;
+  height: 44px;
+  border-radius: 10px;
+  object-fit: cover;
+  flex-shrink: 0;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+}
+
+.unimart-meetup-item-link {
+  color: var(--unimart-text-dark, #181b20);
+}
+
+.unimart-meetup-item-link:hover {
+  color: var(--unimart-maroon, #70182c);
+  text-decoration: underline !important;
+}
+
+[data-theme="dark"] .unimart-meetup-notice {
+  background: rgba(225, 29, 72, 0.12);
+  border-color: rgba(251, 113, 133, 0.28);
+  color: #fecdd3;
+}
+
+[data-theme="dark"] .unimart-meetup-seller-card {
+  background: #171d29;
+  border-color: rgba(255, 255, 255, 0.1);
+}
+
+[data-theme="dark"] .unimart-meetup-seller-card .border-bottom {
+  border-color: rgba(255, 255, 255, 0.1) !important;
+}
+
+.unimart-saved-container .unimart-back-link-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  border: 1px solid #e2e8f0;
+  background: #ffffff;
+  color: var(--unimart-text-dark, #181b20);
+  font-size: 0.85rem;
+  font-weight: 600;
+  padding: 0.45rem 1rem;
+  border-radius: 999px;
+  transition: background-color 0.18s ease, border-color 0.18s ease, color 0.18s ease;
+}
+
+.unimart-saved-container .unimart-back-link-btn:hover {
+  background: var(--unimart-maroon-subtle, #fbf3f5);
+  border-color: var(--unimart-maroon-border, #edd2d7);
+  color: var(--unimart-maroon, #70182c);
+}
+
+[data-theme="dark"] .unimart-saved-container .unimart-back-link-btn {
+  background: rgba(255, 255, 255, 0.06);
+  border-color: rgba(255, 255, 255, 0.12);
+  color: #f8fafc;
+}
+
+[data-theme="dark"] .unimart-saved-container .unimart-back-link-btn:hover {
+  background: rgba(225, 29, 72, 0.18);
+  border-color: rgba(225, 29, 72, 0.4);
+  color: #fda4af;
+}
+
+[data-theme="dark"] .unimart-saved-container .unimart-empty-state {
+  background: #141821;
+  border-color: rgba(255, 255, 255, 0.1);
+  color: #f8fafc;
+}
+
+[data-theme="dark"] .unimart-saved-container .unimart-empty-state .text-muted {
+  color: #cbd5e1 !important;
+}
+
+[data-theme="dark"] .unimart-meetup-item-thumb {
+  background: #1e2432;
+  border-color: rgba(255, 255, 255, 0.12);
+}
+
+[data-theme="dark"] .unimart-meetup-item-link {
+  color: #f8fafc;
+}
+
+[data-theme="dark"] .unimart-meetup-item-link:hover {
+  color: #fda4af;
+}
+
+@media (max-width: 767.98px) {
+  .unimart-saved-main {
+    padding-bottom: calc(92px + var(--unimart-safe-bottom, 0px)) !important;
+  }
+}

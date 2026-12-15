@@ -1,6 +1,5 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
-
-const ThemeContext = createContext(null);
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import { ThemeContext } from './themeContextState.js';
 
 export function ThemeProvider({ children }) {
   const [theme, setTheme] = useState(() => {
@@ -9,14 +8,16 @@ export function ThemeProvider({ children }) {
         const t = new URLSearchParams(window.location.search).get('theme');
         if (t === 'dark' || t === 'light') return t;
       }
-    } catch (e) {}
+    } catch {
+      // Ignore invalid URLSearchParams in constrained contexts
+    }
 
     try {
       const savedTheme = localStorage.getItem('unimart-theme');
       if (savedTheme === 'dark' || savedTheme === 'light') {
         return savedTheme;
       }
-    } catch (e) {
+    } catch {
       // In private browsing or sandboxed iframes, localStorage may throw
     }
 
@@ -26,29 +27,29 @@ export function ThemeProvider({ children }) {
   useEffect(() => {
     try {
       document.documentElement.setAttribute('data-theme', theme);
-    } catch (e) {}
+    } catch {
+      // Ignore DOM attribute failures cleanly
+    }
 
     try {
       localStorage.setItem('unimart-theme', theme);
-    } catch (e) {
+    } catch {
       // Ignore storage access errors in private/incognito windows
     }
   }, [theme]);
 
-  const toggleTheme = () => {
+  const toggleTheme = useCallback(() => {
     setTheme((prevTheme) => (prevTheme === 'light' ? 'dark' : 'light'));
-  };
+  }, []);
+
+  const value = useMemo(
+    () => ({ theme, toggleTheme, isDark: theme === 'dark' }),
+    [theme, toggleTheme]
+  );
 
   return (
-    <ThemeContext.Provider value={{ theme, toggleTheme, isDark: theme === 'dark' }}>
+    <ThemeContext.Provider value={value}>
       {children}
     </ThemeContext.Provider>
   );
 }
-
-export function useTheme() {
-  const context = useContext(ThemeContext);
-  return context;
-}
-
-export default ThemeContext;

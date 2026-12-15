@@ -1,99 +1,107 @@
-// src/api/wishlistApi.js
-/**
- * UNIMART Wishlist API (Fake REST API layer)
- * 
- * Interacts with wishlist table: wishlist(user_id, listing_id, created_at)
- * Enforces rule: Guests cannot wishlist items (requires authenticated Chitkara account).
- */
-
+import { IS_DEMO_MODE } from '../lib/demoMode.js';
 import { getTable, setTable, delay } from './db.js';
-import { listingsApi } from './listingsApi.js';
+import { apiRequest } from './httpClient.js';
+import { normalizeBackendListing } from './listingMapper.js';
+
+function scopeWishlistUserId(userId) {
+  if (userId === undefined || userId === null || userId === '') return null;
+  const base = String(userId);
+  return IS_DEMO_MODE ? base : `backend_${base}`;
+}
+
+function loadDemoWishlist(userId) {
+  const scopedId = scopeWishlistUserId(userId);
+  if (!scopedId) return [];
+  const table = getTable('wishlist') || [];
+  return table
+    .filter((w) => String(w.user_id) === scopedId)
+    .map((w) => String(w.listing_id));
+}
+
+function saveDemoWishlist(userId, ids) {
+  const scopedId = scopeWishlistUserId(userId);
+  if (!scopedId) return;
+  const existing = (getTable('wishlist') || []).filter((w) => String(w.user_id) !== scopedId);
+  const now = new Date().toISOString();
+  const nextEntries = [...new Set(ids.map(String))].map((id) => ({
+    user_id: scopedId,
+    listing_id: Number.isFinite(Number(id)) ? Number(id) : id,
+    created_at: now
+  }));
+  setTable('wishlist', [...existing, ...nextEntries]);
+}
 
 export const wishlistApi = {
-  /**
-   * Retrieve all wishlist items for a given user
-   */
-  async getWishlist(userId) {
-    await delay(250);
-    if (!userId) {
-      throw new Error('Please log in with your Chitkara account to view your wishlist.');
+  async getWishlist(userId, { signal } = {}) {
+    if (!userId) return { items: [], listingIds: [] };
+    if (IS_DEMO_MODE) {
+      await delay(100);
+      const ids = loadDemoWishlist(userId);
+      return { items: [], listingIds: ids };
     }
 
-    const wishlistTable = getTable('wishlist') || [];
-    const userWishlist = wishlistTable.filter((w) => w.user_id === userId);
+    const res = await apiRequest('/api/wishlist', { signal });
+    const items = Array.isArray(res.items)
+      ? res.items.map(normalizeBackendListing).filter(Boolean)
+      : [];
+    const listingIds = Array.isArray(res.listingIds)
+      ? res.listingIds.map(String)
+      : items.map((item) => String(item.id));
+    return { items, listingIds };
+  },
 
-    // Fetch listing details for each wishlisted item
-    const listingsRes = await listingsApi.getListings();
-    const allListings = listingsRes.data || [];
+  async saveToWishlist(userId, listingId) {
+    if (!userId) throw new Error('Authentication required.');
+    const strId = String(listingId);
+    if (IS_DEMO_MODE) {
+      await delay(100);
+      const current = loadDemoWishlist(userId);
+      if (!current.includes(strId)) {
+        saveDemoWishlist(userId, [...current, strId]);
+      }
+      return { saved: true, listingId: strId, message: 'Added to saved items.' };
+    }
 
-    const items = userWishlist
-      .map((w) => allListings.find((l) => Number(l.id) === Number(w.listing_id)))
-      .filter(Boolean);
-
+    const res = await apiRequest(`/api/wishlist/${encodeURIComponent(strId)}`, {
+      method: 'PUT'
+    });
     return {
-      data: items,
-      listingIds: userWishlist.map((w) => Number(w.listing_id))
+      saved: true,
+      listingId: strId,
+      listing: res.listing ? normalizeBackendListing(res.listing) : null,
+      message: 'Added to saved items.'
     };
   },
 
-  /**
-   * Add a listing to user's wishlist
-   */
-  async addToWishlist(userId, listingId) {
-    await delay(200);
-    if (!userId) {
-      throw new Error('Please log in with your Chitkara account to save items.');
-    }
-
-    const wishlistTable = getTable('wishlist') || [];
-    const exists = wishlistTable.some(
-      (w) => w.user_id === userId && Number(w.listing_id) === Number(listingId)
-    );
-
-    if (!exists) {
-      wishlistTable.push({
-        user_id: userId,
-        listing_id: Number(listingId),
-        created_at: new Date().toISOString()
-      });
-      setTable('wishlist', wishlistTable);
-    }
-
-    return { success: true, message: 'Added to wishlist!' };
-  },
-
-  /**
-   * Remove a listing from user's wishlist
-   */
   async removeFromWishlist(userId, listingId) {
-    await delay(200);
-    if (!userId) {
-      throw new Error('Authentication required.');
+    if (!userId) throw new Error('Authentication required.');
+    const strId = String(listingId);
+    if (IS_DEMO_MODE) {
+      await delay(100);
+      const updated = loadDemoWishlist(userId).filter((id) => String(id) !== strId);
+      saveDemoWishlist(userId, updated);
+      return { saved: false, listingId: strId, message: 'Removed from saved items.' };
     }
 
-    let wishlistTable = getTable('wishlist') || [];
-    wishlistTable = wishlistTable.filter(
-      (w) => !(w.user_id === userId && Number(w.listing_id) === Number(listingId))
-    );
-    setTable('wishlist', wishlistTable);
-
-    return { success: true, message: 'Removed from wishlist.' };
+    await apiRequest(`/api/wishlist/${encodeURIComponent(strId)}`, {
+      method: 'DELETE'
+    });
+    return { saved: false, listingId: strId, message: 'Removed from saved items.' };
   },
 
-  /**
-   * Toggle item in user's wishlist
-   */
-  async toggleWishlist(userId, listingId) {
-    const wishlistTable = getTable('wishlist') || [];
-    const isSaved = wishlistTable.some(
-      (w) => w.user_id === userId && Number(w.listing_id) === Number(listingId)
-    );
-
-    if (isSaved) {
-      return wishlistApi.removeFromWishlist(userId, listingId);
-    } else {
-      return wishlistApi.addToWishlist(userId, listingId);
+  async toggleWishlist(userId, listingId, currentlySaved = null) {
+    if (!userId) throw new Error('Authentication required.');
+    const strId = String(listingId);
+    if (IS_DEMO_MODE) {
+      const current = loadDemoWishlist(userId);
+      const exists = currentlySaved !== null ? currentlySaved : current.includes(strId);
+      return exists ? wishlistApi.removeFromWishlist(userId, strId) : wishlistApi.saveToWishlist(userId, strId);
     }
+
+    if (currentlySaved === true) {
+      return wishlistApi.removeFromWishlist(userId, strId);
+    }
+    return wishlistApi.saveToWishlist(userId, strId);
   }
 };
 

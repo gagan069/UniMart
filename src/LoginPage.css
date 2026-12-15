@@ -15,11 +15,14 @@
   --unimart-text-muted: #5e6573;
 }
 
-*, *::before, *::after {
+*,
+*::before,
+*::after {
   box-sizing: border-box;
 }
 
-html, body {
+html,
+body {
   margin: 0;
   padding: 0;
   width: 100%;
@@ -27,7 +30,6 @@ html, body {
   font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
   background-color: #ffffff;
   color: var(--unimart-text-dark);
-  overflow-x: hidden;
 }
 
 /* Material Symbols */
@@ -348,8 +350,8 @@ html, body {
   border-radius: 28px;
   overflow: hidden;
   border: 1px solid rgba(112, 24, 44, 0.08);
-  box-shadow: 0 16px 44px rgba(112, 24, 44, 0.08);
-  background-color: #f7f4ed;
+  box-shadow: 0 14px 36px rgba(15, 23, 42, 0.06);
+  background-color: #f9f7f2;
   position: relative;
   margin-bottom: 1.75rem;
   display: flex;
@@ -377,7 +379,7 @@ html, body {
 .unimart-welcome-artwork-frame img {
   width: 100%;
   height: 100%;
-  object-fit: contain;
+  object-fit: cover;
   object-position: center center;
   display: block;
 }
@@ -459,7 +461,7 @@ html, body {
   background: #ffffff;
   border-radius: 26px;
   border: 1px solid var(--unimart-maroon-border);
-  box-shadow: 
+  box-shadow:
     0 24px 60px rgba(112, 24, 44, 0.16),
     0 4px 12px rgba(0, 0, 0, 0.04);
   padding: 2.25rem 2rem 2rem;
@@ -572,7 +574,7 @@ html, body {
   box-shadow: 0 0 0 4px var(--unimart-maroon-ring);
 }
 
-.unimart-form-field:focus ~ .unimart-input-icon {
+.unimart-form-field:focus~.unimart-input-icon {
   color: var(--unimart-maroon);
 }
 
@@ -654,7 +656,7 @@ html, body {
   --unimart-maroon-light: #fb7185;
   --unimart-maroon-subtle: rgba(225, 29, 72, 0.15);
   --unimart-maroon-border: rgba(225, 29, 72, 0.35);
-  --unimart-maroon-glow: rgba(225, 29, 72, 0.32);
+  --unimart-maroon-glow: rgba(225, 29, 72, 0.18);
   --unimart-maroon-ring: rgba(225, 29, 72, 0.25);
   --unimart-text-dark: #f8fafc;
   --unimart-text-muted: #94a3b8;
@@ -742,20 +744,20 @@ html, body {
 }
 
 [data-theme="dark"] .unimart-btn-continue {
-  background: linear-gradient(135deg, #e11d48 0%, #be123c 100%);
+  background: linear-gradient(135deg, #d81b45 0%, #9f1239 100%);
   color: #ffffff;
-  box-shadow: 0 4px 18px rgba(225, 29, 72, 0.35);
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.45), 0 2px 8px rgba(225, 29, 72, 0.22);
 }
 
 [data-theme="dark"] .unimart-btn-continue:hover {
-  background: linear-gradient(135deg, #f43f5e 0%, #e11d48 100%);
-  box-shadow: 0 8px 24px rgba(225, 29, 72, 0.45);
+  background: linear-gradient(135deg, #e11d48 0%, #be123c 100%);
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.5), 0 3px 10px rgba(225, 29, 72, 0.28);
 }
 
 /* Page 2 (Campus Gateway) Dark Styles */
 [data-theme="dark"] .unimart-brand-title-serif {
   color: #fb7185;
-  text-shadow: 0 2px 14px rgba(225, 29, 72, 0.25);
+  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.35);
 }
 
 [data-theme="dark"] .unimart-login-pill-btn {
@@ -769,18 +771,18 @@ html, body {
   background: rgba(225, 29, 72, 0.18);
   border-color: #fb7185;
   color: #ffffff;
-  box-shadow: 0 6px 18px rgba(225, 29, 72, 0.28);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4);
 }
 
 [data-theme="dark"] .unimart-register-pill-btn {
-  background: linear-gradient(135deg, #e11d48 0%, #be123c 100%);
+  background: linear-gradient(135deg, #d81b45 0%, #9f1239 100%);
   color: #ffffff;
-  box-shadow: 0 4px 16px rgba(225, 29, 72, 0.35);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.42);
 }
 
 [data-theme="dark"] .unimart-register-pill-btn:hover {
-  background: linear-gradient(135deg, #f43f5e 0%, #e11d48 100%);
-  box-shadow: 0 8px 22px rgba(225, 29, 72, 0.45);
+  background: linear-gradient(135deg, #e11d48 0%, #be123c 100%);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.5);
 }
 
 [data-theme="dark"] .unimart-skip-btn {
@@ -798,7 +800,7 @@ html, body {
 
 [data-theme="dark"] .unimart-page-dot.active {
   background-color: #e11d48;
-  box-shadow: 0 0 10px rgba(225, 29, 72, 0.5);
+  box-shadow: none;
 }
 
 [data-theme="dark"] .unimart-tiny-arrow {
@@ -880,7 +882,7 @@ html, body {
   color: #ffffff;
 }
 
-[data-theme="dark"] .unimart-form-field:focus ~ .unimart-input-icon {
+[data-theme="dark"] .unimart-form-field:focus~.unimart-input-icon {
   color: #fb7185;
 }
 
@@ -945,12 +947,22 @@ html, body {
   color: #94a3b8;
 }
 
-[data-theme="dark"] .unimart-page-footer a {
-  color: #94a3b8;
+[data-theme="dark"] .unimart-page-footer a,
+[data-theme="dark"] .unimart-page-footer .btn-link,
+[data-theme="dark"] .unimart-page-footer .text-muted {
+  color: #94a3b8 !important;
 }
 
-[data-theme="dark"] .unimart-page-footer a:hover {
-  color: #fb7185;
+[data-theme="dark"] .unimart-page-footer a:hover,
+[data-theme="dark"] .unimart-page-footer .btn-link:hover {
+  color: #fb7185 !important;
+}
+
+.unimart-login-pill-btn:active,
+.unimart-register-pill-btn:active,
+.unimart-btn-continue:active,
+.unimart-signin-pill:active {
+  transform: translateY(0) scale(0.98);
 }
 
 /* Dark Theme Artwork Enhancements */
@@ -985,6 +997,7 @@ html, body {
   text-decoration: none;
   transition: color 0.18s ease, opacity 0.18s ease;
 }
+
 .unimart-forgot-link:hover {
   color: var(--unimart-maroon-dark);
   text-decoration: underline;
@@ -1018,7 +1031,7 @@ html, body {
   position: relative;
 }
 
-.unimart-forgot-steps .unimart-forgot-step-dot + .unimart-forgot-step-dot::before {
+.unimart-forgot-steps .unimart-forgot-step-dot+.unimart-forgot-step-dot::before {
   content: '';
   position: absolute;
   right: 100%;
@@ -1043,8 +1056,8 @@ html, body {
   color: #fff;
 }
 
-.unimart-forgot-steps .unimart-forgot-step-dot.done + .unimart-forgot-step-dot::before,
-.unimart-forgot-steps .unimart-forgot-step-dot.active + .unimart-forgot-step-dot::before {
+.unimart-forgot-steps .unimart-forgot-step-dot.done+.unimart-forgot-step-dot::before,
+.unimart-forgot-steps .unimart-forgot-step-dot.active+.unimart-forgot-step-dot::before {
   background: var(--unimart-maroon);
 }
 
@@ -1061,11 +1074,13 @@ html, body {
   justify-content: center;
   transition: background 0.25s, border-color 0.25s, color 0.25s;
 }
+
 .unimart-forgot-icon-circle.otp {
   background: #eff8ff;
   border-color: #bfdbfe;
   color: #2563eb;
 }
+
 .unimart-forgot-icon-circle.reset {
   background: #f0fdf4;
   border-color: #bbf7d0;
@@ -1083,16 +1098,19 @@ html, body {
   margin-bottom: 0.9rem;
   line-height: 1.45;
 }
+
 .unimart-forgot-alert.error {
   background: #fff1f2;
   border: 1px solid #fecdd3;
   color: #be123c;
 }
+
 .unimart-forgot-alert.success {
   background: #f0fdf4;
   border: 1px solid #bbf7d0;
   color: #15803d;
 }
+
 .unimart-forgot-alert.demo {
   background: #fffbeb;
   border: 1px solid #fde68a;
@@ -1132,11 +1150,13 @@ html, body {
   transition: border-color 0.2s, box-shadow 0.2s, background 0.2s;
   caret-color: var(--unimart-maroon);
 }
+
 .unimart-otp-box:focus {
   border-color: var(--unimart-maroon);
   background: #fff;
   box-shadow: 0 0 0 3px rgba(112, 24, 44, 0.12);
 }
+
 .unimart-otp-box.filled {
   border-color: var(--unimart-maroon);
   background: var(--unimart-maroon-subtle);
@@ -1160,6 +1180,7 @@ html, body {
   font-family: inherit;
   transition: color 0.18s;
 }
+
 .unimart-forgot-back-btn:hover {
   color: var(--unimart-maroon);
 }
@@ -1168,73 +1189,226 @@ html, body {
 [data-theme="dark"] .unimart-forgot-link {
   color: #f87198;
 }
+
 [data-theme="dark"] .unimart-forgot-link:hover {
   color: #fda4af;
 }
+
 [data-theme="dark"] .unimart-forgot-steps .unimart-forgot-step-dot {
   background: #1e2130;
   border-color: #2d3148;
   color: #6b7280;
 }
-[data-theme="dark"] .unimart-forgot-steps .unimart-forgot-step-dot + .unimart-forgot-step-dot::before {
+
+[data-theme="dark"] .unimart-forgot-steps .unimart-forgot-step-dot+.unimart-forgot-step-dot::before {
   background: #2d3148;
 }
+
 [data-theme="dark"] .unimart-forgot-steps .unimart-forgot-step-dot.active {
   background: #8e233b;
   border-color: #8e233b;
 }
+
 [data-theme="dark"] .unimart-forgot-icon-circle {
   background: #1e1520;
   border-color: #4a1228;
   color: #f87198;
 }
+
 [data-theme="dark"] .unimart-forgot-icon-circle.otp {
   background: #172040;
   border-color: #1e3a8a;
   color: #60a5fa;
 }
+
 [data-theme="dark"] .unimart-forgot-icon-circle.reset {
   background: #052e16;
   border-color: #14532d;
   color: #4ade80;
 }
+
 [data-theme="dark"] .unimart-forgot-alert.error {
   background: #2d0a14;
   border-color: #7f1d1d;
   color: #fca5a5;
 }
+
 [data-theme="dark"] .unimart-forgot-alert.success {
   background: #052e16;
   border-color: #14532d;
   color: #86efac;
 }
+
 [data-theme="dark"] .unimart-forgot-alert.demo {
   background: #271e09;
   border-color: #78350f;
   color: #fcd34d;
 }
+
 [data-theme="dark"] .unimart-otp-demo-code {
   color: #f87198;
   background: #2d0a14;
 }
+
 [data-theme="dark"] .unimart-otp-box {
   background: #1a1d28;
   border-color: #2d3148;
   color: #e5e7eb;
 }
+
 [data-theme="dark"] .unimart-otp-box:focus {
   border-color: #8e233b;
   background: #1e1520;
   box-shadow: 0 0 0 3px rgba(142, 35, 59, 0.2);
 }
+
 [data-theme="dark"] .unimart-otp-box.filled {
   border-color: #8e233b;
   background: #1e1520;
   color: #f87198;
 }
+
 [data-theme="dark"] .unimart-forgot-back-btn {
   color: #9ca3af;
 }
+
 [data-theme="dark"] .unimart-forgot-back-btn:hover {
   color: #f87198;
+}
+
+/* ==========================================================================
+   RESPONSIVE AUTHENTICATION & LANDING STYLES (320px -> 1440px+)
+   ========================================================================== */
+
+.unimart-app-shell {
+  min-height: 100vh;
+  min-height: 100dvh;
+}
+
+.unimart-popup-overlay {
+  height: 100vh;
+  height: 100dvh;
+  overflow-y: auto;
+}
+
+.unimart-popup-box {
+  max-height: 92dvh;
+  overflow-y: auto;
+}
+
+@media (max-width: 1023px) {
+  .unimart-navbar {
+    padding: 0.9rem 1.5rem;
+  }
+
+  .unimart-page-footer {
+    padding: 1rem 1.5rem;
+  }
+
+  /* Hide screen-edge floating arrows on tablet/mobile; dots toolbar has arrows */
+  .unimart-nav-arrow {
+    display: none !important;
+  }
+}
+
+@media (max-width: 767px) {
+  .unimart-navbar {
+    padding: 0.75rem 1rem;
+  }
+
+  .unimart-main-stage {
+    padding: 1rem 1rem 1.5rem;
+  }
+
+  .unimart-gateway-artwork-frame {
+    height: 220px;
+    min-height: 190px;
+    border-radius: 20px;
+    margin-bottom: 1.25rem;
+  }
+
+  .unimart-brand-title-serif {
+    font-size: 2.1rem;
+  }
+
+  .unimart-page-footer {
+    padding: 1rem;
+    flex-direction: column;
+    text-align: center;
+    gap: 0.65rem;
+  }
+}
+
+@media (max-width: 599px) {
+  .unimart-popup-overlay {
+    padding: 0.75rem;
+    align-items: center;
+  }
+
+  .unimart-popup-box {
+    padding: 1.5rem 1.15rem 1.35rem;
+    border-radius: 20px;
+    max-height: 94dvh;
+  }
+
+  .unimart-close-btn {
+    top: 0.85rem;
+    right: 0.85rem;
+    width: 38px;
+    height: 38px;
+  }
+
+  .unimart-actions-row {
+    gap: 0.75rem;
+  }
+
+  .unimart-login-pill-btn,
+  .unimart-register-pill-btn {
+    height: 46px;
+    font-size: 0.9rem;
+  }
+
+  .unimart-otp-boxes {
+    gap: 0.35rem;
+  }
+
+  .unimart-otp-box {
+    flex: 1;
+    width: auto;
+    min-width: 34px;
+    max-width: 44px;
+    height: 46px;
+    font-size: 1.2rem;
+  }
+}
+
+@media (max-width: 359px) {
+  .unimart-brand-link {
+    font-size: 1.15rem;
+  }
+
+  .unimart-signin-pill {
+    padding: 0.4rem 0.9rem;
+    font-size: 0.82rem;
+  }
+
+  .unimart-welcome-artwork-frame,
+  .unimart-gateway-artwork-frame {
+    height: 185px;
+    min-height: 165px;
+  }
+
+  .unimart-welcome-title {
+    font-size: 1.55rem;
+  }
+
+  .unimart-actions-row {
+    flex-direction: column;
+  }
+
+  .unimart-login-pill-btn,
+  .unimart-register-pill-btn {
+    width: 100%;
+    flex: none;
+  }
 }
