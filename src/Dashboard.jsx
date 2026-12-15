@@ -3,9 +3,10 @@ import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { useSelector, useDispatch } from 'react-redux';
 import { useTheme } from './context/themeContextState.js';
 import { useAuth } from './context/authContextState.js';
-import { useChat } from './context/chatContextState.js';
+import { useChatSummary } from './context/chatContextState.js';
 import { useCart } from './context/cartContextState.js';
 import { canManageListing } from './lib/permissions.js';
+import { useBlockingLoadingEffect } from './lib/loadingTracker.js';
 import { IS_DEMO_MODE } from './lib/demoMode.js';
 import { categories } from './lib/categories.js';
 import { listingsApi } from './api/listingsApi.js';
@@ -71,12 +72,12 @@ const CATEGORY_DEFS = [
 
 export default function Dashboard({ onGoToLogin }) {
   const { theme, toggleTheme } = useTheme();
-  const { user, logout } = useAuth() || {};
+  const { user, logout, isStudentModeActive = false } = useAuth() || {};
   const dispatch = useDispatch();
   const location = useLocation();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
-  const { openChatWithItem, closeChat, isOpen: isChatOpen, isMinimized: isChatMinimized } = useChat();
+  const { openChatWithItem, closeChat, isOpen: isChatOpen, isMinimized: isChatMinimized } = useChatSummary();
   const {
     adminAlert,
     setAdminAlert,
@@ -245,7 +246,7 @@ export default function Dashboard({ onGoToLogin }) {
   });
 
   // Listings & wishlist from Redux store using centralized memoized selectors
-  const visibleListings = useSelector(selectVisibleListings(user));
+  const visibleListings = useSelector(selectVisibleListings(user, { studentMode: isStudentModeActive }));
   const myListingsRedux = useSelector(selectMyListings(user?.id));
   const rawListings = useSelector(selectAllListings);
   const reduxListingsStatus = useSelector(selectListingsStatus);
@@ -329,9 +330,9 @@ export default function Dashboard({ onGoToLogin }) {
   // Fetch Demo Mode listings cleanly per user role
   useEffect(() => {
     if (!IS_DEMO_MODE) return undefined;
-    dispatch(fetchListings({ currentUser: user }));
+    dispatch(fetchListings({ currentUser: user, studentMode: isStudentModeActive }));
     return undefined;
-  }, [dispatch, user]);
+  }, [dispatch, user, isStudentModeActive]);
 
   // Fetch Backend Mode public catalog cleanly (does not duplicate on user session hydration)
   useEffect(() => {
@@ -616,6 +617,7 @@ export default function Dashboard({ onGoToLogin }) {
     [catalogTab, user, myListings, visibleListings, backendPublicState.items]
   );
   const myListingsCount = myListings.length;
+  useBlockingLoadingEffect(listingsStatus === 'loading' && activeScopedProducts.length === 0, 'dashboard');
 
   const { pendingCount, categoryCounts } = useMemo(() => {
     let pending = 0;
@@ -1130,7 +1132,6 @@ export default function Dashboard({ onGoToLogin }) {
             handlePhotoFiles={listingForm.handlePhotoFiles}
             isDragging={listingForm.isDragging}
             setIsDragging={listingForm.setIsDragging}
-            handleAddSamplePhoto={listingForm.handleAddSamplePhoto}
             handleMovePhoto={listingForm.handleMovePhoto}
             handleRemovePhoto={listingForm.handleRemovePhoto}
             handlePublishListing={listingForm.handlePublishListing}

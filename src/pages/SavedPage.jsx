@@ -3,12 +3,13 @@ import { Link, useNavigate } from 'react-router-dom';
 import { useDispatch, useSelector } from 'react-redux';
 import { useTheme } from '../context/themeContextState.js';
 import { useAuth } from '../context/authContextState.js';
-import { useChat } from '../context/chatContextState.js';
+import { useChatSummary } from '../context/chatContextState.js';
 import { useCart } from '../context/cartContextState.js';
 import { categories } from '../lib/categories.js';
 import { isUserListingOwner } from '../lib/constants.js';
 import { canManageListing } from '../lib/permissions.js';
 import { canViewListingDetails } from '../lib/listingUtils.js';
+import { useBlockingLoadingEffect } from '../lib/loadingTracker.js';
 import { IS_DEMO_MODE } from '../lib/demoMode.js';
 import {
   fetchListings,
@@ -42,8 +43,8 @@ export default function SavedPage() {
   const navigate = useNavigate();
   const dispatch = useDispatch();
   const { theme, toggleTheme } = useTheme();
-  const { user, logout } = useAuth() || {};
-  const { openChatWithItem, closeChat, isOpen: isChatOpen, isMinimized: isChatMinimized } = useChat();
+  const { user, logout, isStudentModeActive = false } = useAuth() || {};
+  const { openChatWithItem, closeChat, isOpen: isChatOpen, isMinimized: isChatMinimized } = useChatSummary();
   const {
     adminAlert,
     setAdminAlert,
@@ -61,7 +62,7 @@ export default function SavedPage() {
   }
 
   const allListings = useSelector(selectAllListings);
-  const visibleListings = useSelector(selectVisibleListings(user));
+  const visibleListings = useSelector(selectVisibleListings(user, { studentMode: isStudentModeActive }));
   const listingsStatus = useSelector(selectListingsStatus);
   const savedIds = useSelector(selectWishlistItems);
   const wishlistEntries = useSelector(selectWishlistEntries);
@@ -88,11 +89,11 @@ export default function SavedPage() {
 
   useEffect(() => {
     if (IS_DEMO_MODE && listingsStatus === 'idle') {
-      dispatch(fetchListings({ currentUser: user }));
+      dispatch(fetchListings({ currentUser: user, studentMode: isStudentModeActive }));
     } else if (!IS_DEMO_MODE && user?.id) {
       dispatch(fetchWishlist(user.id));
     }
-  }, [dispatch, listingsStatus, user]);
+  }, [dispatch, listingsStatus, user, isStudentModeActive]);
 
   // Separate accessible saved listings from unavailable/restricted IDs without leaking restricted data
   const { displaySavedItems, unavailableSavedIds } = useMemo(() => {
@@ -250,6 +251,7 @@ export default function SavedPage() {
   const isLoading =
     (wishlistStatus === 'loading' || (IS_DEMO_MODE && listingsStatus === 'loading')) &&
     displaySavedItems.length === 0;
+  useBlockingLoadingEffect(isLoading, 'saved');
 
   return (
     <div className="unimart-dashboard-wrap">
@@ -419,7 +421,6 @@ export default function SavedPage() {
             handlePhotoFiles={listingForm.handlePhotoFiles}
             isDragging={listingForm.isDragging}
             setIsDragging={listingForm.setIsDragging}
-            handleAddSamplePhoto={listingForm.handleAddSamplePhoto}
             handleMovePhoto={listingForm.handleMovePhoto}
             handleRemovePhoto={listingForm.handleRemovePhoto}
             handlePublishListing={listingForm.handlePublishListing}

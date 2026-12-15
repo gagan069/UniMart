@@ -54,17 +54,18 @@ const visibleListingsSelectorCache = new Map();
  *     1. All their own listings (with pending/rejected/sold status).
  *     2. Approved & reserved listings from other students.
  */
-export const selectVisibleListings = (user) => {
+export const selectVisibleListings = (user, { studentMode = false } = {}) => {
   const userId = user?.id || null;
   const userRole = user?.role || null;
-  const cacheKey = `${userId || 'guest'}:${userRole || 'none'}`;
+  const effectiveRole = userRole === 'admin' && studentMode ? 'student' : userRole;
+  const cacheKey = `${userId || 'guest'}:${effectiveRole || 'none'}`;
 
   if (!visibleListingsSelectorCache.has(cacheKey)) {
     if (visibleListingsSelectorCache.size >= 16) visibleListingsSelectorCache.clear();
     visibleListingsSelectorCache.set(
       cacheKey,
       createSelector([selectAllListings], (items) => {
-        if (userRole === 'admin') {
+        if (effectiveRole === 'admin') {
           return [...items];
         }
         if (!userId) {

@@ -1,10 +1,6 @@
 import React from 'react';
 import ListingImage from '../ListingImage.jsx';
 import { formatListingPrice } from '../../lib/constants.js';
-import imgCalcBook from '../../assets/products/calculus.jpg';
-import imgMatchaMug from '../../assets/products/matcha_mug.jpg';
-import imgGraphCalc from '../../assets/products/graphing_calc.jpg';
-import imgRoomSpray from '../../assets/products/room_spray.jpg';
 
 export default function Step2Photos({
   formData,
@@ -16,7 +12,6 @@ export default function Step2Photos({
   handlePhotoFiles,
   isDragging,
   setIsDragging,
-  handleAddSamplePhoto,
   handleMovePhoto,
   handleRemovePhoto,
   handlePublishListing,
@@ -48,6 +43,7 @@ export default function Step2Photos({
           <button
             type="button"
             className="btn btn-sm btn-link text-decoration-none fw-semibold p-0 text-muted flex-shrink-0"
+            disabled={isSubmitting}
             onClick={() => setCurrentStep(1)}
             title="Edit item details"
           >
@@ -110,51 +106,6 @@ export default function Step2Photos({
           )}
         </div>
 
-        {/* Quick Campus Demo Photos */}
-        <div className="mb-4">
-          <div className="text-muted small mb-2" style={{ fontSize: '0.78rem' }}>
-            Don't have photos ready? Pick a campus sample photo:
-          </div>
-          <div className="d-flex flex-wrap gap-2">
-            <button
-              type="button"
-              className="unimart-sample-photo-pill"
-              onClick={() => handleAddSamplePhoto(imgCalcBook)}
-              title="Add Calculus Textbook photo"
-              disabled={formData.photos.length >= 4}
-            >
-              <span>📚 Textbook</span>
-            </button>
-            <button
-              type="button"
-              className="unimart-sample-photo-pill"
-              onClick={() => handleAddSamplePhoto(imgMatchaMug)}
-              title="Add Ceramic Mug photo"
-              disabled={formData.photos.length >= 4}
-            >
-              <span>☕ Ceramic Craft</span>
-            </button>
-            <button
-              type="button"
-              className="unimart-sample-photo-pill"
-              onClick={() => handleAddSamplePhoto(imgGraphCalc)}
-              title="Add Calculator photo"
-              disabled={formData.photos.length >= 4}
-            >
-              <span>🔬 Tech Calculator</span>
-            </button>
-            <button
-              type="button"
-              className="unimart-sample-photo-pill"
-              onClick={() => handleAddSamplePhoto(imgRoomSpray)}
-              title="Add Botanical Room Spray photo"
-              disabled={formData.photos.length >= 4}
-            >
-              <span>🌿 Botanical Spray</span>
-            </button>
-          </div>
-        </div>
-
         {/* Photo Previews */}
         {formData.photos.length > 0 && (
           <div className="mb-4">
@@ -179,6 +130,7 @@ export default function Step2Photos({
                       <button
                         type="button"
                         className="unimart-photo-move-btn"
+                        disabled={isSubmitting}
                         onClick={(e) => {
                           e.stopPropagation();
                           handleMovePhoto(idx, -1);
@@ -193,6 +145,7 @@ export default function Step2Photos({
                       <button
                         type="button"
                         className="unimart-photo-move-btn"
+                        disabled={isSubmitting}
                         onClick={(e) => {
                           e.stopPropagation();
                           handleMovePhoto(idx, 1);
@@ -208,6 +161,7 @@ export default function Step2Photos({
                   <button
                     type="button"
                     className="unimart-photo-remove-btn"
+                    disabled={isSubmitting}
                     onClick={(e) => {
                       e.stopPropagation();
                       handleRemovePhoto(idx);

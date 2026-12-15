@@ -1,17 +1,18 @@
 import { sanitizeInternalPath } from './pendingAuthIntent.js';
-import { IS_DEMO_MODE } from './demoMode.js';
+import { IS_DEMO_MODE, IS_CLOUD_MODE } from './demoMode.js';
 
 const CART_PREFIX = 'unimart_cart_v1_';
 const NOTIF_PREFIX = 'unimart_notifs_v1_';
+const WORKSPACE_MODE_PREFIX = 'unimart_workspace_mode_v1_';
 export const MAX_NOTIFICATIONS = 30;
 
 /**
  * Stable non-empty account identifier string for storage scoping.
- * Scopes separately between Demo Mode accounts and Backend Mode MySQL user IDs.
+ * Scopes separately across Demo Mode, Cloud Mode (Firebase UIDs), and Java/MySQL Backend Mode.
  */
 export function getAccountKey(user) {
   if (!user || user.id === undefined || user.id === null || user.id === '') return null;
-  const prefix = IS_DEMO_MODE ? 'demo_' : 'backend_';
+  const prefix = IS_DEMO_MODE ? 'demo_' : IS_CLOUD_MODE ? 'cloud_' : 'backend_';
   const raw = String(user.id).replace(/[^a-zA-Z0-9_-]/g, '_');
   return raw ? `${prefix}${raw}` : null;
 }
@@ -150,4 +151,31 @@ export function formatNotificationTime(isoString) {
   const diffHr = Math.floor(diffMin / 60);
   if (diffHr < 24) return `${diffHr}h ago`;
   return new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short' }).format(date);
+}
+
+/**
+ * Account-scoped UI workspace mode preference ('student' | 'admin') for dual-mode admins.
+ * Strictly a client presentation preference — never an authorization credential.
+ */
+export function readWorkspaceMode(user) {
+  const acct = getAccountKey(user);
+  if (!acct) return null;
+  try {
+    const val = localStorage.getItem(`${WORKSPACE_MODE_PREFIX}${acct}`);
+    return val === 'student' || val === 'admin' ? val : null;
+  } catch {
+    return null;
+  }
+}
+
+export function writeWorkspaceMode(user, mode) {
+  const acct = getAccountKey(user);
+  if (!acct) return false;
+  if (mode !== 'student' && mode !== 'admin') return false;
+  try {
+    localStorage.setItem(`${WORKSPACE_MODE_PREFIX}${acct}`, mode);
+    return true;
+  } catch {
+    return false;
+  }
 }

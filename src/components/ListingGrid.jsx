@@ -89,7 +89,8 @@ const ListingGrid = memo(function ListingGrid({
               <h3 className="unimart-section-title mb-0">
                 <span>Marketplace Catalog</span>
                 <span className="badge rounded-pill bg-light text-muted border fs-6 fw-semibold" aria-live="polite">
-                  {totalDisplayCount} {totalDisplayCount === 1 ? 'Item' : 'Items'} Available
+                  {totalDisplayCount}
+                  {serverPagination?.truncated ? '+ Matching' : ''} {totalDisplayCount === 1 && !serverPagination?.truncated ? 'Item' : 'Items'} Available
                 </span>
               </h3>
             </div>
@@ -165,6 +166,30 @@ const ListingGrid = memo(function ListingGrid({
           categories={categories}
           onResetAll={onResetAllFilters}
         />
+
+        {serverPagination?.truncated && (
+          <div
+            className="alert alert-warning d-flex align-items-center justify-content-between gap-2 py-2 px-3 mt-2 mb-0 rounded-3 small"
+            role="status"
+            data-testid="search-truncation-notice"
+          >
+            <div className="d-flex align-items-center gap-2">
+              <span className="material-symbols-outlined" style={{ fontSize: '18px' }}>info</span>
+              <span>
+                Showing matches from the first {serverPagination.candidateCap || 500} catalog items. Add a category, price range, or more specific keyword to narrow your search.
+              </span>
+            </div>
+            {hasAnyActiveQueryOrFilter && (
+              <button
+                type="button"
+                className="btn btn-sm btn-outline-dark rounded-pill px-2 py-0 fw-semibold flex-shrink-0"
+                onClick={onResetAllFilters}
+              >
+                Reset
+              </button>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Product Cards Grid, Loading Skeleton, Error, or Empty State */}

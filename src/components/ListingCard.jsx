@@ -1,7 +1,7 @@
 import React, { memo } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useSelector } from 'react-redux';
-import { canManageListing, isAdmin as checkIsAdmin } from '../lib/permissions.js';
+import { isListingOwner } from '../lib/permissions.js';
 import { categories } from '../lib/categories.js';
 import { CATEGORY_THEME_MAP, resolveCategoryId, getDisplaySellerName, isUserListingOwner, formatListingPrice, hasValidListingPrice } from '../lib/constants.js';
 import { selectIsWishlisted, selectWishlistPendingIds } from '../store/selectors.js';
@@ -41,7 +41,7 @@ const ListingCard = memo(function ListingCard({
     categories.find((c) => c.id === itemCatId)?.subcategories?.find((s) => s.id === item.subcategory_id)?.name
   );
 
-  const detailUrl = `/listing/${item.id}`;
+  const detailUrl = `/listing/${encodeURIComponent(item.id)}`;
   const currentBrowseRoute = `${location.pathname}${location.search}`;
   const isWishlisted = useSelector(selectIsWishlisted(item.id));
   const pendingToggleIds = useSelector(selectWishlistPendingIds);
@@ -259,7 +259,7 @@ const ListingCard = memo(function ListingCard({
               </div>
 
               {/* Only inside "My Listings" tab, show Mark as Sold, Edit, and Delete */}
-              {catalogTab === 'my' && canManageListing(user, item) && !checkIsAdmin(user) ? (
+              {catalogTab === 'my' && isListingOwner(user, item) ? (
                 <div className="d-flex align-items-center gap-1 unimart-my-card-actions">
                   {(item.status === 'approved' || item.status === 'sold') && (
                     <button
@@ -356,7 +356,7 @@ const ListingCard = memo(function ListingCard({
             </span>
           </div>
           <div className="unimart-expanded-actions">
-            {catalogTab === 'my' && canManageListing(user, item) && !checkIsAdmin(user) ? (
+            {catalogTab === 'my' && isListingOwner(user, item) ? (
               <>
                 {(item.status === 'approved' || item.status === 'sold') && (
                   <button

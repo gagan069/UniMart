@@ -1,8 +1,9 @@
 import React, { useState, useCallback, useMemo, useEffect, useRef } from 'react';
 import { useAuth } from './authContextState.js';
 import { getAccountKey } from '../lib/accountStorage.js';
-import { IS_DEMO_MODE } from '../lib/demoMode.js';
-import { ChatContext } from './chatContextState.js';
+import { IS_DEMO_MODE, IS_CLOUD_MODE } from '../lib/demoMode.js';
+import { hasFirebaseLoaded } from '../lib/firebaseState.js';
+import { ChatContext, ChatSummaryContext } from './chatContextState.js';
 import chatApi from '../api/chatApi.js';
 import { isAbortError } from '../api/httpClient.js';
 import {
@@ -19,6 +20,10 @@ import {
 } from '../api/chatMapper.js';
 
 import {
+  CLOUD_FALLBACK_ACTIVE_MS,
+  CLOUD_FALLBACK_INBOX_MS,
+  CLOUD_FALLBACK_MAX_BACKOFF_MS,
+  CLOUD_FALLBACK_MINIMIZED_MS,
   DEMO_STORAGE_PREFIX,
   INITIAL_HISTORY_LIMIT,
   MAX_CATCHUP_PAGES,
@@ -35,6 +40,31 @@ import {
   reconcileSendOutcomeInThread,
   saveStoredDrafts
 } from './chatHelpers.js';
+
+function mergeCloudSyncOpts(a, b) {
+  if (!a) return { ...b };
+  const minNullable = (x, y) => {
+    if (x === null || x === undefined) return y ?? null;
+    if (y === null || y === undefined) return x;
+    return Math.min(Number(x), Number(y));
+  };
+  return {
+    forceActiveSync: Boolean(a.forceActiveSync || b.forceActiveSync),
+    refreshInbox: Boolean(a.refreshInbox || b.refreshInbox),
+    refreshActiveAfterReactionRev: minNullable(
+      a.refreshActiveAfterReactionRev,
+      b.refreshActiveAfterReactionRev
+    ),
+    refreshActiveAfterMutationRev: minNullable(
+      a.refreshActiveAfterMutationRev,
+      b.refreshActiveAfterMutationRev
+    ),
+    refreshActiveReactionSinceMs: minNullable(
+      a.refreshActiveReactionSinceMs,
+      b.refreshActiveReactionSinceMs
+    )
+  };
+}
 
 export function ChatProvider({ children }) {
   const { user, authStatus, refreshSession } = useAuth() || {};
@@ -67,6 +97,13 @@ export function ChatProvider({ children }) {
   const [unreadSummary, setUnreadSummary] = useState({
     totalUnreadMessages: 0,
     unreadConversationsCount: 0
+  });
+  const [inboxScope, setInboxScopeState] = useState('active');
+  const [inboxSearchQuery, setInboxSearchQueryState] = useState('');
+  const [inboxCounts, setInboxCounts] = useState({
+    archivedCount: 0,
+    archivedUnreadCount: 0,
+    searchTruncated: false
   });
   const [chatStatus, setChatStatus] = useState({
     offline: typeof navigator !== 'undefined' ? navigator.onLine === false : false,
@@ -105,6 +142,7 @@ export function ChatProvider({ children }) {
   const inFlightOpenByListingRef = useRef(new Map());
   const pollAbortRef = useRef(null);
   const pollTimerRef = useRef(null);
+  const searchTimerRef = useRef(null);
   const pollCycleIdRef = useRef(0);
   const pollFailuresRef = useRef(0);
   const isPollingTickRunningRef = useRef(false);
@@ -117,6 +155,37 @@ export function ChatProvider({ children }) {
   const reactionEpochCounterRef = useRef(0);
   const lastAckedReadSeqRef = useRef(new Map());
   const isNearBottomRef = useRef(true);
+  const cloudSignalUnsubRef = useRef(null);
+  const cloudListenerConnectedRef = useRef(false);
+  const cloudTokenRefreshTimerRef = useRef(null);
+  const cloudFallbackTimerRef = useRef(null);
+  const cloudFallbackFailuresRef = useRef(0);
+  const cloudSignalWatermarksRef = useRef(new Map());
+  const cloudReactionFetchedWatermarkRef = useRef(new Map());
+  const cloudReactionRevWatermarkRef = useRef(new Map());
+  const cloudMutationRevWatermarkRef = useRef(new Map());
+  const cloudKnownSignalRevisionRef = useRef(-1);
+  const inboxScopeRef = useRef(inboxScope);
+  const inboxSearchQueryRef = useRef(inboxSearchQuery);
+  useEffect(() => {
+    inboxScopeRef.current = inboxScope;
+    inboxSearchQueryRef.current = inboxSearchQuery;
+  }, [inboxScope, inboxSearchQuery]);
+  const cloudSyncAbortRef = useRef(null);
+  const cloudSyncTimerRef = useRef(null);
+  const cloudSyncInFlightRef = useRef(false);
+  const cloudSyncPendingOptsRef = useRef(null);
+  const refreshSessionRef = useRef(refreshSession);
+  const syncCloudStateRef = useRef(null);
+  const scheduleCloudFallbackRef = useRef(null);
+  const cloudPermissionDenialsRef = useRef(0);
+  const cloudDeferredConnectTimerRef = useRef(null);
+  const cloudDeferredIdleIdRef = useRef(null);
+  const cloudConnectRealtimeRef = useRef(null);
+
+  useEffect(() => {
+    refreshSessionRef.current = refreshSession;
+  }, [refreshSession]);
 
   useEffect(() => {
     userRef.current = user;
@@ -197,6 +266,10 @@ export function ChatProvider({ children }) {
       clearTimeout(pollTimerRef.current);
       pollTimerRef.current = null;
     }
+    if (searchTimerRef.current) {
+      clearTimeout(searchTimerRef.current);
+      searchTimerRef.current = null;
+    }
     if (pollAbortRef.current) {
       pollAbortRef.current.abort();
       pollAbortRef.current = null;
@@ -212,6 +285,45 @@ export function ChatProvider({ children }) {
     pollFailuresRef.current = 0;
     activePollCounterRef.current = 0;
     isPollingTickRunningRef.current = false;
+
+    if (cloudSignalUnsubRef.current) {
+      cloudSignalUnsubRef.current();
+      cloudSignalUnsubRef.current = null;
+    }
+    cloudListenerConnectedRef.current = false;
+    if (cloudTokenRefreshTimerRef.current) {
+      clearTimeout(cloudTokenRefreshTimerRef.current);
+      cloudTokenRefreshTimerRef.current = null;
+    }
+    if (cloudFallbackTimerRef.current) {
+      clearTimeout(cloudFallbackTimerRef.current);
+      cloudFallbackTimerRef.current = null;
+    }
+    if (cloudSyncTimerRef.current) {
+      clearTimeout(cloudSyncTimerRef.current);
+      cloudSyncTimerRef.current = null;
+    }
+    cloudSyncPendingOptsRef.current = null;
+    cloudSyncInFlightRef.current = false;
+    if (cloudSyncAbortRef.current) {
+      cloudSyncAbortRef.current.abort();
+      cloudSyncAbortRef.current = null;
+    }
+    cloudFallbackFailuresRef.current = 0;
+    cloudPermissionDenialsRef.current = 0;
+    cloudSignalWatermarksRef.current.clear();
+    cloudReactionFetchedWatermarkRef.current.clear();
+    cloudReactionRevWatermarkRef.current.clear();
+    cloudMutationRevWatermarkRef.current.clear();
+    cloudKnownSignalRevisionRef.current = -1;
+    setInboxScopeState('active');
+    setInboxSearchQueryState('');
+    setInboxCounts({ archivedCount: 0, archivedUnreadCount: 0, searchTruncated: false });
+    if (IS_CLOUD_MODE && !acctKey && hasFirebaseLoaded()) {
+      import('../lib/firebaseClient.js')
+        .then((m) => m.signOutCloudClient())
+        .catch(() => {});
+    }
   }, [acctKey]);
 
   // Clear in-memory chat state on Demo database reset
@@ -332,11 +444,13 @@ export function ChatProvider({ children }) {
   );
 
   const loadInboxPage = useCallback(
-    async (page = 1, { append = false, silent = false, signal } = {}) => {
+    async (page = 1, { append = false, silent = false, signal, scope, q } = {}) => {
       if (IS_DEMO_MODE || !activeAcctKeyRef.current) return null;
       const epoch = accountEpochRef.current;
       const expectedKey = activeAcctKeyRef.current;
       const viewerId = userRef.current?.id;
+      const targetScope = scope ?? inboxScopeRef.current ?? 'active';
+      const targetQ = q !== undefined ? String(q).trim() : String(inboxSearchQueryRef.current || '').trim();
 
       if (!silent) {
         setInboxPagination((prev) => ({
@@ -348,7 +462,13 @@ export function ChatProvider({ children }) {
       }
 
       try {
-        const res = await chatApi.getConversations({ page, pageSize: 20, signal });
+        const res = await chatApi.getConversations({
+          page,
+          pageSize: 20,
+          scope: targetScope,
+          ...(targetQ ? { q: targetQ } : {}),
+          signal
+        });
         if (!isCurrentScope(epoch, expectedKey)) return null;
 
         const mappedItems = (Array.isArray(res?.items) ? res.items : [])
@@ -356,9 +476,18 @@ export function ChatProvider({ children }) {
           .filter(Boolean);
 
         setBackendConversations((prev) => {
+          if (!append && page === 1) {
+            return sortConversationsDeterministic(mappedItems);
+          }
           const byId = new Map(prev.map((c) => [c.id, c]));
           mappedItems.forEach((m) => byId.set(m.id, { ...byId.get(m.id), ...m }));
           return sortConversationsDeterministic(Array.from(byId.values()));
+        });
+
+        setInboxCounts({
+          archivedCount: Number(res?.archivedCount ?? 0),
+          archivedUnreadCount: Number(res?.archivedUnreadCount ?? 0),
+          searchTruncated: Boolean(res?.searchTruncated)
         });
 
         const pg = res?.pagination || {};
@@ -490,9 +619,60 @@ export function ChatProvider({ children }) {
 
         const otherLastReadSeq =
           Number(msgRes?.otherParticipantLastReadSeq ?? mappedConv?.otherParticipantLastReadSeq ?? 0);
-        const mappedMsgs = (Array.isArray(msgRes?.items) ? msgRes.items : [])
+        const rawItems = Array.isArray(msgRes?.items) ? msgRes.items : [];
+        const mappedMsgs = rawItems
           .map((m) => mapBackendMessage(m, viewerId, otherLastReadSeq))
           .filter(Boolean);
+
+        const rawMaxUpdatedAtMs = rawItems.reduce(
+          (max, m) => Math.max(max, Number(m?.updatedAtMs || 0)),
+          0
+        );
+        const histMaxSeq = mappedMsgs.reduce(
+          (max, m) => Math.max(max, Number(m.conversationSeq || 0)),
+          0
+        );
+        const latestReactionRev = Number(
+          msgRes?.latestReactionRev ?? mappedConv?.lastReactionRev ?? 0
+        );
+        const latestMutationRev = Number(
+          msgRes?.latestMutationRev ?? mappedConv?.lastMutationRev ?? latestReactionRev
+        );
+        if (latestReactionRev > 0) {
+          cloudReactionRevWatermarkRef.current.set(
+            cid,
+            Math.max(cloudReactionRevWatermarkRef.current.get(cid) || 0, latestReactionRev)
+          );
+        }
+        if (latestMutationRev > 0) {
+          cloudMutationRevWatermarkRef.current.set(
+            cid,
+            Math.max(cloudMutationRevWatermarkRef.current.get(cid) || 0, latestMutationRev)
+          );
+        }
+        if (rawMaxUpdatedAtMs > 0) {
+          cloudReactionFetchedWatermarkRef.current.set(
+            cid,
+            Math.max(cloudReactionFetchedWatermarkRef.current.get(cid) || 0, rawMaxUpdatedAtMs)
+          );
+        }
+        const curWm = cloudSignalWatermarksRef.current.get(cid) || {
+          lastMessageSeq: 0,
+          lastReactionAtMs: 0,
+          lastReactionRev: 0,
+          lastMutationRev: 0,
+          clearedThroughSeq: 0,
+          hiddenRev: 0,
+          archiveRev: 0,
+          lastReadAtMs: 0
+        };
+        cloudSignalWatermarksRef.current.set(cid, {
+          ...curWm,
+          lastMessageSeq: Math.max(curWm.lastMessageSeq || 0, histMaxSeq),
+          lastReactionAtMs: Math.max(curWm.lastReactionAtMs || 0, rawMaxUpdatedAtMs),
+          lastReactionRev: Math.max(curWm.lastReactionRev || 0, latestReactionRev),
+          lastMutationRev: Math.max(curWm.lastMutationRev || 0, latestMutationRev)
+        });
 
         setMessagesByConvId((prev) => {
           const curr = prev[cid] || createInitialThreadState();
@@ -635,7 +815,16 @@ export function ChatProvider({ children }) {
   );
 
   const pollActiveConversation = useCallback(
-    async (cid, { signal, includeReactionWindow = false } = {}) => {
+    async (
+      cid,
+      {
+        signal,
+        includeReactionWindow = false,
+        reactionSinceMs = null,
+        afterReactionRev = null,
+        afterMutationRev = null
+      } = {}
+    ) => {
       if (IS_DEMO_MODE || !cid || !activeAcctKeyRef.current) return;
       const epoch = accountEpochRef.current;
       const expectedKey = activeAcctKeyRef.current;
@@ -676,7 +865,8 @@ export function ChatProvider({ children }) {
           latestOtherReadSeq,
           Number(pageRes?.otherParticipantLastReadSeq ?? 0)
         );
-        const batch = (Array.isArray(pageRes?.items) ? pageRes.items : [])
+        const batchRaw = Array.isArray(pageRes?.items) ? pageRes.items : [];
+        const batch = batchRaw
           .map((m) => mapBackendMessage(m, viewerId, latestOtherReadSeq))
           .filter(Boolean);
 
@@ -690,10 +880,165 @@ export function ChatProvider({ children }) {
         pages += 1;
       }
 
-      // Periodically refresh currently loaded messages so reactions/receipts update live.
-      // When >100 messages are loaded, also rotate 1 bounded older chunk of 100 across loaded history.
+      // Incremental Cloud Mode reaction synchronization via deterministic `afterReactionRev`
+      // (falls back to `updatedAfterMs` only when a legacy signal lacks `lastReactionRev`).
       let refreshedWindowMapped = [];
-      if (includeReactionWindow && existingThread.items.length > 0) {
+      let syncClearedSeq = 0;
+      const syncHiddenIdSet = new Set();
+
+      if (afterMutationRev !== null && Number.isFinite(Number(afterMutationRev))) {
+        let mutCursor = Number(afterMutationRev);
+        let mutPages = 0;
+        let mutHasMore = true;
+        let maxMutRev = mutCursor;
+        let lastLatestMutRev = 0;
+        let lastRawCount = 0;
+
+        while (mutHasMore && mutPages < MAX_CATCHUP_PAGES) {
+          if (!isCurrentScope(epoch, expectedKey)) return;
+          const deltaRes = await chatApi.getMessages(cid, {
+            afterMutationRev: mutCursor,
+            limit: 100,
+            signal
+          });
+          if (!isCurrentScope(epoch, expectedKey)) return;
+
+          latestOtherReadSeq = Math.max(
+            latestOtherReadSeq,
+            Number(deltaRes?.otherParticipantLastReadSeq ?? 0)
+          );
+          syncClearedSeq = Math.max(syncClearedSeq, Number(deltaRes?.clearedThroughSeq ?? 0));
+          if (Array.isArray(deltaRes?.hiddenMessageIds)) {
+            for (const hid of deltaRes.hiddenMessageIds) {
+              syncHiddenIdSet.add(toIdStr(hid));
+            }
+          }
+          lastLatestMutRev = Math.max(
+            lastLatestMutRev,
+            Number(deltaRes?.latestMutationRev ?? 0)
+          );
+          const rawDelta = Array.isArray(deltaRes?.items) ? deltaRes.items : [];
+          lastRawCount = rawDelta.length;
+          for (const rawItem of rawDelta) {
+            maxMutRev = Math.max(maxMutRev, Number(rawItem?.mutationRev ?? rawItem?.reactionRev ?? 0));
+          }
+          if (deltaRes?.maxMutationRev != null) {
+            maxMutRev = Math.max(maxMutRev, Number(deltaRes.maxMutationRev));
+          }
+          const mappedDelta = rawDelta
+            .map((m) => mapBackendMessage(m, viewerId, latestOtherReadSeq))
+            .filter(Boolean);
+          refreshedWindowMapped = refreshedWindowMapped.concat(mappedDelta);
+
+          const nextMutCursor = Number(deltaRes?.nextCursor ?? maxMutRev);
+          mutHasMore = Boolean(deltaRes?.hasMore) && rawDelta.length > 0 && nextMutCursor > mutCursor;
+          mutCursor = nextMutCursor;
+          mutPages += 1;
+        }
+
+        if (!mutHasMore && lastRawCount === 0 && lastLatestMutRev > maxMutRev) {
+          maxMutRev = lastLatestMutRev;
+        }
+        if (maxMutRev > 0) {
+          cloudMutationRevWatermarkRef.current.set(
+            cid,
+            Math.max(cloudMutationRevWatermarkRef.current.get(cid) || 0, maxMutRev)
+          );
+        }
+      } else if (afterReactionRev !== null && Number.isFinite(Number(afterReactionRev))) {
+        let revCursor = Number(afterReactionRev);
+        let revPages = 0;
+        let revHasMore = true;
+        let maxRev = revCursor;
+        let lastLatestReactionRev = 0;
+        let lastRawCount = 0;
+
+        while (revHasMore && revPages < MAX_CATCHUP_PAGES) {
+          if (!isCurrentScope(epoch, expectedKey)) return;
+          const deltaRes = await chatApi.getMessages(cid, {
+            afterReactionRev: revCursor,
+            limit: 100,
+            signal
+          });
+          if (!isCurrentScope(epoch, expectedKey)) return;
+
+          latestOtherReadSeq = Math.max(
+            latestOtherReadSeq,
+            Number(deltaRes?.otherParticipantLastReadSeq ?? 0)
+          );
+          const rawDelta = Array.isArray(deltaRes?.items) ? deltaRes.items : [];
+          lastRawCount = rawDelta.length;
+          lastLatestReactionRev = Number(deltaRes?.latestReactionRev || 0);
+          for (const rawItem of rawDelta) {
+            maxRev = Math.max(maxRev, Number(rawItem?.reactionRev || 0));
+          }
+          if (deltaRes?.maxReactionRev) {
+            maxRev = Math.max(maxRev, Number(deltaRes.maxReactionRev));
+          }
+          const mappedDelta = rawDelta
+            .map((m) => mapBackendMessage(m, viewerId, latestOtherReadSeq))
+            .filter(Boolean);
+          refreshedWindowMapped = refreshedWindowMapped.concat(mappedDelta);
+
+          const nextRevCursor = Number(deltaRes?.nextCursor ?? maxRev);
+          revHasMore = Boolean(deltaRes?.hasMore) && rawDelta.length > 0 && nextRevCursor > revCursor;
+          revCursor = nextRevCursor;
+          revPages += 1;
+        }
+
+        if (!revHasMore && lastRawCount === 0 && lastLatestReactionRev > maxRev) {
+          maxRev = lastLatestReactionRev;
+        }
+        if (maxRev > 0) {
+          cloudReactionRevWatermarkRef.current.set(
+            cid,
+            Math.max(cloudReactionRevWatermarkRef.current.get(cid) || 0, maxRev)
+          );
+        }
+      } else if (reactionSinceMs !== null && Number.isFinite(Number(reactionSinceMs))) {
+        let deltaCursor = Number(reactionSinceMs);
+        let deltaPages = 0;
+        let deltaHasMore = true;
+        let maxDeltaTs = deltaCursor;
+
+        while (deltaHasMore && deltaPages < MAX_CATCHUP_PAGES) {
+          if (!isCurrentScope(epoch, expectedKey)) return;
+          const deltaRes = await chatApi.getMessages(cid, {
+            updatedAfterMs: deltaCursor,
+            limit: 100,
+            signal
+          });
+          if (!isCurrentScope(epoch, expectedKey)) return;
+
+          latestOtherReadSeq = Math.max(
+            latestOtherReadSeq,
+            Number(deltaRes?.otherParticipantLastReadSeq ?? 0)
+          );
+          const rawDelta = Array.isArray(deltaRes?.items) ? deltaRes.items : [];
+          for (const rawItem of rawDelta) {
+            maxDeltaTs = Math.max(maxDeltaTs, Number(rawItem?.updatedAtMs || 0));
+          }
+          if (deltaRes?.maxUpdatedAtMs) {
+            maxDeltaTs = Math.max(maxDeltaTs, Number(deltaRes.maxUpdatedAtMs));
+          }
+          const mappedDelta = rawDelta
+            .map((m) => mapBackendMessage(m, viewerId, latestOtherReadSeq))
+            .filter(Boolean);
+          refreshedWindowMapped = refreshedWindowMapped.concat(mappedDelta);
+
+          const nextDeltaCursor = Number(deltaRes?.nextCursor ?? maxDeltaTs);
+          deltaHasMore = Boolean(deltaRes?.hasMore) && rawDelta.length > 0 && nextDeltaCursor > deltaCursor;
+          deltaCursor = nextDeltaCursor;
+          deltaPages += 1;
+        }
+
+        if (maxDeltaTs > 0) {
+          cloudReactionFetchedWatermarkRef.current.set(
+            cid,
+            Math.max(cloudReactionFetchedWatermarkRef.current.get(cid) || 0, maxDeltaTs)
+          );
+        }
+      } else if (includeReactionWindow && existingThread.items.length > 0) {
         const loadedItems = existingThread.items;
         let maxLoadedSeq = 0;
         let minLoadedSeq = Number.MAX_SAFE_INTEGER;
@@ -757,15 +1102,42 @@ export function ChatProvider({ children }) {
       if (!isCurrentScope(epoch, expectedKey)) return;
 
       const combinedIncoming = refreshedWindowMapped.concat(allNewMapped);
-      if (combinedIncoming.length > 0 || latestOtherReadSeq > 0) {
+      const hasVisibilityFilter = syncClearedSeq > 0 || syncHiddenIdSet.size > 0;
+      if (combinedIncoming.length > 0 || latestOtherReadSeq > 0 || hasVisibilityFilter) {
         setMessagesByConvId((prev) => {
           const curr = prev[cid] || createInitialThreadState();
-          const merged = mergeBackendMessages(curr.items, combinedIncoming, latestOtherReadSeq, {
+          let merged = mergeBackendMessages(curr.items, combinedIncoming, latestOtherReadSeq, {
             preserveReactionForMessage: (msgId) => {
               const msgKey = `${cid}:${msgId}`;
               return (confirmedReactionEpochByMsgRef.current.get(msgKey) || 0) > (pollStartReactionEpochs.get(msgKey) || 0);
             }
           });
+          if (hasVisibilityFilter) {
+            merged = merged
+              .filter((m) => {
+                const seq = Number(m.conversationSeq || 0);
+                if (syncClearedSeq > 0 && seq > 0 && seq <= syncClearedSeq) return false;
+                if (syncHiddenIdSet.has(toIdStr(m.id))) return false;
+                return true;
+              })
+              .map((m) => {
+                if (
+                  m.replyTo?.messageId &&
+                  (syncHiddenIdSet.has(toIdStr(m.replyTo.messageId)) ||
+                    (syncClearedSeq > 0 && Number(m.replyTo.conversationSeq || 0) <= syncClearedSeq))
+                ) {
+                  return {
+                    ...m,
+                    replyTo: {
+                      ...m.replyTo,
+                      status: 'unavailable',
+                      preview: 'Original message unavailable.'
+                    }
+                  };
+                }
+                return m;
+              });
+          }
           const nextContiguous = computeContiguousSeq(merged, curr.contiguousSeq);
           return {
             ...prev,
@@ -832,7 +1204,7 @@ export function ChatProvider({ children }) {
         clearTimeout(pollTimerRef.current);
         pollTimerRef.current = null;
       }
-      if (IS_DEMO_MODE) return;
+      if (IS_DEMO_MODE || IS_CLOUD_MODE) return;
       if (!activeAcctKeyRef.current || authStatusRef.current !== 'authenticated') return;
       if (typeof document !== 'undefined' && document.hidden) return;
       if (chatStatus.sessionExpired) return;
@@ -848,7 +1220,7 @@ export function ChatProvider({ children }) {
   );
 
   const runPollCycle = useCallback(async ({ force = false } = {}) => {
-    if (IS_DEMO_MODE) return;
+    if (IS_DEMO_MODE || IS_CLOUD_MODE) return;
     if (!activeAcctKeyRef.current || authStatusRef.current !== 'authenticated') return;
     if (typeof document !== 'undefined' && document.hidden) return;
     if (isPollingTickRunningRef.current && !force) return;
@@ -939,7 +1311,7 @@ export function ChatProvider({ children }) {
   }, [runPollCycle]);
 
   useEffect(() => {
-    if (IS_DEMO_MODE) return undefined;
+    if (IS_DEMO_MODE || IS_CLOUD_MODE) return undefined;
     if (!acctKey || authStatus !== 'authenticated') {
       pollCycleIdRef.current += 1;
       isPollingTickRunningRef.current = false;
@@ -967,7 +1339,7 @@ export function ChatProvider({ children }) {
   }, [acctKey, authStatus, isOpen, isMinimized, activeConversationId, fetchUnreadCount, runPollCycle, scheduleNextPoll]);
 
   useEffect(() => {
-    if (IS_DEMO_MODE) return undefined;
+    if (IS_DEMO_MODE || IS_CLOUD_MODE) return undefined;
 
     let focusDebounceTimer = null;
     const triggerImmediateRefresh = () => {
@@ -1028,6 +1400,542 @@ export function ChatProvider({ children }) {
   }, []);
 
   // =========================================================================
+  // HYBRID REALTIME SIGNAL & CONSERVATIVE FALLBACK (CLOUD MODE ONLY)
+  // =========================================================================
+
+  const runCloudFallbackTickRef = useRef(null);
+
+  const scheduleCloudFallback = useCallback(
+    (overrideDelayMs = null) => {
+      if (cloudFallbackTimerRef.current) {
+        clearTimeout(cloudFallbackTimerRef.current);
+        cloudFallbackTimerRef.current = null;
+      }
+      if (!IS_CLOUD_MODE || cloudListenerConnectedRef.current) return;
+      if (!activeAcctKeyRef.current || authStatusRef.current !== 'authenticated') return;
+      if (typeof document !== 'undefined' && document.hidden) return;
+      if (chatStatus.sessionExpired) return;
+
+      let base = CLOUD_FALLBACK_MINIMIZED_MS;
+      if (isOpenRef.current && !isMinimizedRef.current) {
+        base = activeConversationIdRef.current
+          ? CLOUD_FALLBACK_ACTIVE_MS
+          : CLOUD_FALLBACK_INBOX_MS;
+      }
+      const delayMs =
+        overrideDelayMs !== null
+          ? overrideDelayMs
+          : cloudFallbackFailuresRef.current > 0
+          ? Math.min(
+              CLOUD_FALLBACK_MAX_BACKOFF_MS,
+              base * Math.pow(2, cloudFallbackFailuresRef.current)
+            )
+          : base;
+
+      cloudFallbackTimerRef.current = setTimeout(() => {
+        if (runCloudFallbackTickRef.current) {
+          runCloudFallbackTickRef.current();
+        }
+      }, delayMs);
+    },
+    [chatStatus.sessionExpired]
+  );
+
+  const syncCloudStateFromSignal = useCallback(
+    async (rawOpts = {}) => {
+      if (!IS_CLOUD_MODE || !activeAcctKeyRef.current || authStatusRef.current !== 'authenticated') {
+        return;
+      }
+
+      if (cloudSyncInFlightRef.current) {
+        cloudSyncPendingOptsRef.current = mergeCloudSyncOpts(cloudSyncPendingOptsRef.current, rawOpts);
+        return;
+      }
+
+      const {
+        refreshActiveReactionSinceMs = null,
+        refreshActiveAfterReactionRev = null,
+        refreshActiveAfterMutationRev = null,
+        forceActiveSync = false,
+        refreshInbox = true
+      } = rawOpts;
+
+      const epoch = accountEpochRef.current;
+      const expectedKey = activeAcctKeyRef.current;
+      const activeCid = activeConversationIdRef.current;
+      const modalVisible = isOpenRef.current && !isMinimizedRef.current;
+
+      const controller = new AbortController();
+      cloudSyncAbortRef.current = controller;
+      cloudSyncInFlightRef.current = true;
+
+      try {
+        const tasks = [];
+        if (
+          modalVisible &&
+          activeCid &&
+          (forceActiveSync ||
+            refreshActiveAfterMutationRev !== null ||
+            refreshActiveAfterReactionRev !== null ||
+            refreshActiveReactionSinceMs !== null)
+        ) {
+          tasks.push(
+            pollActiveConversation(activeCid, {
+              signal: controller.signal,
+              afterMutationRev: refreshActiveAfterMutationRev,
+              afterReactionRev:
+                refreshActiveAfterMutationRev === null ? refreshActiveAfterReactionRev : null,
+              reactionSinceMs:
+                refreshActiveAfterMutationRev === null && refreshActiveAfterReactionRev === null
+                  ? refreshActiveReactionSinceMs
+                  : null
+            })
+          );
+        }
+        if (modalVisible && refreshInbox) {
+          tasks.push(loadInboxPage(1, { silent: true, signal: controller.signal }));
+        }
+        tasks.push(fetchUnreadCount({ signal: controller.signal }));
+
+        await Promise.all(tasks);
+        if (!isCurrentScope(epoch, expectedKey)) return;
+
+        cloudFallbackFailuresRef.current = 0;
+        setChatStatus((prev) =>
+          !prev.offline && !prev.degraded && !prev.sessionExpired && prev.lastError === null
+            ? prev
+            : {
+                ...prev,
+                offline: false,
+                degraded: false,
+                sessionExpired: false,
+                lastError: null
+              }
+        );
+      } catch (err) {
+        if (!isCurrentScope(epoch, expectedKey) || isAbortError(err)) return;
+        cloudFallbackFailuresRef.current = Math.min(cloudFallbackFailuresRef.current + 1, 4);
+        handleApiErrorSideEffects(err, epoch, expectedKey, { silent: true });
+      } finally {
+        if (cloudSyncAbortRef.current === controller) {
+          cloudSyncAbortRef.current = null;
+        }
+        cloudSyncInFlightRef.current = false;
+        const queued = cloudSyncPendingOptsRef.current;
+        if (queued && isCurrentScope(epoch, expectedKey) && authStatusRef.current === 'authenticated') {
+          cloudSyncPendingOptsRef.current = null;
+          syncCloudStateRef.current?.(queued);
+        } else {
+          cloudSyncPendingOptsRef.current = null;
+        }
+      }
+    },
+    [fetchUnreadCount, handleApiErrorSideEffects, isCurrentScope, loadInboxPage, pollActiveConversation]
+  );
+
+  const scheduleCoalescedCloudSync = useCallback((opts = {}) => {
+    cloudSyncPendingOptsRef.current = mergeCloudSyncOpts(cloudSyncPendingOptsRef.current, opts);
+    if (cloudSyncTimerRef.current) return;
+    cloudSyncTimerRef.current = setTimeout(() => {
+      cloudSyncTimerRef.current = null;
+      const pending = cloudSyncPendingOptsRef.current;
+      cloudSyncPendingOptsRef.current = null;
+      if (pending) {
+        syncCloudStateRef.current?.(pending);
+      }
+    }, 60);
+  }, []);
+
+  const runCloudFallbackTick = useCallback(async () => {
+    if (!IS_CLOUD_MODE || cloudListenerConnectedRef.current) return;
+    if (!activeAcctKeyRef.current || authStatusRef.current !== 'authenticated') return;
+    if (typeof document !== 'undefined' && document.hidden) return;
+
+    const activeCid = activeConversationIdRef.current;
+    const modalVisible = isOpenRef.current && !isMinimizedRef.current;
+    const fetchedReactionRev = activeCid
+      ? cloudReactionRevWatermarkRef.current.get(activeCid) ?? 0
+      : null;
+
+    await syncCloudStateFromSignal({
+      forceActiveSync: Boolean(modalVisible && activeCid),
+      refreshActiveAfterReactionRev: modalVisible && activeCid ? fetchedReactionRev : null,
+      refreshInbox: Boolean(modalVisible)
+    });
+
+    if (!cloudListenerConnectedRef.current && activeAcctKeyRef.current && authStatusRef.current === 'authenticated') {
+      scheduleCloudFallback();
+    }
+  }, [scheduleCloudFallback, syncCloudStateFromSignal]);
+
+  useEffect(() => {
+    runCloudFallbackTickRef.current = runCloudFallbackTick;
+    syncCloudStateRef.current = syncCloudStateFromSignal;
+    scheduleCloudFallbackRef.current = scheduleCloudFallback;
+  }, [runCloudFallbackTick, scheduleCloudFallback, syncCloudStateFromSignal]);
+
+  useEffect(() => {
+    if (!IS_CLOUD_MODE) return undefined;
+
+    let cancelled = false;
+    let reconnectTimer = null;
+    let realtimeConnectInFlight = false;
+
+    const cancelDeferredRealtimeConnect = () => {
+      if (
+        cloudDeferredIdleIdRef.current !== null &&
+        typeof window !== 'undefined' &&
+        typeof window.cancelIdleCallback === 'function'
+      ) {
+        window.cancelIdleCallback(cloudDeferredIdleIdRef.current);
+        cloudDeferredIdleIdRef.current = null;
+      }
+      if (cloudDeferredConnectTimerRef.current !== null) {
+        clearTimeout(cloudDeferredConnectTimerRef.current);
+        cloudDeferredConnectTimerRef.current = null;
+      }
+    };
+
+    const cleanupRealtimeConnection = ({ signOutClient = false } = {}) => {
+      cancelDeferredRealtimeConnect();
+      if (cloudSignalUnsubRef.current) {
+        cloudSignalUnsubRef.current();
+        cloudSignalUnsubRef.current = null;
+      }
+      cloudListenerConnectedRef.current = false;
+      if (cloudTokenRefreshTimerRef.current) {
+        clearTimeout(cloudTokenRefreshTimerRef.current);
+        cloudTokenRefreshTimerRef.current = null;
+      }
+      if (cloudFallbackTimerRef.current) {
+        clearTimeout(cloudFallbackTimerRef.current);
+        cloudFallbackTimerRef.current = null;
+      }
+      if (cloudSyncTimerRef.current) {
+        clearTimeout(cloudSyncTimerRef.current);
+        cloudSyncTimerRef.current = null;
+      }
+      cloudSyncPendingOptsRef.current = null;
+      if (reconnectTimer) {
+        clearTimeout(reconnectTimer);
+        reconnectTimer = null;
+      }
+      if (signOutClient && hasFirebaseLoaded()) {
+        import('../lib/firebaseClient.js')
+          .then((m) => m.signOutCloudClient())
+          .catch(() => {});
+      }
+    };
+
+    if (!acctKey || authStatus !== 'authenticated' || !user?.id) {
+      cleanupRealtimeConnection({ signOutClient: true });
+      return undefined;
+    }
+
+    const epoch = accountEpochRef.current;
+    const expectedKey = acctKey;
+    const uid = String(user.id);
+
+    const handleRealtimeSignalDoc = (signalData, snapshotMeta = {}) => {
+      if (cancelled || !isCurrentScope(epoch, expectedKey)) return;
+      const fromCache = Boolean(snapshotMeta?.fromCache);
+      if (!fromCache) {
+        cloudListenerConnectedRef.current = true;
+        cloudFallbackFailuresRef.current = 0;
+        if (cloudFallbackTimerRef.current) {
+          clearTimeout(cloudFallbackTimerRef.current);
+          cloudFallbackTimerRef.current = null;
+        }
+      } else if (!cloudListenerConnectedRef.current) {
+        scheduleCloudFallbackRef.current?.();
+      }
+
+      if (!signalData || typeof signalData !== 'object') return;
+      const incomingRev = Number(signalData.revision ?? 0);
+      const isFirstSnapshot = cloudKnownSignalRevisionRef.current < 0;
+      cloudKnownSignalRevisionRef.current = Math.max(cloudKnownSignalRevisionRef.current, incomingRev);
+
+      const recentChanges =
+        signalData.recentChanges && typeof signalData.recentChanges === 'object'
+          ? signalData.recentChanges
+          : {};
+
+      const activeCid = activeConversationIdRef.current;
+      let anyRemoteChange = false;
+      let activeNeedsMsgOrRead = false;
+      let activeAfterReactionRev = null;
+      let activeAfterMutationRev = null;
+      let activeReactionSinceMs = null;
+
+      for (const [cid, entry] of Object.entries(recentChanges)) {
+        if (!entry || typeof entry !== 'object') continue;
+        const prevWm = cloudSignalWatermarksRef.current.get(cid) || {
+          lastMessageSeq: 0,
+          lastReactionAtMs: 0,
+          lastReactionRev: 0,
+          lastMutationRev: 0,
+          clearedThroughSeq: 0,
+          hiddenRev: 0,
+          archiveRev: 0,
+          lastReadAtMs: 0
+        };
+        const msgSeq = Number(entry.lastMessageSeq || 0);
+        const reactMs = Number(entry.lastReactionAtMs || 0);
+        const reactRev = Number(entry.lastReactionRev || 0);
+        const mutRev = Number(entry.lastMutationRev || 0);
+        const clearedSeq = Number(entry.clearedThroughSeq || 0);
+        const hiddenRev = Number(entry.hiddenRev || 0);
+        const archiveRev = Number(entry.archiveRev || 0);
+        const readMs = Number(entry.lastReadAtMs || 0);
+
+        const hasKnownConv = conversationsRef.current.some((c) => c.id === cid);
+        const loadedMaxSeq = Number(messagesByConvIdRef.current[cid]?.contiguousSeq || 0);
+        const loadedReactMs = Number(cloudReactionFetchedWatermarkRef.current.get(cid) || 0);
+        const loadedReactRev = Number(cloudReactionRevWatermarkRef.current.get(cid) || 0);
+        const loadedMutRev = Number(cloudMutationRevWatermarkRef.current.get(cid) || 0);
+
+        const newMsg = msgSeq > Math.max(prevWm.lastMessageSeq || 0, loadedMaxSeq);
+        const newReactByRev = reactRev > Math.max(prevWm.lastReactionRev || 0, loadedReactRev);
+        const newReactByMs =
+          reactRev === 0 && reactMs > Math.max(prevWm.lastReactionAtMs || 0, loadedReactMs);
+        const newReact = newReactByRev || newReactByMs;
+        const newMut =
+          mutRev > Math.max(prevWm.lastMutationRev || 0, loadedMutRev) ||
+          hiddenRev > (prevWm.hiddenRev || 0) ||
+          clearedSeq > (prevWm.clearedThroughSeq || 0);
+        const newArchive = archiveRev > (prevWm.archiveRev || 0);
+        const newRead = readMs > (prevWm.lastReadAtMs || 0);
+        const newThread = !hasKnownConv && (msgSeq > 0 || isFirstSnapshot);
+
+        if (newMsg || newReact || newMut || newArchive || newRead || newThread) {
+          anyRemoteChange = true;
+        }
+
+        if (cid === activeCid) {
+          if (newMsg || newRead) {
+            activeNeedsMsgOrRead = true;
+          }
+          if (newMut) {
+            activeAfterMutationRev = loadedMutRev;
+          } else if (newReact) {
+            if (reactRev > 0) {
+              activeAfterReactionRev = loadedReactRev;
+            } else {
+              activeReactionSinceMs = loadedReactMs;
+            }
+          }
+        }
+
+        cloudSignalWatermarksRef.current.set(cid, {
+          lastMessageSeq: Math.max(prevWm.lastMessageSeq || 0, msgSeq),
+          lastReactionAtMs: Math.max(prevWm.lastReactionAtMs || 0, reactMs),
+          lastReactionRev: Math.max(prevWm.lastReactionRev || 0, reactRev),
+          lastMutationRev: Math.max(prevWm.lastMutationRev || 0, mutRev),
+          clearedThroughSeq: Math.max(prevWm.clearedThroughSeq || 0, clearedSeq),
+          hiddenRev: Math.max(prevWm.hiddenRev || 0, hiddenRev),
+          archiveRev: Math.max(prevWm.archiveRev || 0, archiveRev),
+          lastReadAtMs: Math.max(prevWm.lastReadAtMs || 0, readMs)
+        });
+      }
+
+      if (anyRemoteChange) {
+        scheduleCoalescedCloudSync({
+          forceActiveSync: activeNeedsMsgOrRead,
+          refreshActiveAfterMutationRev: activeAfterMutationRev,
+          refreshActiveAfterReactionRev: activeAfterReactionRev,
+          refreshActiveReactionSinceMs: activeReactionSinceMs,
+          refreshInbox: true
+        });
+      }
+    };
+
+    const connectRealtime = async ({ force = false } = {}) => {
+      cancelDeferredRealtimeConnect();
+      if (cancelled || !isCurrentScope(epoch, expectedKey)) return;
+      if (!force && (realtimeConnectInFlight || cloudSignalUnsubRef.current)) return;
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        cloudListenerConnectedRef.current = false;
+        scheduleCloudFallbackRef.current?.();
+        return;
+      }
+
+      realtimeConnectInFlight = true;
+      try {
+        const [tokenRes, fbMod] = await Promise.all([
+          chatApi.getRealtimeToken(),
+          import('../lib/firebaseClient.js')
+        ]);
+        if (cancelled || !isCurrentScope(epoch, expectedKey)) return;
+
+        await fbMod.authenticateCloudRealtimeClient(tokenRes.token);
+        if (cancelled || !isCurrentScope(epoch, expectedKey)) return;
+
+        if (cloudSignalUnsubRef.current) {
+          cloudSignalUnsubRef.current();
+          cloudSignalUnsubRef.current = null;
+        }
+
+        const unsub = await fbMod.subscribeToCloudInboxSignal(
+          uid,
+          (sigData, snapMeta) => {
+            cloudPermissionDenialsRef.current = 0;
+            handleRealtimeSignalDoc(sigData, snapMeta);
+          },
+          async (err) => {
+            if (cancelled || !isCurrentScope(epoch, expectedKey)) return;
+            cloudListenerConnectedRef.current = false;
+            if (cloudSignalUnsubRef.current) {
+              cloudSignalUnsubRef.current();
+              cloudSignalUnsubRef.current = null;
+            }
+
+            if (err?.code === 'permission-denied' || err?.code === 'unauthenticated') {
+              // Verify against authoritative server session (distinguishes logout/suspension from token expiry)
+              let refreshedUser = null;
+              if (refreshSessionRef.current) {
+                refreshedUser = await refreshSessionRef.current().catch(() => null);
+              }
+              if (cancelled || !isCurrentScope(epoch, expectedKey) || !refreshedUser) {
+                cleanupRealtimeConnection({ signOutClient: true });
+                return;
+              }
+              cloudPermissionDenialsRef.current += 1;
+              if (cloudPermissionDenialsRef.current > 3) {
+                // Stop retrying listener if Firestore rules persistently deny; rely on conservative fallback
+                scheduleCloudFallbackRef.current?.();
+                return;
+              }
+            }
+
+            scheduleCloudFallbackRef.current?.();
+            const retryShift = Math.max(cloudFallbackFailuresRef.current, cloudPermissionDenialsRef.current);
+            const retryMs = Math.min(60000, 5000 * Math.pow(2, retryShift));
+            reconnectTimer = setTimeout(() => {
+              if (!cancelled && isCurrentScope(epoch, expectedKey)) {
+                connectRealtime({ force: true });
+              }
+            }, retryMs);
+          }
+        );
+
+        if (cancelled || !isCurrentScope(epoch, expectedKey)) {
+          unsub();
+          return;
+        }
+
+        cloudSignalUnsubRef.current = unsub;
+        // Keep conservative fallback armed until the first non-cached server snapshot confirms listener health
+        scheduleCloudFallbackRef.current?.();
+
+        // Proactive custom token rotation 5 minutes before expiry (max ~50 min)
+        if (tokenRes?.expiresAtMs) {
+          const msRemaining = Number(tokenRes.expiresAtMs) - Date.now();
+          const refreshInMs = Math.max(60000, Math.min(50 * 60 * 1000, msRemaining - 5 * 60 * 1000));
+          if (cloudTokenRefreshTimerRef.current) clearTimeout(cloudTokenRefreshTimerRef.current);
+          cloudTokenRefreshTimerRef.current = setTimeout(() => {
+            if (!cancelled && isCurrentScope(epoch, expectedKey)) {
+              connectRealtime({ force: true });
+            }
+          }, refreshInMs);
+        }
+      } catch (err) {
+        if (cancelled || !isCurrentScope(epoch, expectedKey)) return;
+        cloudListenerConnectedRef.current = false;
+        if (err?.status === 401 || err?.status === 403) {
+          cleanupRealtimeConnection({ signOutClient: true });
+          return;
+        }
+        scheduleCloudFallbackRef.current?.();
+      } finally {
+        realtimeConnectInFlight = false;
+      }
+    };
+
+    cloudConnectRealtimeRef.current = () => connectRealtime();
+
+    // Perform initial summary sync immediately, then establish or defer scoped signal listener
+    syncCloudStateRef.current?.({
+      forceActiveSync: Boolean(isOpenRef.current && !isMinimizedRef.current && activeConversationIdRef.current),
+      refreshInbox: Boolean(isOpenRef.current && !isMinimizedRef.current)
+    });
+    if (isOpenRef.current && !isMinimizedRef.current) {
+      connectRealtime();
+    } else if (typeof window !== 'undefined' && typeof window.requestIdleCallback === 'function') {
+      cloudDeferredIdleIdRef.current = window.requestIdleCallback(
+        () => {
+          cloudDeferredIdleIdRef.current = null;
+          if (!cancelled && isCurrentScope(epoch, expectedKey)) {
+            connectRealtime();
+          }
+        },
+        { timeout: 2000 }
+      );
+    } else {
+      cloudDeferredConnectTimerRef.current = setTimeout(() => {
+        cloudDeferredConnectTimerRef.current = null;
+        if (!cancelled && isCurrentScope(epoch, expectedKey)) {
+          connectRealtime();
+        }
+      }, 1200);
+    }
+
+    const handleVisibilityOrOnline = () => {
+      if (cancelled || !isCurrentScope(epoch, expectedKey)) return;
+      if (typeof document !== 'undefined' && document.hidden) {
+        if (cloudFallbackTimerRef.current) {
+          clearTimeout(cloudFallbackTimerRef.current);
+          cloudFallbackTimerRef.current = null;
+        }
+        return;
+      }
+      setChatStatus((prev) => (prev.offline ? { ...prev, offline: false } : prev));
+      const activeCid = activeConversationIdRef.current;
+      const modalVisible = isOpenRef.current && !isMinimizedRef.current;
+      const reactionRev = activeCid
+        ? cloudReactionRevWatermarkRef.current.get(activeCid) ?? 0
+        : null;
+      syncCloudStateRef.current?.({
+        forceActiveSync: Boolean(modalVisible && activeCid),
+        refreshActiveAfterReactionRev: modalVisible && activeCid ? reactionRev : null,
+        refreshInbox: Boolean(modalVisible)
+      });
+      if (!cloudListenerConnectedRef.current && !cloudSignalUnsubRef.current && cloudPermissionDenialsRef.current <= 3) {
+        connectRealtime();
+      }
+    };
+
+    const handleOffline = () => {
+      setChatStatus((prev) => ({
+        ...prev,
+        offline: true,
+        degraded: true,
+        lastError: 'You appear to be offline.'
+      }));
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityOrOnline);
+    window.addEventListener('online', handleVisibilityOrOnline);
+    window.addEventListener('offline', handleOffline);
+
+    return () => {
+      cancelled = true;
+      cloudConnectRealtimeRef.current = null;
+      document.removeEventListener('visibilitychange', handleVisibilityOrOnline);
+      window.removeEventListener('online', handleVisibilityOrOnline);
+      window.removeEventListener('offline', handleOffline);
+      cleanupRealtimeConnection({ signOutClient: false });
+    };
+  }, [acctKey, authStatus, isCurrentScope, scheduleCoalescedCloudSync, user?.id]);
+
+  // If realtime connection was deferred during page load, connect immediately once the user opens chat
+  useEffect(() => {
+    if (!IS_CLOUD_MODE || !acctKey || authStatus !== 'authenticated' || !user?.id) return;
+    if (isOpen && !isMinimized && !cloudListenerConnectedRef.current && !cloudSignalUnsubRef.current && cloudPermissionDenialsRef.current <= 3) {
+      cloudConnectRealtimeRef.current?.();
+    }
+  }, [acctKey, authStatus, isMinimized, isOpen, user?.id]);
+
+  // =========================================================================
   // VIEW MODEL DERIVATION
   // =========================================================================
 
@@ -1057,12 +1965,25 @@ export function ChatProvider({ children }) {
 
   const conversations = IS_DEMO_MODE ? chatStore.conversations : backendConversationsView;
 
+  const demoConversationsRef = useRef(chatStore.conversations);
+  useEffect(() => {
+    demoConversationsRef.current = chatStore.conversations;
+  }, [chatStore.conversations]);
+
   const demoUnreadTotal = useMemo(
     () => chatStore.conversations.reduce((acc, conv) => acc + (conv.unreadCount || 0), 0),
     [chatStore.conversations]
   );
 
   const unreadTotal = IS_DEMO_MODE ? demoUnreadTotal : unreadSummary.totalUnreadMessages;
+
+  const unreadConversationsCount = useMemo(
+    () =>
+      IS_DEMO_MODE
+        ? chatStore.conversations.filter((c) => (c.unreadCount || 0) > 0).length
+        : unreadSummary.unreadConversationsCount,
+    [chatStore.conversations, unreadSummary.unreadConversationsCount]
+  );
 
   const activeConversation = useMemo(() => {
     if (IS_DEMO_MODE) {
@@ -1125,7 +2046,7 @@ export function ChatProvider({ children }) {
           dateLabel: 'Today'
         };
 
-        const existing = chatStore.conversations.find(
+        const existing = demoConversationsRef.current.find(
           (c) => String(c.listing?.id) === String(item.id)
         );
 
@@ -1192,7 +2113,7 @@ export function ChatProvider({ children }) {
         return newConversation;
       }
 
-      // BACKEND MODE: Create or retrieve persistent listing-specific conversation
+      // BACKEND & CLOUD MODE: Create or retrieve persistent listing-specific conversation
       const listingId = toIdStr(item.id);
       if (!listingId) return null;
 
@@ -1255,7 +2176,7 @@ export function ChatProvider({ children }) {
         throw err;
       }
     },
-    [chatStore.conversations, isCurrentScope, loadInboxPage, loadInitialHistory, setDemoConversations, upsertMappedConversation]
+    [isCurrentScope, loadInboxPage, loadInitialHistory, setDemoConversations, upsertMappedConversation]
   );
 
   const openConversation = useCallback(
@@ -1274,10 +2195,33 @@ export function ChatProvider({ children }) {
       } else {
         const found = conversationsRef.current.find((c) => c.id === cid) || null;
         if (found) setActiveConversationDetail(found);
-        loadInitialHistory(cid, { force: !messagesByConvIdRef.current[cid]?.loadedInitial });
+        const existingThread = messagesByConvIdRef.current[cid];
+        if (!existingThread?.loadedInitial) {
+          loadInitialHistory(cid, { force: true });
+        } else if (IS_CLOUD_MODE) {
+          const wm = cloudSignalWatermarksRef.current.get(cid);
+          const loadedReactRev = cloudReactionRevWatermarkRef.current.get(cid) ?? 0;
+          const loadedReactMs = cloudReactionFetchedWatermarkRef.current.get(cid) ?? 0;
+          const needsRevCatchup = wm && Number(wm.lastReactionRev || 0) > loadedReactRev;
+          const needsLegacyMsCatchup =
+            (!wm?.lastReactionRev || Number(wm.lastReactionRev) === 0) &&
+            wm &&
+            Number(wm.lastReactionAtMs || 0) > loadedReactMs;
+          const needsCatchup =
+            (wm && Number(wm.lastMessageSeq || 0) > Number(existingThread.contiguousSeq || 0)) ||
+            needsRevCatchup ||
+            needsLegacyMsCatchup ||
+            (found && Number(found.lastMessageSeq || 0) > Number(existingThread.contiguousSeq || 0));
+          if (needsCatchup) {
+            pollActiveConversation(cid, {
+              afterReactionRev: needsRevCatchup ? loadedReactRev : null,
+              reactionSinceMs: !needsRevCatchup && needsLegacyMsCatchup ? loadedReactMs : null
+            }).catch(() => {});
+          }
+        }
       }
     },
-    [demoMarkAsRead, loadInitialHistory]
+    [demoMarkAsRead, loadInitialHistory, pollActiveConversation]
   );
 
   const openInbox = useCallback(() => {
@@ -1313,15 +2257,36 @@ export function ChatProvider({ children }) {
       setIsMinimized(false);
       if (activeAcctKeyRef.current) {
         loadInboxPage(1);
-        if (activeConversationIdRef.current) {
-          loadInitialHistory(activeConversationIdRef.current);
+        const activeCid = activeConversationIdRef.current;
+        if (activeCid) {
+          const existingThread = messagesByConvIdRef.current[activeCid];
+          if (!existingThread?.loadedInitial) {
+            loadInitialHistory(activeCid);
+          } else if (IS_CLOUD_MODE) {
+            pollActiveConversation(activeCid, {
+              afterReactionRev: cloudReactionRevWatermarkRef.current.get(activeCid) ?? 0
+            }).catch(() => {});
+          }
         }
       }
     }
-  }, [loadInboxPage, loadInitialHistory]);
+  }, [loadInboxPage, loadInitialHistory, pollActiveConversation]);
 
   const reconcileConfirmedSend = useCallback(
     ({ cid, mappedConv, mappedMsg, clientMessageId }) => {
+      const confirmedSeq = Number(mappedMsg?.conversationSeq || mappedConv?.lastMessageSeq || 0);
+      if (confirmedSeq > 0) {
+        const curWm = cloudSignalWatermarksRef.current.get(cid) || {
+          lastMessageSeq: 0,
+          lastReactionAtMs: 0,
+          lastReactionRev: 0,
+          lastReadAtMs: 0
+        };
+        cloudSignalWatermarksRef.current.set(cid, {
+          ...curWm,
+          lastMessageSeq: Math.max(curWm.lastMessageSeq || 0, confirmedSeq)
+        });
+      }
       if (mappedConv) {
         upsertMappedConversation(mappedConv);
       }
@@ -1354,11 +2319,22 @@ export function ChatProvider({ children }) {
   }, [loadInitialHistory]);
 
   const sendMessage = useCallback(
-    async (text) => {
+    async (text, options = {}) => {
       const targetConvId = activeConversation?.id;
       const rawText = typeof text === 'string' ? text : '';
       const trimmedText = rawText.trim();
       if (!targetConvId || !trimmedText) return null;
+
+      const replyTarget = options?.replyTo && (options.replyTo.id || options.replyTo.messageId)
+        ? {
+            messageId: toIdStr(options.replyTo.id || options.replyTo.messageId),
+            conversationSeq: Number(options.replyTo.conversationSeq || 0),
+            senderId: toIdStr(options.replyTo.senderId),
+            senderName: options.replyTo.senderName || (options.replyTo.isMine ? 'You' : 'Student'),
+            status: 'available',
+            preview: String(options.replyTo.body ?? options.replyTo.text ?? '').replace(/\s+/g, ' ').trim().slice(0, 120)
+          }
+        : null;
 
       if (IS_DEMO_MODE) {
         const bounded = trimmedText.slice(0, MAX_CHAT_MESSAGE_LENGTH);
@@ -1379,13 +2355,15 @@ export function ChatProvider({ children }) {
           date: dateStr,
           type: 'text',
           text: bounded,
+          body: bounded,
+          replyTo: replyTarget,
           readReceipt: 'Sent'
         };
 
         setDemoConversations((prev) =>
           prev.map((c) =>
             c.id === targetConvId
-              ? { ...c, lastUpdated: Date.now(), messages: [...c.messages, userMsg] }
+              ? { ...c, lastUpdated: Date.now(), archived: false, messages: [...c.messages, userMsg] }
               : c
           )
         );
@@ -1427,6 +2405,7 @@ export function ChatProvider({ children }) {
         isMine: true,
         body: rawText,
         text: rawText,
+        replyTo: replyTarget,
         createdAt: nowIso,
         timestamp: formatServerTime(nowIso),
         date: formatServerDateDivider(nowIso),
@@ -1456,7 +2435,8 @@ export function ChatProvider({ children }) {
         const res = await chatApi.sendMessage({
           conversationId: cid,
           body: rawText,
-          clientMessageId
+          clientMessageId,
+          replyToMessageId: replyTarget?.messageId || null
         });
         if (!isCurrentScope(epoch, expectedKey)) return null;
 
@@ -1546,7 +2526,8 @@ export function ChatProvider({ children }) {
         const res = await chatApi.sendMessage({
           conversationId: cid,
           body: target.body,
-          clientMessageId: target.clientMessageId
+          clientMessageId: target.clientMessageId,
+          replyToMessageId: target.replyTo?.messageId || null
         });
         if (!isCurrentScope(epoch, expectedKey)) return null;
 
@@ -1663,6 +2644,41 @@ export function ChatProvider({ children }) {
               desiredReactionByMsgRef.current.delete(key);
             }
             if (res?.message && isLatest) {
+              const returnedRev = Number(res.message.reactionRev || 0);
+              const updatedMs = Number(res.message.updatedAtMs || 0);
+              if (returnedRev > 0) {
+                const curWm = cloudSignalWatermarksRef.current.get(cid) || {
+                  lastMessageSeq: 0,
+                  lastReactionAtMs: 0,
+                  lastReactionRev: 0,
+                  lastReadAtMs: 0
+                };
+                cloudSignalWatermarksRef.current.set(cid, {
+                  ...curWm,
+                  lastReactionRev: Math.max(curWm.lastReactionRev || 0, returnedRev),
+                  lastReactionAtMs: Math.max(curWm.lastReactionAtMs || 0, updatedMs)
+                });
+                const prevLoadedRev = Number(cloudReactionRevWatermarkRef.current.get(cid) || 0);
+                // Only advance loaded reaction rev watermark if contiguous (prevents skipping concurrent remote reaction)
+                if (returnedRev === prevLoadedRev + 1) {
+                  cloudReactionRevWatermarkRef.current.set(cid, returnedRev);
+                }
+              } else if (updatedMs > 0) {
+                const curWm = cloudSignalWatermarksRef.current.get(cid) || {
+                  lastMessageSeq: 0,
+                  lastReactionAtMs: 0,
+                  lastReactionRev: 0,
+                  lastReadAtMs: 0
+                };
+                cloudSignalWatermarksRef.current.set(cid, {
+                  ...curWm,
+                  lastReactionAtMs: Math.max(curWm.lastReactionAtMs || 0, updatedMs)
+                });
+                cloudReactionFetchedWatermarkRef.current.set(
+                  cid,
+                  Math.max(cloudReactionFetchedWatermarkRef.current.get(cid) || 0, updatedMs)
+                );
+              }
               reactionEpochCounterRef.current += 1;
               confirmedReactionEpochByMsgRef.current.set(key, reactionEpochCounterRef.current);
               const conv = conversationsRef.current.find((c) => c.id === cid);
@@ -1754,6 +2770,438 @@ export function ChatProvider({ children }) {
 
   const refreshInbox = useCallback(() => loadInboxPage(1), [loadInboxPage]);
 
+  const setInboxScope = useCallback(
+    (nextScope) => {
+      const normalized = nextScope === 'archived' ? 'archived' : 'active';
+      inboxScopeRef.current = normalized;
+      setInboxScopeState(normalized);
+      if (!IS_DEMO_MODE && activeAcctKeyRef.current) {
+        loadInboxPage(1, { scope: normalized, q: inboxSearchQueryRef.current }).catch(() => {});
+      }
+    },
+    [loadInboxPage]
+  );
+
+  useEffect(() => {
+    return () => {
+      if (searchTimerRef.current) {
+        clearTimeout(searchTimerRef.current);
+        searchTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  const setInboxSearchQuery = useCallback(
+    (nextQuery) => {
+      const val = typeof nextQuery === 'string' ? nextQuery : '';
+      inboxSearchQueryRef.current = val;
+      setInboxSearchQueryState(val);
+      if (IS_DEMO_MODE || !activeAcctKeyRef.current) return;
+      if (searchTimerRef.current) {
+        clearTimeout(searchTimerRef.current);
+        searchTimerRef.current = null;
+      }
+      if (!val.trim()) {
+        loadInboxPage(1, { scope: inboxScopeRef.current, q: '' }).catch(() => {});
+        return;
+      }
+      searchTimerRef.current = setTimeout(() => {
+        searchTimerRef.current = null;
+        loadInboxPage(1, { scope: inboxScopeRef.current, q: val.trim() }).catch(() => {});
+      }, 220);
+    },
+    [loadInboxPage]
+  );
+
+  const editMessage = useCallback(
+    async (convId, msgId, newBody) => {
+      const targetConvId = toIdStr(convId || activeConversationIdRef.current || activeConversation?.id);
+      const targetMsgId = toIdStr(msgId);
+      const rawText = typeof newBody === 'string' ? newBody : '';
+      const trimmed = rawText.trim();
+      if (!targetConvId || !targetMsgId || !trimmed) return null;
+      if (rawText.length > MAX_CHAT_MESSAGE_LENGTH) {
+        setChatStatus((prev) => ({
+          ...prev,
+          actionError: `Message cannot exceed ${MAX_CHAT_MESSAGE_LENGTH} characters.`
+        }));
+        return null;
+      }
+
+      if (IS_DEMO_MODE) {
+        const preview = trimmed.replace(/\s+/g, ' ').slice(0, 120);
+        setDemoConversations((prev) =>
+          prev.map((c) => {
+            if (c.id !== targetConvId) return c;
+            return {
+              ...c,
+              messages: (c.messages || []).map((m) => {
+                if (m.id === targetMsgId && !m.deletedForEveryone) {
+                  return {
+                    ...m,
+                    text: rawText,
+                    body: rawText,
+                    isEdited: true,
+                    editedAt: new Date().toISOString()
+                  };
+                }
+                if (m.replyTo?.messageId === targetMsgId) {
+                  return { ...m, replyTo: { ...m.replyTo, preview } };
+                }
+                return m;
+              })
+            };
+          })
+        );
+        return true;
+      }
+
+      if (!activeAcctKeyRef.current || !userRef.current) return null;
+      const epoch = accountEpochRef.current;
+      const expectedKey = activeAcctKeyRef.current;
+      const viewerId = userRef.current.id;
+      const currentMsg = (messagesByConvIdRef.current[targetConvId]?.items || []).find(
+        (m) => toIdStr(m.id) === targetMsgId
+      );
+      const expectedMutationRev = currentMsg?.mutationRev ?? null;
+
+      try {
+        const res = await chatApi.editMessage(targetConvId, targetMsgId, rawText, {
+          expectedMutationRev
+        });
+        if (!isCurrentScope(epoch, expectedKey)) return null;
+        const mappedConv = res?.conversation
+          ? mapBackendConversation(res.conversation, viewerId)
+          : null;
+        if (mappedConv) upsertMappedConversation(mappedConv);
+        if (res?.message) {
+          const mappedMsg = mapBackendMessage(
+            res.message,
+            viewerId,
+            mappedConv?.otherParticipantLastReadSeq ?? 0
+          );
+          if (mappedMsg) {
+            const newPreview = String(mappedMsg.body || '').replace(/\s+/g, ' ').trim().slice(0, 120);
+            setMessagesByConvId((prev) => {
+              const curr = prev[targetConvId] || createInitialThreadState();
+              const merged = mergeBackendMessages(curr.items, [mappedMsg]).map((m) =>
+                m.replyTo?.messageId === targetMsgId
+                  ? { ...m, replyTo: { ...m.replyTo, preview: newPreview, status: 'available' } }
+                  : m
+              );
+              return { ...prev, [targetConvId]: { ...curr, items: merged } };
+            });
+          }
+        }
+        if (res?.latestMutationRev != null) {
+          cloudMutationRevWatermarkRef.current.set(
+            targetConvId,
+            Math.max(
+              cloudMutationRevWatermarkRef.current.get(targetConvId) || 0,
+              Number(res.latestMutationRev)
+            )
+          );
+        }
+        return res?.message || true;
+      } catch (err) {
+        if (!isCurrentScope(epoch, expectedKey)) return null;
+        handleApiErrorSideEffects(err, epoch, expectedKey, { silent: false });
+        throw err;
+      }
+    },
+    [activeConversation?.id, handleApiErrorSideEffects, isCurrentScope, setDemoConversations, upsertMappedConversation]
+  );
+
+  const deleteMessageForMe = useCallback(
+    async (convId, msgId) => {
+      const targetConvId = toIdStr(convId || activeConversationIdRef.current || activeConversation?.id);
+      const targetMsgId = toIdStr(msgId);
+      if (!targetConvId || !targetMsgId) return null;
+
+      if (IS_DEMO_MODE) {
+        setDemoConversations((prev) =>
+          prev.map((c) => {
+            if (c.id !== targetConvId) return c;
+            const remaining = (c.messages || [])
+              .filter((m) => m.id !== targetMsgId)
+              .map((m) =>
+                m.replyTo?.messageId === targetMsgId
+                  ? {
+                      ...m,
+                      replyTo: {
+                        ...m.replyTo,
+                        status: 'unavailable',
+                        preview: 'Original message unavailable.'
+                      }
+                    }
+                  : m
+              );
+            return { ...c, messages: remaining };
+          })
+        );
+        return true;
+      }
+
+      if (!activeAcctKeyRef.current || !userRef.current) return null;
+      const epoch = accountEpochRef.current;
+      const expectedKey = activeAcctKeyRef.current;
+      const viewerId = userRef.current.id;
+
+      try {
+        const res = await chatApi.deleteMessage(targetConvId, targetMsgId, { scope: 'me' });
+        if (!isCurrentScope(epoch, expectedKey)) return null;
+        if (res?.conversation) {
+          upsertMappedConversation(mapBackendConversation(res.conversation, viewerId));
+        }
+        if (res?.totalUnreadMessages !== undefined || res?.unreadConversationsCount !== undefined) {
+          setUnreadSummary({
+            totalUnreadMessages: Number(res.totalUnreadMessages ?? 0),
+            unreadConversationsCount: Number(res.unreadConversationsCount ?? 0)
+          });
+        }
+        setMessagesByConvId((prev) => {
+          const curr = prev[targetConvId];
+          if (!curr) return prev;
+          const nextItems = curr.items
+            .filter((m) => toIdStr(m.id) !== targetMsgId)
+            .map((m) =>
+              m.replyTo?.messageId === targetMsgId
+                ? {
+                    ...m,
+                    replyTo: {
+                      ...m.replyTo,
+                      status: 'unavailable',
+                      preview: 'Original message unavailable.'
+                    }
+                  }
+                : m
+            );
+          return { ...prev, [targetConvId]: { ...curr, items: nextItems } };
+        });
+        return true;
+      } catch (err) {
+        if (!isCurrentScope(epoch, expectedKey)) return null;
+        handleApiErrorSideEffects(err, epoch, expectedKey, { silent: false });
+        throw err;
+      }
+    },
+    [activeConversation?.id, handleApiErrorSideEffects, isCurrentScope, setDemoConversations, upsertMappedConversation]
+  );
+
+  const deleteMessageForEveryone = useCallback(
+    async (convId, msgId) => {
+      const targetConvId = toIdStr(convId || activeConversationIdRef.current || activeConversation?.id);
+      const targetMsgId = toIdStr(msgId);
+      if (!targetConvId || !targetMsgId) return null;
+
+      if (IS_DEMO_MODE) {
+        setDemoConversations((prev) =>
+          prev.map((c) => {
+            if (c.id !== targetConvId) return c;
+            return {
+              ...c,
+              messages: (c.messages || []).map((m) => {
+                if (m.id === targetMsgId) {
+                  return {
+                    ...m,
+                    body: '',
+                    text: '',
+                    deletedForEveryone: true,
+                    reactions: [],
+                    myReactions: [],
+                    reactionCounts: {},
+                    replyTo: null,
+                    isEdited: false
+                  };
+                }
+                if (m.replyTo?.messageId === targetMsgId) {
+                  return {
+                    ...m,
+                    replyTo: {
+                      ...m.replyTo,
+                      status: 'deleted',
+                      preview: 'Original message deleted.'
+                    }
+                  };
+                }
+                return m;
+              })
+            };
+          })
+        );
+        return true;
+      }
+
+      if (!activeAcctKeyRef.current || !userRef.current) return null;
+      const epoch = accountEpochRef.current;
+      const expectedKey = activeAcctKeyRef.current;
+      const viewerId = userRef.current.id;
+
+      try {
+        const res = await chatApi.deleteMessage(targetConvId, targetMsgId, { scope: 'everyone' });
+        if (!isCurrentScope(epoch, expectedKey)) return null;
+        const mappedConv = res?.conversation
+          ? mapBackendConversation(res.conversation, viewerId)
+          : null;
+        if (mappedConv) upsertMappedConversation(mappedConv);
+        const mappedMsg = res?.message
+          ? mapBackendMessage(
+              res.message,
+              viewerId,
+              mappedConv?.otherParticipantLastReadSeq ?? 0
+            )
+          : null;
+        setMessagesByConvId((prev) => {
+          const curr = prev[targetConvId];
+          if (!curr) return prev;
+          const base = mappedMsg ? mergeBackendMessages(curr.items, [mappedMsg]) : curr.items;
+          const updated = base.map((m) =>
+            m.replyTo?.messageId === targetMsgId
+              ? {
+                  ...m,
+                  replyTo: {
+                    ...m.replyTo,
+                    status: 'deleted',
+                    preview: 'Original message deleted.'
+                  }
+                }
+              : m
+          );
+          return { ...prev, [targetConvId]: { ...curr, items: updated } };
+        });
+        if (res?.latestMutationRev != null) {
+          cloudMutationRevWatermarkRef.current.set(
+            targetConvId,
+            Math.max(
+              cloudMutationRevWatermarkRef.current.get(targetConvId) || 0,
+              Number(res.latestMutationRev)
+            )
+          );
+        }
+        return true;
+      } catch (err) {
+        if (!isCurrentScope(epoch, expectedKey)) return null;
+        handleApiErrorSideEffects(err, epoch, expectedKey, { silent: false });
+        throw err;
+      }
+    },
+    [activeConversation?.id, handleApiErrorSideEffects, isCurrentScope, setDemoConversations, upsertMappedConversation]
+  );
+
+  const clearConversation = useCallback(
+    async (convId) => {
+      const targetConvId = toIdStr(convId || activeConversationIdRef.current || activeConversation?.id);
+      if (!targetConvId) return null;
+
+      if (IS_DEMO_MODE) {
+        setDemoConversations((prev) =>
+          prev.map((c) =>
+            c.id === targetConvId
+              ? { ...c, messages: [], unreadCount: 0, cleared: true }
+              : c
+          )
+        );
+        return true;
+      }
+
+      if (!activeAcctKeyRef.current || !userRef.current) return null;
+      const epoch = accountEpochRef.current;
+      const expectedKey = activeAcctKeyRef.current;
+      const viewerId = userRef.current.id;
+
+      try {
+        const res = await chatApi.clearConversation(targetConvId);
+        if (!isCurrentScope(epoch, expectedKey)) return null;
+        if (res?.conversation) {
+          upsertMappedConversation(mapBackendConversation(res.conversation, viewerId));
+        }
+        if (res?.totalUnreadMessages !== undefined || res?.unreadConversationsCount !== undefined) {
+          setUnreadSummary({
+            totalUnreadMessages: Number(res.totalUnreadMessages ?? 0),
+            unreadConversationsCount: Number(res.unreadConversationsCount ?? 0)
+          });
+        }
+        setMessagesByConvId((prev) => ({
+          ...prev,
+          [targetConvId]: {
+            ...createInitialThreadState(),
+            loadedInitial: true
+          }
+        }));
+        setPendingByConvId((prev) => {
+          if (!prev[targetConvId]) return prev;
+          const next = { ...prev };
+          delete next[targetConvId];
+          return next;
+        });
+        return true;
+      } catch (err) {
+        if (!isCurrentScope(epoch, expectedKey)) return null;
+        handleApiErrorSideEffects(err, epoch, expectedKey, { silent: false });
+        throw err;
+      }
+    },
+    [activeConversation?.id, handleApiErrorSideEffects, isCurrentScope, setDemoConversations, upsertMappedConversation]
+  );
+
+  const setConversationArchived = useCallback(
+    async (convId, archived) => {
+      const targetConvId = toIdStr(convId || activeConversationIdRef.current || activeConversation?.id);
+      if (!targetConvId) return null;
+      const flag = Boolean(archived);
+
+      if (IS_DEMO_MODE) {
+        setDemoConversations((prev) =>
+          prev.map((c) => (c.id === targetConvId ? { ...c, archived: flag } : c))
+        );
+        return true;
+      }
+
+      if (!activeAcctKeyRef.current || !userRef.current) return null;
+      const epoch = accountEpochRef.current;
+      const expectedKey = activeAcctKeyRef.current;
+      const viewerId = userRef.current.id;
+
+      try {
+        const res = await chatApi.setConversationArchived(targetConvId, flag);
+        if (!isCurrentScope(epoch, expectedKey)) return null;
+        if (res?.conversation) {
+          const mapped = mapBackendConversation(res.conversation, viewerId);
+          setActiveConversationDetail((prev) => (prev?.id === mapped.id ? mapped : prev));
+          setBackendConversations((prev) => {
+            const matchesCurrentScope =
+              (inboxScopeRef.current === 'archived' && mapped.archived) ||
+              (inboxScopeRef.current === 'active' && !mapped.archived);
+            if (!matchesCurrentScope) {
+              return prev.filter((c) => c.id !== mapped.id);
+            }
+            const idx = prev.findIndex((c) => c.id === mapped.id);
+            if (idx === -1) return sortConversationsDeterministic([mapped, ...prev]);
+            const next = [...prev];
+            next[idx] = { ...next[idx], ...mapped };
+            return sortConversationsDeterministic(next);
+          });
+        }
+        loadInboxPage(1, { silent: true }).catch(() => {});
+        return true;
+      } catch (err) {
+        if (!isCurrentScope(epoch, expectedKey)) return null;
+        handleApiErrorSideEffects(err, epoch, expectedKey, { silent: false });
+        throw err;
+      }
+    },
+    [activeConversation?.id, handleApiErrorSideEffects, isCurrentScope, loadInboxPage, setDemoConversations]
+  );
+
+  const archiveConversation = useCallback(
+    (convId) => setConversationArchived(convId, true),
+    [setConversationArchived]
+  );
+  const unarchiveConversation = useCallback(
+    (convId) => setConversationArchived(convId, false),
+    [setConversationArchived]
+  );
+
   const chatValue = useMemo(
     () => ({
       conversations,
@@ -1762,12 +3210,15 @@ export function ChatProvider({ children }) {
       isOpen,
       isMinimized,
       unreadTotal,
-      unreadConversationsCount: IS_DEMO_MODE
-        ? conversations.filter((c) => (c.unreadCount || 0) > 0).length
-        : unreadSummary.unreadConversationsCount,
+      unreadConversationsCount,
       composerDraft,
       setComposerDraft,
       inboxPagination,
+      inboxScope,
+      setInboxScope,
+      inboxSearchQuery,
+      setInboxSearchQuery,
+      inboxCounts,
       chatStatus,
       openChatWithItem,
       openConversation,
@@ -1776,6 +3227,12 @@ export function ChatProvider({ children }) {
       toggleChat,
       toggleMinimize,
       sendMessage,
+      editMessage,
+      deleteMessageForMe,
+      deleteMessageForEveryone,
+      clearConversation,
+      archiveConversation,
+      unarchiveConversation,
       retryMessage,
       dismissFailedMessage,
       toggleReaction,
@@ -1793,10 +3250,15 @@ export function ChatProvider({ children }) {
       isOpen,
       isMinimized,
       unreadTotal,
-      unreadSummary.unreadConversationsCount,
+      unreadConversationsCount,
       composerDraft,
       setComposerDraft,
       inboxPagination,
+      inboxScope,
+      setInboxScope,
+      inboxSearchQuery,
+      setInboxSearchQuery,
+      inboxCounts,
       chatStatus,
       openChatWithItem,
       openConversation,
@@ -1805,6 +3267,12 @@ export function ChatProvider({ children }) {
       toggleChat,
       toggleMinimize,
       sendMessage,
+      editMessage,
+      deleteMessageForMe,
+      deleteMessageForEveryone,
+      clearConversation,
+      archiveConversation,
+      unarchiveConversation,
       retryMessage,
       dismissFailedMessage,
       toggleReaction,
@@ -1817,5 +3285,44 @@ export function ChatProvider({ children }) {
     ]
   );
 
-  return <ChatContext.Provider value={chatValue}>{children}</ChatContext.Provider>;
+  const activeParticipantLabel = activeConversation?.participant
+    ? activeConversation.participant.shortName || activeConversation.participant.name || 'Conversations'
+    : activeConversation
+      ? 'Conversations'
+      : null;
+
+  const chatSummaryValue = useMemo(
+    () => ({
+      isOpen,
+      isMinimized,
+      unreadTotal,
+      unreadConversationsCount,
+      activeParticipantLabel,
+      openChatWithItem,
+      openConversation,
+      openInbox,
+      closeChat,
+      toggleChat,
+      toggleMinimize
+    }),
+    [
+      isOpen,
+      isMinimized,
+      unreadTotal,
+      unreadConversationsCount,
+      activeParticipantLabel,
+      openChatWithItem,
+      openConversation,
+      openInbox,
+      closeChat,
+      toggleChat,
+      toggleMinimize
+    ]
+  );
+
+  return (
+    <ChatSummaryContext.Provider value={chatSummaryValue}>
+      <ChatContext.Provider value={chatValue}>{children}</ChatContext.Provider>
+    </ChatSummaryContext.Provider>
+  );
 }

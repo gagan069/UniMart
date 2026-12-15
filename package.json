@@ -3,6 +3,17 @@
   "private": true,
   "version": "0.0.0",
   "type": "module",
+  "engines": {
+    "node": "22.x"
+  },
+  "overrides": {
+    "jwks-rsa": {
+      "jose": "5.10.0"
+    },
+    "@vercel/cli-config": {
+      "zod": "^4.6.6"
+    }
+  },
   "scripts": {
     "dev": "vite",
     "build": "vite build",
@@ -11,14 +22,19 @@
     "preview": "vite preview"
   },
   "dependencies": {
-    "@emailjs/browser": "^5.0.3",
+    "@fontsource-variable/playfair-display": "^5.3.1",
+    "@fontsource-variable/plus-jakarta-sans": "^5.3.1",
     "@reduxjs/toolkit": "^2.13.0",
+    "@vercel/blob": "^2.9.0",
     "bootstrap": "^5.3.3",
+    "firebase": "^13.5.0",
+    "firebase-admin": "^14.6.0",
     "material-symbols": "^0.50.0",
     "react": "^19.2.8",
     "react-dom": "^19.2.8",
     "react-redux": "^9.3.0",
-    "react-router-dom": "^7.18.4"
+    "react-router-dom": "^7.18.7",
+    "sharp": "^0.35.6"
   },
   "devDependencies": {
     "@iconify-json/material-symbols": "^1.2.102",
@@ -26,6 +42,7 @@
     "@types/react-dom": "^19.2.3",
     "@vitejs/plugin-react": "^6.0.4",
     "axe-core": "^4.14.1",
+    "firebase-tools": "^15.39.0",
     "oxlint": "^1.75.0",
     "svg2ttf": "^6.1.0",
     "svgicons2svgfont": "^15.0.1",

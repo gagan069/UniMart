@@ -5,6 +5,9 @@
  */
 
 export const MAX_UPLOAD_SIZE_BYTES = 15 * 1024 * 1024;
+export const HEIC_GUIDANCE_MESSAGE =
+  'HEIC/HEIF photos from iPhone are not supported yet. Please upload a JPG, PNG, or WebP photo (on iPhone: Settings -> Camera -> Formats -> Most Compatible).';
+
 const ALLOWED_MIME_TYPES = new Set([
   'image/jpeg',
   'image/jpg',
@@ -13,7 +16,50 @@ const ALLOWED_MIME_TYPES = new Set([
   'image/gif'
 ]);
 
+const HEIC_MIME_TYPES = new Set([
+  'image/heic',
+  'image/heif',
+  'image/heic-sequence',
+  'image/heif-sequence'
+]);
+
+const HEIC_FTYP_BRANDS = new Set(['heic', 'heix', 'hevc', 'hevx', 'mif1', 'msf1']);
+
+export function createHeicUnsupportedError() {
+  const err = new Error(HEIC_GUIDANCE_MESSAGE);
+  err.code = 'UNSUPPORTED_HEIC_FORMAT';
+  return err;
+}
+
+export async function isHeicOrHeifFile(file) {
+  if (!file) return false;
+  const name = String(file.name || '').trim();
+  const mime = String(file.type || '').trim().toLowerCase();
+  if (HEIC_MIME_TYPES.has(mime) || /\.(heic|heif)$/i.test(name)) {
+    return true;
+  }
+  if (typeof file.slice === 'function' && (file.size === undefined || file.size >= 12)) {
+    try {
+      const headerBuffer = await file.slice(0, 16).arrayBuffer();
+      const bytes = new Uint8Array(headerBuffer);
+      if (bytes.length >= 12) {
+        const boxType = String.fromCharCode(bytes[4], bytes[5], bytes[6], bytes[7]);
+        const brand = String.fromCharCode(bytes[8], bytes[9], bytes[10], bytes[11]);
+        if (boxType === 'ftyp' && HEIC_FTYP_BRANDS.has(brand)) {
+          return true;
+        }
+      }
+    } catch {
+      // Ignore header probe read failures and fall through to MIME checks
+    }
+  }
+  return false;
+}
+
 export async function compressImage(file, maxDimension = 1200, quality = 0.75) {
+  if (await isHeicOrHeifFile(file)) {
+    throw createHeicUnsupportedError();
+  }
   return new Promise((resolve, reject) => {
     if (!file || !file.type || !file.type.startsWith('image/')) {
       return reject(new Error(`"${file?.name || 'File'}" is not a valid image.`));

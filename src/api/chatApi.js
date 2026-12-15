@@ -75,6 +75,8 @@ export const chatApi = {
     const params = new URLSearchParams();
     if (opts.page) params.set('page', String(opts.page));
     if (opts.pageSize) params.set('pageSize', String(opts.pageSize));
+    if (opts.scope) params.set('scope', String(opts.scope));
+    if (opts.q) params.set('q', String(opts.q));
     const qs = params.toString();
     return apiRequest(`/api/conversations${qs ? `?${qs}` : ''}`, { signal: opts.signal });
   },
@@ -128,11 +130,17 @@ export const chatApi = {
     return apiRequest(`/api/conversations/${encodeURIComponent(String(conversationId))}`, { signal });
   },
 
-  async getMessages(conversationId, { limit, beforeSeq, afterSeq, signal } = {}) {
+  async getMessages(
+    conversationId,
+    { limit, beforeSeq, afterSeq, updatedAfterMs, afterReactionRev, afterMutationRev, signal } = {}
+  ) {
     const params = new URLSearchParams();
     if (limit != null) params.set('limit', String(limit));
     if (beforeSeq != null) params.set('beforeSeq', String(beforeSeq));
     if (afterSeq != null) params.set('afterSeq', String(afterSeq));
+    if (updatedAfterMs != null) params.set('updatedAfterMs', String(updatedAfterMs));
+    if (afterReactionRev != null) params.set('afterReactionRev', String(afterReactionRev));
+    if (afterMutationRev != null) params.set('afterMutationRev', String(afterMutationRev));
     const qs = params.toString();
     return apiRequest(
       `/api/conversations/${encodeURIComponent(String(conversationId))}/messages${qs ? `?${qs}` : ''}`,
@@ -140,10 +148,21 @@ export const chatApi = {
     );
   },
 
+  async getRealtimeToken({ signal } = {}) {
+    return apiRequest('/api/auth/realtime-token', {
+      method: 'POST',
+      body: JSON.stringify({}),
+      signal
+    });
+  },
+
   /**
    * Send a message in a conversation with idempotency protection via clientMessageId.
    */
-  async sendMessage({ conversationId, senderId, body, clientMessageId } = {}, { signal } = {}) {
+  async sendMessage(
+    { conversationId, senderId, body, clientMessageId, replyToMessageId } = {},
+    { signal } = {}
+  ) {
     if (IS_DEMO_MODE) {
       await delay(150);
       if (!senderId) throw new Error('Authentication required.');
@@ -168,8 +187,51 @@ export const chatApi = {
       method: 'POST',
       body: JSON.stringify({
         body,
-        clientMessageId
+        clientMessageId,
+        ...(replyToMessageId ? { replyToMessageId: String(replyToMessageId) } : {})
       }),
+      signal
+    });
+  },
+
+  async editMessage(conversationId, messageId, body, { expectedMutationRev, signal } = {}) {
+    return apiRequest(
+      `/api/conversations/${encodeURIComponent(String(conversationId))}/messages/${encodeURIComponent(String(messageId))}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({
+          body,
+          ...(expectedMutationRev != null ? { expectedMutationRev } : {})
+        }),
+        signal
+      }
+    );
+  },
+
+  async deleteMessage(conversationId, messageId, { scope = 'me', signal } = {}) {
+    const qs = scope ? `?scope=${encodeURIComponent(String(scope))}` : '';
+    return apiRequest(
+      `/api/conversations/${encodeURIComponent(String(conversationId))}/messages/${encodeURIComponent(String(messageId))}${qs}`,
+      {
+        method: 'DELETE',
+        body: JSON.stringify({ scope }),
+        signal
+      }
+    );
+  },
+
+  async clearConversation(conversationId, { signal } = {}) {
+    return apiRequest(`/api/conversations/${encodeURIComponent(String(conversationId))}/clear`, {
+      method: 'POST',
+      body: JSON.stringify({}),
+      signal
+    });
+  },
+
+  async setConversationArchived(conversationId, archived, { signal } = {}) {
+    return apiRequest(`/api/conversations/${encodeURIComponent(String(conversationId))}/archive`, {
+      method: 'PATCH',
+      body: JSON.stringify({ archived: Boolean(archived) }),
       signal
     });
   },
