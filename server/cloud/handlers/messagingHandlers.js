@@ -1365,15 +1365,6 @@ export function registerCloudMessagingRoutes(router) {
             updatedAtMs: nowMs
           };
           tx.set(convRef, updatedConv, { merge: true });
-    if (isFirstBuyerEnquiry && listingSnap.exists) {
-      tx.set(
-        listingRef,
-        {
-          enquiryCount: Number(listingDoc?.enquiryCount || 0) + 1
-        },
-        { merge: true }
-      );
-    }
           tx.set(
             userInboxRef,
             {
@@ -1426,15 +1417,6 @@ export function registerCloudMessagingRoutes(router) {
           updatedAtMs: nowMs
         };
         tx.set(convRef, updatedConv, { merge: true });
-    if (isFirstBuyerEnquiry && listingSnap.exists) {
-      tx.set(
-        listingRef,
-        {
-          enquiryCount: Number(listingDoc?.enquiryCount || 0) + 1
-        },
-        { merge: true }
-      );
-    }
         tx.set(
           userInboxRef,
           {
