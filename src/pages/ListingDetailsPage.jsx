@@ -53,6 +53,7 @@ import Navbar from '../components/Navbar.jsx';
 import ToastAlert from '../components/ToastAlert.jsx';
 import ProductImageGallery from '../components/ProductImageGallery.jsx';
 import RelatedListings from '../components/RelatedListings.jsx';
+import ReportModal from '../components/ReportModal.jsx';
 import FloatingChatButton from '../components/chat/FloatingChatButton.jsx';
 import '../Dashboard.css';
 import './ListingDetailsPage.css';
@@ -90,6 +91,7 @@ export default function ListingDetailsPage({ isModal = false, onClose = null } =
 
   const [navSearchQuery, setNavSearchQuery] = useState('');
   const [hasLoadedChat, setHasLoadedChat] = useState(false);
+  const [reportModalConfig, setReportModalConfig] = useState(null); // { type: 'listing' | 'seller' }
 
   if (isChatOpen && !isChatMinimized && !hasLoadedChat) {
     setHasLoadedChat(true);
@@ -783,19 +785,40 @@ export default function ListingDetailsPage({ isModal = false, onClose = null } =
                         )}
                       </div>
 
-                      <button
-                        type="button"
-                        className={`unimart-detail-wishlist-pill${isCurrentWishlisted ? ' is-wishlisted' : ''}`}
-                        onClick={(e) => handleWishlistClick(e, item)}
-                        aria-label={isCurrentWishlisted ? 'Remove item from saved wishlist' : 'Save item to wishlist'}
-                        aria-pressed={isCurrentWishlisted}
-                        title={isCurrentWishlisted ? 'Saved to wishlist' : 'Save to wishlist'}
-                      >
-                        <span className="material-symbols-outlined" style={{ fontSize: '18px' }}>
-                          {isCurrentWishlisted ? 'favorite' : 'favorite_border'}
-                        </span>
-                        <span>{isCurrentWishlisted ? 'Saved' : 'Save'}</span>
-                      </button>
+                      <div className="d-flex align-items-center gap-2">
+                        <button
+                          type="button"
+                          className={`unimart-detail-wishlist-pill${isCurrentWishlisted ? ' is-wishlisted' : ''}`}
+                          onClick={(e) => handleWishlistClick(e, item)}
+                          aria-label={isCurrentWishlisted ? 'Remove item from saved wishlist' : 'Save item to wishlist'}
+                          aria-pressed={isCurrentWishlisted}
+                          title={isCurrentWishlisted ? 'Saved to wishlist' : 'Save to wishlist'}
+                        >
+                          <span className="material-symbols-outlined" style={{ fontSize: '18px' }}>
+                            {isCurrentWishlisted ? 'favorite' : 'favorite_border'}
+                          </span>
+                          <span>{isCurrentWishlisted ? 'Saved' : 'Save'}</span>
+                        </button>
+                        {!isOwner && !isNonPublicStatus && (
+                          <button
+                            type="button"
+                            id="detail-report-listing-btn"
+                            className="btn btn-sm btn-outline-secondary rounded-pill d-inline-flex align-items-center gap-1"
+                            onClick={() => {
+                              if (!user) {
+                                redirectGuestToLogin(null, `/listing/${item.id}`);
+                                return;
+                              }
+                              setReportModalConfig({ type: 'listing' });
+                            }}
+                            title="Report this listing"
+                            aria-label="Report this listing"
+                          >
+                            <span className="material-symbols-outlined" style={{ fontSize: '16px' }}>flag</span>
+                            <span className="d-none d-sm-inline">Report</span>
+                          </button>
+                        )}
+                      </div>
                     </div>
 
                     {/* Title */}
@@ -904,11 +927,31 @@ export default function ListingDetailsPage({ isModal = false, onClose = null } =
                         <span className="material-symbols-outlined unimart-spec-icon">person</span>
                         <div>
                           <div className="unimart-spec-label">Listed By</div>
-                          <div className="unimart-spec-val">
-                            {getDisplaySellerName(item, user)}
-                            {item.seller_department && !String(item.seller || '').includes(item.seller_department)
-                              ? ` • ${item.seller_department}`
-                              : ''}
+                          <div className="unimart-spec-val d-flex align-items-center justify-content-between gap-2 flex-wrap">
+                            <span>
+                              {getDisplaySellerName(item, user)}
+                              {item.seller_department && !String(item.seller || '').includes(item.seller_department)
+                                ? ` • ${item.seller_department}`
+                                : ''}
+                            </span>
+                            {!isOwner && item.seller_id && (
+                              <button
+                                type="button"
+                                id="detail-report-seller-btn"
+                                className="btn btn-link btn-sm p-0 text-muted text-decoration-none d-inline-flex align-items-center gap-1"
+                                style={{ fontSize: '0.75rem' }}
+                                onClick={() => {
+                                  if (!user) {
+                                    redirectGuestToLogin(null, `/listing/${item.id}`);
+                                    return;
+                                  }
+                                  setReportModalConfig({ type: 'seller' });
+                                }}
+                              >
+                                <span className="material-symbols-outlined" style={{ fontSize: '14px' }}>flag</span>
+                                <span>Report seller</span>
+                              </button>
+                            )}
                           </div>
                         </div>
                       </div>
@@ -1041,6 +1084,19 @@ export default function ListingDetailsPage({ isModal = false, onClose = null } =
         </Suspense>
       )}
       {!listingForm.isSellModalOpen && <FloatingChatButton />}
+
+      {item && (
+        <ReportModal
+          isOpen={Boolean(reportModalConfig)}
+          onClose={() => setReportModalConfig(null)}
+          type={reportModalConfig?.type || 'listing'}
+          targetListingId={item.id}
+          targetTitle={item.title}
+          targetSellerId={item.seller_id}
+          targetSellerName={getDisplaySellerName(item, user)}
+          user={user}
+        />
+      )}
     </div>
   );
 }

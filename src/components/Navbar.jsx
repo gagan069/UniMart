@@ -13,6 +13,7 @@ import { useSearchAutocomplete } from '../hooks/useSearchAutocomplete.js';
 import SearchSuggestions from './SearchSuggestions.jsx';
 import ListingImage from './ListingImage.jsx';
 import MeetupReviewModal from './MeetupReviewModal.jsx';
+import FeedbackModal from './FeedbackModal.jsx';
 
 const Navbar = memo(function Navbar({
   handleGoToLogin,
@@ -41,6 +42,7 @@ const Navbar = memo(function Navbar({
   const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
   const [isCartOpen, setIsCartOpen] = useState(false);
   const [pendingAdminNotif, setPendingAdminNotif] = useState(null);
+  const [isFeedbackOpen, setIsFeedbackOpen] = useState(false);
   const [mobileActiveTab, setMobileActiveTab] = useState(mobileNavActiveTab);
   const [prevNavTab, setPrevNavTab] = useState(mobileNavActiveTab);
   const [prevUserId, setPrevUserId] = useState(() => user?.id || null);
@@ -149,9 +151,12 @@ const Navbar = memo(function Navbar({
 
     document.addEventListener('mousedown', handleClickOutside);
     document.addEventListener('keydown', handleKeyDown);
+    const openFeedbackListener = () => setIsFeedbackOpen(true);
+    window.addEventListener('unimart:open-feedback', openFeedbackListener);
     return () => {
       document.removeEventListener('mousedown', handleClickOutside);
       document.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('unimart:open-feedback', openFeedbackListener);
     };
   }, []);
 
@@ -785,6 +790,25 @@ const Navbar = memo(function Navbar({
                     </div>
                   ) : null}
 
+                  {/* Send Website Feedback */}
+                  <div className="py-1 border-bottom">
+                    <button
+                      type="button"
+                      id="nav-dropdown-feedback-btn"
+                      className="dropdown-item d-flex align-items-center gap-2 px-3 py-2 fw-semibold"
+                      style={{ fontSize: '0.8rem' }}
+                      onClick={() => {
+                        setIsUserMenuOpen(false);
+                        setIsFeedbackOpen(true);
+                      }}
+                    >
+                      <span className="material-symbols-outlined" style={{ fontSize: '16px', color: 'var(--unimart-maroon)' }}>
+                        rate_review
+                      </span>
+                      <span>Send Feedback</span>
+                    </button>
+                  </div>
+
                   {/* Sign Out */}
                   <div className="p-2">
                     <button
@@ -925,6 +949,18 @@ const Navbar = memo(function Navbar({
                   <span>Admin Dashboard</span>
                 </button>
               ) : null}
+
+              <button
+                type="button"
+                className="btn btn-light border rounded-pill py-2 px-3 d-flex align-items-center justify-content-center gap-2 fw-semibold"
+                onClick={() => {
+                  setIsUserMenuOpen(false);
+                  setIsFeedbackOpen(true);
+                }}
+              >
+                <span className="material-symbols-outlined" style={{ fontSize: '18px', color: 'var(--unimart-maroon)' }}>rate_review</span>
+                <span>Send Feedback</span>
+              </button>
 
               <button
                 type="button"
@@ -1078,6 +1114,12 @@ const Navbar = memo(function Navbar({
           }
           if (closeMeetupReview) closeMeetupReview();
         }}
+      />
+
+      <FeedbackModal
+        isOpen={isFeedbackOpen}
+        onClose={() => setIsFeedbackOpen(false)}
+        user={user}
       />
 
       {pendingAdminNotif && (

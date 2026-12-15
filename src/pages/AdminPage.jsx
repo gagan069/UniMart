@@ -27,6 +27,8 @@ import AdminSummaryStrip from '../components/admin/AdminSummaryStrip.jsx';
 import AdminListingInspector from '../components/admin/AdminListingInspector.jsx';
 import AdminConfirmModal from '../components/admin/AdminConfirmModal.jsx';
 import AdminEditDiffViewer from '../components/admin/AdminEditDiffViewer.jsx';
+import AdminReportsPanel from '../components/admin/AdminReportsPanel.jsx';
+import AdminFeedbackPanel from '../components/admin/AdminFeedbackPanel.jsx';
 import Pagination from '../components/Pagination.jsx';
 import { categories } from '../lib/categories.js';
 import { CATEGORY_THEME_MAP, resolveCategoryId, formatListingPrice } from '../lib/constants.js';
@@ -836,6 +838,10 @@ export default function AdminPage() {
   const viewTitle =
     activeView === 'pending'
       ? 'Pending approvals'
+      : activeView === 'reports'
+      ? 'Trust & safety reports'
+      : activeView === 'feedback'
+      ? 'Website feedback'
       : activeView === 'catalog'
       ? statusFilter === 'All'
         ? 'All marketplace listings'
@@ -852,6 +858,10 @@ export default function AdminPage() {
   const viewSubtitle =
     activeView === 'pending'
       ? 'Evaluate new student submissions and proposed listing updates before publishing.'
+      : activeView === 'reports'
+      ? 'Investigate student-submitted listing and seller safety reports.'
+      : activeView === 'feedback'
+      ? 'Review student feature suggestions, bug reports, and usability feedback.'
       : activeView === 'catalog'
       ? 'Browse, check status, inspect, or remove campus listings.'
       : 'Campus moderation queue and listing catalog for student submissions.';
@@ -1018,7 +1028,30 @@ export default function AdminPage() {
               totalMarketValue={totalMarketValue}
               isLoading={listingsStatus === 'loading'}
               onSelectStatus={handleStatusPillSelect}
+              onSelectView={(v) => setActiveView(v)}
             />
+
+            {activeView === 'reports' && (
+              <AdminReportsPanel
+                user={user}
+                refreshNonce={adminRefreshNonce}
+                showToast={showToast}
+                onOpenListingInCatalog={(lid) => {
+                  setActiveView('catalog');
+                  setStatusFilter('All');
+                  setSelectedId(String(lid));
+                }}
+                onCountersChanged={triggerAdminRefresh}
+              />
+            )}
+
+            {activeView === 'feedback' && (
+              <AdminFeedbackPanel
+                refreshNonce={adminRefreshNonce}
+                showToast={showToast}
+                onCountersChanged={triggerAdminRefresh}
+              />
+            )}
 
             {/* Error State */}
             {listingsStatus === 'failed' && (

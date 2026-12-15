@@ -68,6 +68,22 @@ const AdminSidebar = memo(function AdminSidebar({
       icon: 'sell',
       count: counts.sold,
       isActive: activeView === 'catalog' && statusFilter === 'Sold'
+    },
+    {
+      id: 'reports',
+      label: 'Reports',
+      icon: 'flag',
+      count: counts.openReports || 0,
+      highlight: (counts.openReports || 0) > 0,
+      isActive: activeView === 'reports'
+    },
+    {
+      id: 'feedback',
+      label: 'Feedback',
+      icon: 'rate_review',
+      count: counts.unreviewedFeedback || 0,
+      highlight: (counts.unreviewedFeedback || 0) > 0,
+      isActive: activeView === 'feedback'
     }
   ];
 
@@ -78,6 +94,8 @@ const AdminSidebar = memo(function AdminSidebar({
     else if (item.id === 'catalog-approved') onSelectView('catalog', 'Approved');
     else if (item.id === 'catalog-rejected') onSelectView('catalog', 'Rejected');
     else if (item.id === 'catalog-sold') onSelectView('catalog', 'Sold');
+    else if (item.id === 'reports') onSelectView('reports', 'All');
+    else if (item.id === 'feedback') onSelectView('feedback', 'All');
     if (isMobileOpen) onCloseMobile();
   };
 

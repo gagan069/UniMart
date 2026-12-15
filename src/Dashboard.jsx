@@ -1168,6 +1168,20 @@ export default function Dashboard({ onGoToLogin }) {
             >
               Student Maker Guidelines
             </button>
+            <button
+              type="button"
+              id="footer-send-feedback-btn"
+              className="btn btn-link p-0 text-muted small text-decoration-none"
+              onClick={() => {
+                if (!user) {
+                  handleGoToLogin();
+                  return;
+                }
+                window.dispatchEvent(new CustomEvent('unimart:open-feedback'));
+              }}
+            >
+              Send Feedback
+            </button>
           </div>
         </div>
       </footer>
