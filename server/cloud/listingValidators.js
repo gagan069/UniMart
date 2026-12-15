@@ -364,6 +364,9 @@ export function validateListingSearchQuery(searchParams) {
     throw ApiError.badRequest('INVALID_SORT', 'Unsupported sort option.');
   }
 
+  const rawSellerId = getParam('sellerId') || getParam('seller_id');
+  const sellerId = rawSellerId ? validateCloudId(rawSellerId, 'INVALID_SELLER_ID', 'Seller ID') : null;
+
   const page = parsePositiveIntParam(getParam('page'), DEFAULT_PAGE, 'page');
   const requestedPageSize = parsePositiveIntParam(
     getParam('pageSize') || getParam('limit'),
@@ -373,6 +376,7 @@ export function validateListingSearchQuery(searchParams) {
   const pageSize = Math.min(requestedPageSize, MAX_PAGE_SIZE);
 
   return {
+    q: rawQ || '',
     terms,
     categoryId,
     subcategoryId,
@@ -381,6 +385,7 @@ export function validateListingSearchQuery(searchParams) {
     maxPrice,
     meetupSpot,
     meetupSpotLower: meetupSpot ? meetupSpot.toLowerCase() : null,
+    sellerId,
     sort,
     page,
     pageSize

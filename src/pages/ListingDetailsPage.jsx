@@ -548,8 +548,24 @@ export default function ListingDetailsPage({ isModal = false, onClose = null } =
 
   const relatedListings = useMemo(() => {
     const pool = !IS_DEMO_MODE && detailState.relatedPool.length > 0 ? detailState.relatedPool : visibleListings;
-    return getRelatedListings(item, pool, 4);
+    return getRelatedListings(item, pool, 6);
   }, [item, detailState.relatedPool, visibleListings]);
+
+  const moreFromSellerListings = useMemo(() => {
+    if (!item?.seller_id) return [];
+    if (IS_DEMO_MODE) {
+      return visibleListings
+        .filter(
+          (cand) =>
+            cand &&
+            String(cand.id) !== String(item.id) &&
+            String(cand.seller_id || cand.sellerId) === String(item.seller_id) &&
+            cand.status === 'approved'
+        )
+        .slice(0, 6);
+    }
+    return sellerOtherItems.filter((cand) => String(cand.id) !== String(item.id));
+  }, [item?.id, item?.seller_id, visibleListings, sellerOtherItems]);
 
   const selectedCategoryObj = categories.find((c) => c.id === listingForm.formData.category_id);
   const isBooksCategory = selectedCategoryObj?.name === 'Books & Notes' || selectedCategoryObj?.id === 'books-notes';

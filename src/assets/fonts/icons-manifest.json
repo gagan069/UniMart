@@ -1,8 +1,8 @@
 {
   "sourceFontBytes": 4029180,
-  "subsetFontBytes": 12876,
+  "subsetFontBytes": 12896,
   "reductionPercent": 99.68,
-  "iconCount": 150,
+  "iconCount": 151,
   "skippedNonIconIdentifiers": [],
   "icons": [
     "add",
@@ -21,6 +21,7 @@
     "bed",
     "block",
     "book",
+    "bookmark_add",
     "broken_image",
     "bug_report",
     "calendar_today",

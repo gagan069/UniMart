@@ -174,6 +174,7 @@ function buildPublicQueryString(query = {}) {
     params.set('maxPrice', String(query.maxPrice));
   }
   if (query.meetupSpot && String(query.meetupSpot).trim()) params.set('meetupSpot', String(query.meetupSpot).trim());
+  if (query.sellerId && String(query.sellerId).trim()) params.set('sellerId', String(query.sellerId).trim());
   if (query.sort && query.sort !== 'default') params.set('sort', String(query.sort));
   if (query.page) params.set('page', String(query.page));
   if (query.pageSize) params.set('pageSize', String(query.pageSize));
@@ -216,6 +217,39 @@ export const listingsApi = {
       return { items: [] };
     }
     const res = await apiRequest('/api/listings/mine', { signal });
+    const items = Array.isArray(res.items) ? res.items.map(normalizeBackendListing).filter(Boolean) : [];
+    return { items };
+  },
+
+  async getListingsByIds(ids = [], { signal } = {}) {
+    const cleanIds = [...new Set((ids || []).map((id) => String(id).trim()).filter(Boolean))].slice(0, 20);
+    if (cleanIds.length === 0) return { items: [] };
+    if (IS_DEMO_MODE) {
+      const res = await demoListingsApi.getListings({});
+      const idSet = new Set(cleanIds);
+      return { items: (res.data || []).filter((item) => idSet.has(String(item.id)) && item.status === 'approved') };
+    }
+    const res = await apiRequest(`/api/listings?ids=${encodeURIComponent(cleanIds.join(','))}`, { signal });
+    const items = Array.isArray(res.items) ? res.items.map(normalizeBackendListing).filter(Boolean) : [];
+    return { items };
+  },
+
+  async getSellerPublicListings(sellerId, { excludeListingId = null, limit = 6, signal } = {}) {
+    if (!sellerId) return { items: [] };
+    if (IS_DEMO_MODE) {
+      const res = await demoListingsApi.getListings({});
+      const items = (res.data || []).filter(
+        (item) =>
+          item &&
+          String(item.seller_id || item.sellerId) === String(sellerId) &&
+          item.status === 'approved' &&
+          (!excludeListingId || String(item.id) !== String(excludeListingId))
+      );
+      return { items: items.slice(0, limit) };
+    }
+    const params = new URLSearchParams({ limit: String(limit) });
+    if (excludeListingId) params.set('excludeListingId', String(excludeListingId));
+    const res = await apiRequest(`/api/sellers/${encodeURIComponent(sellerId)}/listings?${params.toString()}`, { signal });
     const items = Array.isArray(res.items) ? res.items.map(normalizeBackendListing).filter(Boolean) : [];
     return { items };
   },

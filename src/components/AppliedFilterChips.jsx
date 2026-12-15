@@ -12,6 +12,8 @@ export default function AppliedFilterChips({
   onRemoveCondition,
   meetupSpot = '',
   onClearMeetupSpot,
+  sellerId = '',
+  onClearSeller,
   categories = [],
   onResetAll
 }) {
@@ -20,8 +22,9 @@ export default function AppliedFilterChips({
   const hasPrice = minPrice !== '' || maxPrice !== '';
   const hasConditions = Array.isArray(selectedConditions) && selectedConditions.length > 0;
   const hasMeetup = Boolean(meetupSpot && meetupSpot.trim());
+  const hasSeller = Boolean(sellerId && String(sellerId).trim());
 
-  if (!hasCategory && !hasSearch && !hasPrice && !hasConditions && !hasMeetup) {
+  if (!hasCategory && !hasSearch && !hasPrice && !hasConditions && !hasMeetup && !hasSeller) {
     return null;
   }
 
@@ -108,6 +111,21 @@ export default function AppliedFilterChips({
             className="unimart-chip-remove"
             aria-label="Remove meetup spot filter"
             onClick={onClearMeetupSpot}
+          >
+            <span className="material-symbols-outlined" style={{ fontSize: '14px' }}>close</span>
+          </button>
+        </span>
+      )}
+
+      {hasSeller && (
+        <span className="unimart-applied-chip">
+          <span className="text-muted">Seller:</span>
+          <strong>Selected Seller</strong>
+          <button
+            type="button"
+            className="unimart-chip-remove"
+            aria-label="Clear seller filter"
+            onClick={onClearSeller}
           >
             <span className="material-symbols-outlined" style={{ fontSize: '14px' }}>close</span>
           </button>

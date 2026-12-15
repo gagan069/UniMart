@@ -16,6 +16,7 @@ import { registerCloudNotificationRoutes } from './handlers/notificationHandlers
 import { registerCloudMessagingRoutes } from './handlers/messagingHandlers.js';
 import { registerCloudReportAndFeedbackRoutes } from './handlers/reportFeedbackHandlers.js';
 import { registerCloudSellerReviewRoutes } from './handlers/sellerReviewHandlers.js';
+import { registerCloudSavedSearchRoutes } from './handlers/savedSearchHandlers.js';
 
 let sharedRouter = null;
 
@@ -29,6 +30,7 @@ export function createCloudRouter() {
   registerCloudMessagingRoutes(router);
   registerCloudReportAndFeedbackRoutes(router);
   registerCloudSellerReviewRoutes(router);
+  registerCloudSavedSearchRoutes(router);
   return router;
 }
 

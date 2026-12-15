@@ -32,6 +32,11 @@ import { toggleWishlistItem } from './store/slices/wishlistSlice.js';
 import { savePendingAuthIntent, consumePendingAuthIntent } from './lib/pendingAuthIntent.js';
 import { useListingForm } from './hooks/useListingForm.js';
 import ToastAlert from './components/ToastAlert.jsx';
+import ListingCard from './components/ListingCard.jsx';
+import {
+  clearRecentlyViewed,
+  getRecentlyViewedEntries
+} from './lib/recentlyViewed.js';
 
 import {
   CONDITION_OPTIONS,
@@ -104,6 +109,7 @@ export default function Dashboard({ onGoToLogin }) {
   const maxPrice = browseState.maxPrice;
   const selectedConditions = browseState.conditions;
   const meetupSpot = browseState.meetupSpot;
+  const sellerId = browseState.sellerId;
   const sortBy = browseState.sort;
   const currentPage = browseState.page;
   const catalogTab = user && browseState.tab === 'my' ? 'my' : 'all';
@@ -194,7 +200,8 @@ export default function Dashboard({ onGoToLogin }) {
         minPrice: '',
         maxPrice: '',
         conditions: [],
-        meetupSpot: ''
+        meetupSpot: '',
+        sellerId: ''
       },
       { resetPage: true }
     );
@@ -349,6 +356,7 @@ export default function Dashboard({ onGoToLogin }) {
       minPrice,
       maxPrice,
       meetupSpot,
+      sellerId,
       sortBy,
       currentPage,
       refreshNonce
@@ -370,6 +378,7 @@ export default function Dashboard({ onGoToLogin }) {
           minPrice,
           maxPrice,
           meetupSpot,
+          sellerId,
           sort: sortBy,
           page: currentPage,
           pageSize: 25
@@ -404,6 +413,7 @@ export default function Dashboard({ onGoToLogin }) {
     minPrice,
     maxPrice,
     meetupSpot,
+    sellerId,
     sortBy,
     currentPage,
     refreshNonce
@@ -733,7 +743,8 @@ export default function Dashboard({ onGoToLogin }) {
       minPrice,
       maxPrice,
       conditions: selectedConditions,
-      meetupSpot
+      meetupSpot,
+      sellerId
     });
     return sortListings(filtered, sortBy);
   }, [
@@ -746,8 +757,50 @@ export default function Dashboard({ onGoToLogin }) {
     maxPrice,
     selectedConditions,
     meetupSpot,
+    sellerId,
     sortBy
   ]);
+
+  // Recently Viewed items (browser-local per account, hydrated cleanly in at most 1 batch call)
+  const [recentHistoryVersion, setRecentHistoryVersion] = useState(0);
+  const [recentFetchedItems, setRecentFetchedItems] = useState([]);
+  const recentIds = useMemo(
+    () => getRecentlyViewedEntries(user).map((e) => String(e.id)),
+    [user, recentHistoryVersion] // eslint-disable-line react-hooks/exhaustive-deps
+  );
+
+  useEffect(() => {
+    if (recentIds.length === 0) {
+      Promise.resolve().then(() => setRecentFetchedItems([]));
+      return undefined;
+    }
+    const knownMap = new Map(
+      [...allListings, ...backendPublicState.items].map((i) => [String(i.id), i])
+    );
+    const missingIds = recentIds.filter((rid) => !knownMap.has(rid));
+    if (missingIds.length === 0) return undefined;
+    const controller = new AbortController();
+    listingsApi
+      .getListingsByIds(missingIds, { signal: controller.signal })
+      .then((res) => {
+        if (!controller.signal.aborted) {
+          setRecentFetchedItems(res.items || []);
+        }
+      })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [recentIds, allListings, backendPublicState.items]);
+
+  const recentlyViewedItems = useMemo(() => {
+    if (recentIds.length === 0) return [];
+    const lookup = new Map();
+    for (const item of [...recentFetchedItems, ...backendPublicState.items, ...allListings]) {
+      if (item?.id != null && item.status === 'approved') {
+        lookup.set(String(item.id), item);
+      }
+    }
+    return recentIds.map((rid) => lookup.get(rid)).filter(Boolean).slice(0, 12);
+  }, [recentIds, recentFetchedItems, backendPublicState.items, allListings]);
 
   const handleDeleteListingClick = useCallback(
     async (e, item) => {
@@ -1042,6 +1095,7 @@ export default function Dashboard({ onGoToLogin }) {
           maxPrice={maxPrice}
           selectedConditions={selectedConditions}
           meetupSpot={meetupSpot}
+          sellerId={sellerId}
           sortBy={sortBy}
           onSortChange={handleSortChange}
           availableConditions={availableConditions}
@@ -1056,6 +1110,8 @@ export default function Dashboard({ onGoToLogin }) {
             )
           }
           onClearMeetupSpot={() => updateBrowseState({ meetupSpot: '' }, { resetPage: true })}
+          onClearSeller={() => updateBrowseState({ sellerId: '' }, { resetPage: true })}
+          onNotify={setAdminAlert}
           currentPage={currentPage}
           onPageChange={handlePageChange}
           serverPagination={!IS_DEMO_MODE && catalogTab === 'all' ? backendPublicState.pagination : null}
@@ -1075,6 +1131,52 @@ export default function Dashboard({ onGoToLogin }) {
           onToggleSoldClick={handleToggleSoldClick}
           onOpenListing={handleOpenListing}
         />
+
+        {/* Recently Viewed Products (Local browser history for current account) */}
+        {recentlyViewedItems.length > 0 && catalogTab === 'all' && (
+          <section className="mb-5" id="recently-viewed-section" aria-label="Recently Viewed Products">
+            <div className="d-flex align-items-center justify-content-between flex-wrap gap-2 mb-3">
+              <div>
+                <h3 className="unimart-section-title mb-0" style={{ fontSize: '1.25rem' }}>
+                  <span>Recently Viewed</span>
+                </h3>
+                <p className="text-muted small mb-0">
+                  Items you recently opened on this device
+                </p>
+              </div>
+              <button
+                type="button"
+                id="clear-recently-viewed-btn"
+                className="btn btn-sm btn-outline-secondary rounded-pill px-3"
+                onClick={() => {
+                  clearRecentlyViewed(user);
+                  setRecentFetchedItems([]);
+                  setRecentHistoryVersion((v) => v + 1);
+                }}
+              >
+                Clear History
+              </button>
+            </div>
+            <div className="unimart-products-grid">
+              {recentlyViewedItems.slice(0, 6).map((item) => (
+                <ListingCard
+                  key={`recent-${item.id}`}
+                  item={item}
+                  user={user}
+                  catalogTab="all"
+                  photoIndex={cardPhotoIndex[item.id] || 0}
+                  onPrevPhoto={handlePrevPhoto}
+                  onNextPhoto={handleNextPhoto}
+                  onSelectPhoto={(id, idx) => setCardPhotoIndex((prev) => ({ ...prev, [id]: idx }))}
+                  onWishlistClick={handleWishlistClick}
+                  onChatClick={handleChatClick}
+                  onBuyClick={handleBuyClick}
+                  onOpenListing={handleOpenListing}
+                />
+              ))}
+            </div>
+          </section>
+        )}
 
         {/* Sell CTA Banner */}
         <div className="rounded-4 p-4 p-lg-5 mb-5 text-white position-relative overflow-hidden" style={{ background: 'linear-gradient(135deg, var(--unimart-maroon) 0%, var(--unimart-maroon-dark) 100%)' }}>
