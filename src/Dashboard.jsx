@@ -775,7 +775,7 @@ export default function Dashboard({ onGoToLogin }) {
       return undefined;
     }
     const knownMap = new Map(
-      [...allListings, ...backendPublicState.items].map((i) => [String(i.id), i])
+      [...rawListings, ...backendPublicState.items].map((i) => [String(i.id), i])
     );
     const missingIds = recentIds.filter((rid) => !knownMap.has(rid));
     if (missingIds.length === 0) return undefined;
@@ -789,18 +789,18 @@ export default function Dashboard({ onGoToLogin }) {
       })
       .catch(() => {});
     return () => controller.abort();
-  }, [recentIds, allListings, backendPublicState.items]);
+  }, [recentIds, rawListings, backendPublicState.items]);
 
   const recentlyViewedItems = useMemo(() => {
     if (recentIds.length === 0) return [];
     const lookup = new Map();
-    for (const item of [...recentFetchedItems, ...backendPublicState.items, ...allListings]) {
+    for (const item of [...recentFetchedItems, ...backendPublicState.items, ...rawListings]) {
       if (item?.id != null && item.status === 'approved') {
         lookup.set(String(item.id), item);
       }
     }
     return recentIds.map((rid) => lookup.get(rid)).filter(Boolean).slice(0, 12);
-  }, [recentIds, recentFetchedItems, backendPublicState.items, allListings]);
+  }, [recentIds, recentFetchedItems, backendPublicState.items, rawListings]);
 
   const handleDeleteListingClick = useCallback(
     async (e, item) => {

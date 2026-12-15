@@ -23,6 +23,14 @@ import {
   getListingSavings,
   getRelatedListings
 } from '../lib/listingUtils.js';
+import { recordRecentlyViewed } from '../lib/recentlyViewed.js';
+import {
+  canUseNativeShare,
+  copyListingLink,
+  getWhatsAppListingShareUrl,
+  isShareablePublicListing,
+  shareListingNative
+} from '../lib/shareUtils.js';
 import {
   fetchListings,
   updateListing as updateListingAction,
@@ -93,6 +101,8 @@ export default function ListingDetailsPage({ isModal = false, onClose = null } =
   const [navSearchQuery, setNavSearchQuery] = useState('');
   const [hasLoadedChat, setHasLoadedChat] = useState(false);
   const [reportModalConfig, setReportModalConfig] = useState(null); // { type: 'listing' | 'seller' }
+  const [isShareMenuOpen, setIsShareMenuOpen] = useState(false);
+  const [sellerOtherItems, setSellerOtherItems] = useState([]);
 
   if (isChatOpen && !isChatMinimized && !hasLoadedChat) {
     setHasLoadedChat(true);
@@ -206,6 +216,16 @@ export default function ListingDetailsPage({ isModal = false, onClose = null } =
             })
             .catch(() => {});
         }
+        if (fetched?.seller_id) {
+          listingsApi
+            .getSellerPublicListings(fetched.seller_id, { excludeListingId: fetched.id, limit: 6 }, { signal: controller.signal })
+            .then((sRes) => {
+              if (!controller.signal.aborted) {
+                setSellerOtherItems(sRes.items || []);
+              }
+            })
+            .catch(() => {});
+        }
       })
       .catch((err) => {
         settled = true;
@@ -271,6 +291,12 @@ export default function ListingDetailsPage({ isModal = false, onClose = null } =
     if (closeChat) closeChat();
     navigate('/login');
   };
+
+  useEffect(() => {
+    if (item?.id && item?.status === 'approved') {
+      recordRecentlyViewed(user, item.id);
+    }
+  }, [item?.id, item?.status, user]);
 
   useEffect(() => {
     document.title = item ? `${item.title} | UNIMART` : 'Listing Details | UNIMART';
@@ -816,6 +842,83 @@ export default function ListingDetailsPage({ isModal = false, onClose = null } =
                           </span>
                           <span>{isCurrentWishlisted ? 'Saved' : 'Save'}</span>
                         </button>
+                        {isShareablePublicListing(item) && (
+                          <div className="position-relative">
+                            <button
+                              type="button"
+                              id="detail-share-btn"
+                              className="btn btn-sm btn-outline-secondary rounded-pill d-inline-flex align-items-center gap-1"
+                              onClick={() => setIsShareMenuOpen((prev) => !prev)}
+                              aria-expanded={isShareMenuOpen}
+                              title="Share listing"
+                            >
+                              <span className="material-symbols-outlined" style={{ fontSize: '16px' }}>share</span>
+                              <span className="d-none d-sm-inline">Share</span>
+                            </button>
+                            {isShareMenuOpen && (
+                              <div
+                                className="card shadow-lg border rounded-3 p-1 position-absolute end-0 mt-1"
+                                style={{ minWidth: '185px', zIndex: 30 }}
+                                role="menu"
+                              >
+                                <button
+                                  type="button"
+                                  role="menuitem"
+                                  id="share-copy-link-btn"
+                                  className="dropdown-item rounded-2 d-flex align-items-center gap-2 small py-2"
+                                  onClick={async () => {
+                                    setIsShareMenuOpen(false);
+                                    const res = await copyListingLink(item);
+                                    if (res.ok) {
+                                      setAdminAlert({ type: 'success', text: 'Product link copied to clipboard.' });
+                                    } else {
+                                      setAdminAlert({
+                                        type: 'error',
+                                        text: 'Unable to copy link automatically. Please copy the URL from your browser address bar.'
+                                      });
+                                    }
+                                  }}
+                                >
+                                  <span className="material-symbols-outlined" style={{ fontSize: '16px' }}>content_copy</span>
+                                  <span>Copy product link</span>
+                                </button>
+                                <a
+                                  href={getWhatsAppListingShareUrl(item)}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  role="menuitem"
+                                  id="share-whatsapp-link"
+                                  className="dropdown-item rounded-2 d-flex align-items-center gap-2 small py-2"
+                                  onClick={() => setIsShareMenuOpen(false)}
+                                >
+                                  <span className="material-symbols-outlined" style={{ fontSize: '16px' }}>chat</span>
+                                  <span>Share on WhatsApp</span>
+                                </a>
+                                {canUseNativeShare() && (
+                                  <button
+                                    type="button"
+                                    role="menuitem"
+                                    id="share-native-btn"
+                                    className="dropdown-item rounded-2 d-flex align-items-center gap-2 small py-2"
+                                    onClick={async () => {
+                                      setIsShareMenuOpen(false);
+                                      const res = await shareListingNative(item);
+                                      if (!res.ok && !res.cancelled) {
+                                        setAdminAlert({
+                                          type: 'error',
+                                          text: 'Device sharing is unavailable here. Try Copy product link instead.'
+                                        });
+                                      }
+                                    }}
+                                  >
+                                    <span className="material-symbols-outlined" style={{ fontSize: '16px' }}>share</span>
+                                    <span>More share options</span>
+                                  </button>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        )}
                         {!isOwner && !isNonPublicStatus && (
                           <button
                             type="button"
@@ -1037,8 +1140,31 @@ export default function ListingDetailsPage({ isModal = false, onClose = null } =
                 />
               )}
 
-              {/* Related Products Discovery */}
+              {/* More Listings from Same Seller */}
+              {moreFromSellerListings.length > 0 && (
+                <RelatedListings
+                  sectionId="more-from-seller-section"
+                  title={`More from ${getDisplaySellerName(item, user)}`}
+                  subtitle="Other approved campus listings from this seller"
+                  actionLabel="View All"
+                  onActionClick={() => {
+                    onClose?.();
+                    navigate(`/?sellerId=${encodeURIComponent(item.seller_id)}`);
+                  }}
+                  items={moreFromSellerListings}
+                  user={user}
+                  onOpenListing={handleOpenListing}
+                  onWishlistClick={handleWishlistClick}
+                  onChatClick={handleChatClick}
+                  onBuyClick={handleBuyClick}
+                />
+              )}
+
+              {/* Similar Product Recommendations */}
               <RelatedListings
+                sectionId="similar-products-section"
+                title="Similar Products"
+                subtitle="More available campus items from similar categories"
                 items={relatedListings}
                 user={user}
                 onOpenListing={handleOpenListing}
