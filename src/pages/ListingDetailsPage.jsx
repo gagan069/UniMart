@@ -71,7 +71,7 @@ function formatListedDate(isoString) {
   }).format(date);
 }
 
-export default function ListingDetailsPage() {
+export default function ListingDetailsPage({ isModal = false, onClose = null } = {}) {
   const { id } = useParams();
   const navigate = useNavigate();
   const location = useLocation();
@@ -133,10 +133,12 @@ export default function ListingDetailsPage() {
     }
   });
 
-  // Scroll to top when opening or switching listing details
+  // Scroll to top when opening or switching listing details (standalone page only)
   useEffect(() => {
-    window.scrollTo({ top: 0, behavior: 'auto' });
-  }, [id]);
+    if (!isModal) {
+      window.scrollTo({ top: 0, behavior: 'auto' });
+    }
+  }, [id, isModal]);
 
   const userId = user?.id || null;
   const userRole = user?.role || null;
@@ -275,6 +277,10 @@ export default function ListingDetailsPage() {
   }, [item]);
 
   const handleBackToMarketplace = () => {
+    if (isModal && onClose) {
+      onClose();
+      return;
+    }
     navigate(backTarget);
   };
 
@@ -290,7 +296,10 @@ export default function ListingDetailsPage() {
   const handleOpenListing = (targetItem) => {
     if (!targetItem) return;
     navigate(`/listing/${targetItem.id}`, {
-      state: { from: backTarget }
+      state: {
+        from: backTarget,
+        ...(location.state?.backgroundLocation ? { backgroundLocation: location.state.backgroundLocation } : {})
+      }
     });
   };
 
@@ -574,34 +583,36 @@ export default function ListingDetailsPage() {
 
   return (
     <div className="unimart-dashboard-wrap unimart-detail-page-wrap">
-      <Navbar
-        handleGoToLogin={handleGoToLogin}
-        searchQuery={navSearchQuery}
-        setSearchQuery={setNavSearchQuery}
-        categories={categories}
-        selectedCategory="All"
-        setSelectedCategory={(catId) => {
-          navigate(catId === 'All' ? '/' : `/?category=${encodeURIComponent(catId)}`);
-        }}
-        visibleListings={visibleListings}
-        onNavigateToListing={(target) => handleOpenListing(target)}
-        handleSellClick={handleSellClickWithAuth}
-        onSearchSubmit={handleNavSearchSubmit}
-        onSavedClick={() => {
-          if (!user) {
-            redirectGuestToLogin(null, '/saved');
-            return;
-          }
-          navigate('/saved');
-        }}
-        theme={theme}
-        toggleTheme={toggleTheme}
-        user={user}
-        logout={logout}
-        closeChat={closeChat}
-        navigate={navigate}
-        hideMobileBottomNav={isAllowed && !canOwnerManage}
-      />
+      {!isModal && (
+        <Navbar
+          handleGoToLogin={handleGoToLogin}
+          searchQuery={navSearchQuery}
+          setSearchQuery={setNavSearchQuery}
+          categories={categories}
+          selectedCategory="All"
+          setSelectedCategory={(catId) => {
+            navigate(catId === 'All' ? '/' : `/?category=${encodeURIComponent(catId)}`);
+          }}
+          visibleListings={visibleListings}
+          onNavigateToListing={(target) => handleOpenListing(target)}
+          handleSellClick={handleSellClickWithAuth}
+          onSearchSubmit={handleNavSearchSubmit}
+          onSavedClick={() => {
+            if (!user) {
+              redirectGuestToLogin(null, '/saved');
+              return;
+            }
+            navigate('/saved');
+          }}
+          theme={theme}
+          toggleTheme={toggleTheme}
+          user={user}
+          logout={logout}
+          closeChat={closeChat}
+          navigate={navigate}
+          hideMobileBottomNav={isAllowed && !canOwnerManage}
+        />
+      )}
 
       <main id="main-content" tabIndex={-1} className="container-fluid px-lg-5 py-4 unimart-detail-main">
         <div className="unimart-detail-container">

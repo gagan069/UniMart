@@ -207,7 +207,7 @@ const ListingCard = memo(function ListingCard({
             <h6 className="unimart-card-title" title={item.title}>
               <Link
                 to={detailUrl}
-                state={{ from: currentBrowseRoute }}
+                state={{ from: currentBrowseRoute, backgroundLocation: location }}
                 className="unimart-card-title-link"
                 onClick={(e) => {
                   if (onOpenListing) {
@@ -327,7 +327,7 @@ const ListingCard = memo(function ListingCard({
           <h6 className="unimart-expanded-title" title={item.title}>
             <Link
               to={detailUrl}
-              state={{ from: currentBrowseRoute }}
+              state={{ from: currentBrowseRoute, backgroundLocation: location }}
               className="unimart-card-title-link"
               onClick={(e) => {
                 if (onOpenListing) {
