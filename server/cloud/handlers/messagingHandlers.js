@@ -553,7 +553,7 @@ export async function sendCloudMessage({
       actorInboxDoc,
       replyPreview
     };
-  });
+  }, { maxAttempts: 15 });
 
   let resolvedReplyPreview = txResult.replyPreview;
   if (txResult.idempotentReplay && txResult.msgDoc?.replyTo?.messageId) {
@@ -1676,7 +1676,7 @@ export function registerCloudMessagingRoutes(router) {
           latestReactionRev: nextReactionRev,
           latestMutationRev: nextMutationRev
         };
-      });
+      }, { maxAttempts: 12 });
 
       sendJson(res, 200, {
         message: toMessageDto(
