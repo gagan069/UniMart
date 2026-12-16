@@ -66,7 +66,7 @@ export default function SellerInsightsPanel({ user, myListings = [] }) {
       <div className="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
         <div>
           <h4 id="seller-insights-heading" className="h6 fw-bold mb-0 d-flex align-items-center gap-2">
-            <span className="material-symbols-outlined" style={{ fontSize: '20px', color: 'var(--unimart-maroon)' }}>
+            <span className="material-symbols-outlined" style={{ fontSize: '20px', color: 'var(--unimart-brand, #70182c)' }}>
               analytics
             </span>
             <span>Seller Insights &amp; Listing Overview</span>

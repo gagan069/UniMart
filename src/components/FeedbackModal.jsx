@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useFocusTrap } from '../hooks/useFocusTrap.js';
 import { FEEDBACK_CATEGORY_OPTIONS, trustApi } from '../api/trustApi.js';
 import { IS_CLOUD_MODE, IS_DEMO_MODE } from '../lib/demoMode.js';
@@ -113,7 +114,7 @@ export default function FeedbackModal({ isOpen, onClose, user, onSubmitted }) {
     }
   };
 
-  return (
+  const modalContent = (
     <div
       className="unimart-listing-modal-backdrop"
       style={{ zIndex: 1090 }}
@@ -294,4 +295,6 @@ export default function FeedbackModal({ isOpen, onClose, user, onSubmitted }) {
       </div>
     </div>
   );
+
+  return typeof document !== 'undefined' ? createPortal(modalContent, document.body) : modalContent;
 }

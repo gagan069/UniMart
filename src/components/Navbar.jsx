@@ -1,4 +1,5 @@
 import React, { useState, useRef, useEffect, memo } from 'react';
+import { createPortal } from 'react-dom';
 import { Link } from 'react-router-dom';
 import { useSelector } from 'react-redux';
 import { isAdmin as checkIsAdmin } from '../lib/permissions.js';
@@ -53,7 +54,7 @@ const Navbar = memo(function Navbar({
     setMobileActiveTab(mobileNavActiveTab);
   }
 
-  // Close account popovers when switching users or signing out
+  // Close account popovers when switching users or signing out 
   const currentUserId = user?.id || null;
   if (currentUserId !== prevUserId) {
     setPrevUserId(currentUserId);
@@ -1122,55 +1123,59 @@ const Navbar = memo(function Navbar({
         user={user}
       />
 
-      {pendingAdminNotif && (
-        <div
-          className="unimart-listing-modal-backdrop"
-          style={{ zIndex: 1080 }}
-          onMouseDown={(e) => {
-            if (e.target === e.currentTarget) setPendingAdminNotif(null);
-          }}
-          role="presentation"
-        >
-          <div
-            className="card shadow-lg border-0 rounded-4 p-4"
-            style={{ maxWidth: '420px', width: '100%' }}
-            role="dialog"
-            aria-modal="true"
-            aria-label="Switch to Admin Mode"
-          >
-            <div className="d-flex align-items-center gap-2 mb-2">
-              <span className="material-symbols-outlined text-danger">admin_panel_settings</span>
-              <h2 className="h6 fw-bold mb-0">Switch to Admin Mode?</h2>
-            </div>
-            <p className="small text-muted mb-3">
-              You are currently browsing in <strong>Student Mode</strong>. Opening{' '}
-              <strong>{pendingAdminNotif.title}</strong> requires switching to <strong>Admin Mode</strong>.
-            </p>
-            <div className="d-flex justify-content-end gap-2">
-              <button
-                type="button"
-                className="btn btn-sm btn-outline-secondary rounded-pill px-3"
-                onClick={() => setPendingAdminNotif(null)}
-              >
-                Stay in Student Mode
-              </button>
-              <button
-                type="button"
-                id="confirm-switch-admin-notif-btn"
-                className="btn btn-sm btn-danger rounded-pill px-3 fw-semibold"
-                onClick={() => {
-                  const targetUrl = pendingAdminNotif.linkTo || '/admin';
-                  setPendingAdminNotif(null);
-                  setWorkspaceMode?.('admin');
-                  navigate?.(targetUrl);
+      {pendingAdminNotif &&
+        (typeof document !== 'undefined'
+          ? createPortal(
+              <div
+                className="unimart-listing-modal-backdrop"
+                style={{ zIndex: 1080 }}
+                onMouseDown={(e) => {
+                  if (e.target === e.currentTarget) setPendingAdminNotif(null);
                 }}
+                role="presentation"
               >
-                Switch & Open
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+                <div
+                  className="card shadow-lg border-0 rounded-4 p-4"
+                  style={{ maxWidth: '420px', width: '100%' }}
+                  role="dialog"
+                  aria-modal="true"
+                  aria-label="Switch to Admin Mode"
+                >
+                  <div className="d-flex align-items-center gap-2 mb-2">
+                    <span className="material-symbols-outlined text-danger">admin_panel_settings</span>
+                    <h2 className="h6 fw-bold mb-0">Switch to Admin Mode?</h2>
+                  </div>
+                  <p className="small text-muted mb-3">
+                    You are currently browsing in <strong>Student Mode</strong>. Opening{' '}
+                    <strong>{pendingAdminNotif.title}</strong> requires switching to <strong>Admin Mode</strong>.
+                  </p>
+                  <div className="d-flex justify-content-end gap-2">
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-outline-secondary rounded-pill px-3"
+                      onClick={() => setPendingAdminNotif(null)}
+                    >
+                      Stay in Student Mode
+                    </button>
+                    <button
+                      type="button"
+                      id="confirm-switch-admin-notif-btn"
+                      className="btn btn-sm btn-danger rounded-pill px-3 fw-semibold"
+                      onClick={() => {
+                        const targetUrl = pendingAdminNotif.linkTo || '/admin';
+                        setPendingAdminNotif(null);
+                        setWorkspaceMode?.('admin');
+                        navigate?.(targetUrl);
+                      }}
+                    >
+                      Switch & Open
+                    </button>
+                  </div>
+                </div>
+              </div>,
+              document.body
+            )
+          : null)}
     </>
   );
 });
