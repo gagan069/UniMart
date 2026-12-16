@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useFocusTrap } from '../hooks/useFocusTrap.js';
 import {
   LISTING_REPORT_REASON_OPTIONS,
@@ -90,7 +91,7 @@ export default function ReportModal({
     }
   };
 
-  return (
+  const modalContent = (
     <div
       className="unimart-listing-modal-backdrop"
       style={{ zIndex: 1090 }}
@@ -221,4 +222,6 @@ export default function ReportModal({
       </div>
     </div>
   );
+
+  return typeof document !== 'undefined' ? createPortal(modalContent, document.body) : modalContent;
 }

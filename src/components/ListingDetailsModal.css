@@ -36,7 +36,8 @@
 }
 
 [data-theme="dark"] .unimart-listing-modal {
-  background: var(--bg-surface, #111827);
+  background: var(--unimart-bg-surface, #14171d);
+  color: var(--unimart-text-primary, #f8fafc);
   border-color: rgba(255, 255, 255, 0.1);
   box-shadow: 0 24px 64px rgba(0, 0, 0, 0.55);
 }

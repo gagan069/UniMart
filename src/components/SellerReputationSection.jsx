@@ -218,7 +218,7 @@ export default function SellerReputationSection({
           <div className="p-3 rounded-4 border bg-body-tertiary h-100 d-flex flex-column justify-content-center align-items-center text-center">
             {ratingCount > 0 ? (
               <>
-                <div className="display-6 fw-bold" style={{ color: 'var(--unimart-maroon)' }}>
+                <div className="display-6 fw-bold" style={{ color: 'var(--unimart-brand, #70182c)' }}>
                   {ratingAvg.toFixed(1)}
                 </div>
                 <div className="d-flex align-items-center gap-1 my-1" aria-label={`${ratingAvg.toFixed(1)} out of 5 stars`}>
@@ -228,7 +228,7 @@ export default function SellerReputationSection({
                       className="material-symbols-outlined"
                       style={{
                         fontSize: '18px',
-                        color: s <= Math.round(ratingAvg) ? '#f59e0b' : '#cbd5e1'
+                        color: s <= Math.round(ratingAvg) ? '#f59e0b' : 'var(--unimart-star-muted, #cbd5e1)'
                       }}
                     >
                       star
@@ -261,7 +261,10 @@ export default function SellerReputationSection({
                   <div className="progress flex-grow-1" style={{ height: '7px' }}>
                     <div
                       className="progress-bar"
-                      style={{ width: `${pct}%`, backgroundColor: 'var(--unimart-maroon)' }}
+                      style={{
+                        width: `${pct}%`,
+                        backgroundColor: 'var(--unimart-brand, #70182c)'
+                      }}
                       role="progressbar"
                       aria-valuenow={pct}
                       aria-valuemin={0}
@@ -314,7 +317,7 @@ export default function SellerReputationSection({
                   className="material-symbols-outlined"
                   style={{
                     fontSize: '26px',
-                    color: star <= rating ? '#f59e0b' : '#cbd5e1'
+                    color: star <= rating ? '#f59e0b' : 'var(--unimart-star-muted, #cbd5e1)'
                   }}
                 >
                   star

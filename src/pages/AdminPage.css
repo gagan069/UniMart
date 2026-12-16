@@ -2321,3 +2321,27 @@
   border: 1px solid var(--adm-bronze-border, #eed398);
   line-height: 1.35;
 }
+
+[data-theme='dark'] .adm-shell .card,
+[data-theme='dark'] .adm-shell .bg-body-tertiary {
+  background-color: var(--adm-surface, #241D22) !important;
+  color: var(--adm-ink, #F5E9DE) !important;
+  border-color: var(--adm-border, #46353E) !important;
+}
+
+[data-theme='dark'] .adm-shell .bg-body {
+  background-color: var(--adm-surface-alt, #2D242B) !important;
+  color: var(--adm-ink, #F5E9DE) !important;
+  border-color: var(--adm-border, #46353E) !important;
+}
+
+[data-theme='dark'] .adm-shell .text-muted {
+  color: var(--adm-ink-3, #AE98A1) !important;
+}
+
+[data-theme='dark'] .adm-shell .form-control,
+[data-theme='dark'] .adm-shell .form-select {
+  background-color: var(--adm-surface-alt, #2D242B) !important;
+  border-color: var(--adm-border, #46353E) !important;
+  color: var(--adm-ink, #F5E9DE) !important;
+}
