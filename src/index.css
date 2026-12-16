@@ -757,3 +757,45 @@ html, body, .unimart-dashboard-wrap, .unimart-dash-nav, .unimart-subnav, .unimar
 [data-theme="dark"] .text-muted {
   color: #94a3b8 !important;
 }
+
+/* Shared floating modal backdrop (used by FeedbackModal, ReportModal, Admin modals, and ListingDetailsModal) */
+.unimart-listing-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1055;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: rgba(15, 23, 42, 0.48);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  animation: unimartListingBackdropIn 0.22s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.unimart-listing-modal-backdrop.is-exiting {
+  animation: unimartListingBackdropOut 0.21s cubic-bezier(0.4, 0, 0.2, 1) both;
+}
+
+@keyframes unimartListingBackdropIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes unimartListingBackdropOut {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+
+@media (max-width: 767.98px) {
+  .unimart-listing-modal-backdrop {
+    padding: 10px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .unimart-listing-modal-backdrop,
+  .unimart-listing-modal-backdrop.is-exiting {
+    animation: none;
+  }
+}
