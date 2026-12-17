@@ -6,6 +6,7 @@ import { categories } from '../lib/categories.js';
 import { CATEGORY_THEME_MAP, resolveCategoryId, getDisplaySellerName, isUserListingOwner, formatListingPrice, hasValidListingPrice } from '../lib/constants.js';
 import { selectIsWishlisted, selectWishlistPendingIds } from '../store/selectors.js';
 import ListingImage from './ListingImage.jsx';
+import { formatCount } from '../lib/formatters.js';
 
 const ListingCard = memo(function ListingCard({
   item,
@@ -274,7 +275,7 @@ const ListingCard = memo(function ListingCard({
               {catalogTab === 'my' && isListingOwner(user, item) ? (
                 <div className="d-flex flex-column align-items-end gap-1">
                   <div className="text-muted" style={{ fontSize: '0.68rem' }}>
-                    {Number(item.viewCount || 0)} views · {Number(item.wishlistCount || 0)} saves · {Number(item.enquiryCount || 0)} enquiries
+                    {formatCount(Number(item.viewCount || 0), 'view')} · {formatCount(Number(item.wishlistCount || 0), 'save')} · {formatCount(Number(item.enquiryCount || 0), 'enquiry', 'enquiries')}
                   </div>
                   <div className="d-flex align-items-center gap-1 unimart-my-card-actions">
                   {(item.status === 'approved' || item.status === 'sold') && (

@@ -10,6 +10,7 @@ import { useChatSummary } from '../context/chatContextState.js';
 import { useCart } from '../context/cartContextState.js';
 import { formatNotificationTime } from '../lib/accountStorage.js';
 import { formatListingPrice } from '../lib/constants.js';
+import { formatCount } from '../lib/formatters.js';
 import { useSearchAutocomplete } from '../hooks/useSearchAutocomplete.js';
 import SearchSuggestions from './SearchSuggestions.jsx';
 import ListingImage from './ListingImage.jsx';
@@ -377,7 +378,7 @@ const Navbar = memo(function Navbar({
                 className={`unimart-icon-action-btn ${isNotificationsOpen ? 'active' : ''}`}
                 onClick={toggleNotifications}
                 title="Campus alerts & notifications"
-                aria-label={unreadCount > 0 ? `Campus alerts, ${unreadCount} unread` : 'Campus alerts'}
+                aria-label={unreadCount > 0 ? `Campus alerts, ${formatCount(unreadCount, 'unread notification')}` : 'Campus alerts'}
                 aria-expanded={isNotificationsOpen}
               >
                 <span className="material-symbols-outlined" aria-hidden="true" style={{ fontSize: '21px' }}>notifications</span>
@@ -1031,7 +1032,7 @@ const Navbar = memo(function Navbar({
               setIsCartOpen(false);
               if (onSavedClick) onSavedClick();
             }}
-            aria-label={`Saved Items${savedCount > 0 ? `, ${savedCount} saved` : ''}`}
+            aria-label={`Saved Items${savedCount > 0 ? `, ${formatCount(savedCount, 'saved item')}` : ''}`}
             aria-current={!isChatOpen && !isUserMenuOpen && mobileActiveTab === 'saved' ? 'page' : undefined}
           >
             <span className="unimart-mobile-nav-icon-wrap">
@@ -1070,7 +1071,7 @@ const Navbar = memo(function Navbar({
               setIsCartOpen(false);
               if (toggleChat) toggleChat();
             }}
-            aria-label={`Chats${unreadTotal > 0 ? `, ${unreadTotal} unread` : ''}`}
+            aria-label={`Chats${unreadTotal > 0 ? `, ${formatCount(unreadTotal, 'unread message')}` : ''}`}
             aria-pressed={Boolean(isChatOpen)}
           >
             <span className="unimart-mobile-nav-icon-wrap">

@@ -9,6 +9,7 @@ import { canManageListing } from './lib/permissions.js';
 import { useBlockingLoadingEffect } from './lib/loadingTracker.js';
 import { IS_DEMO_MODE } from './lib/demoMode.js';
 import { categories } from './lib/categories.js';
+import { formatCount } from './lib/formatters.js';
 import { listingsApi } from './api/listingsApi.js';
 import { isAbortError } from './api/httpClient.js';
 import {
@@ -682,10 +683,10 @@ export default function Dashboard({ onGoToLogin }) {
           !IS_DEMO_MODE && catalogTab === 'all' && !searchQuery.trim() && selectedCategory === 'All' && !minPrice && !maxPrice && selectedConditions.length === 0 && !meetupSpot
             ? backendPublicState.pagination.total
             : activeScopedProducts.length;
-        return `${total} items`;
+        return formatCount(total, 'item');
       }
-      if (key === 'Pending') return `${pendingCount} items`;
-      return `${categoryCounts.get(key) || 0} items`;
+      if (key === 'Pending') return formatCount(pendingCount, 'item');
+      return formatCount(categoryCounts.get(key) || 0, 'item');
     },
     [
       activeScopedProducts.length,
