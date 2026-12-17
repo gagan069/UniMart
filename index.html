@@ -16,23 +16,7 @@
     <meta name="twitter:description" content="Buy and sell verified student items across Square One, Gate No. 4, Turing Block, and campus hostels." />
     <meta name="twitter:image" content="https://unimart-cloud.vercel.app/og-image.jpg" />
     <!-- Theme pre-hydration script to prevent flash of unstyled light theme -->
-    <script>
-      (function() {
-        try {
-          var t = null;
-          if (window.location.search) {
-            var params = new URLSearchParams(window.location.search);
-            t = params.get('theme');
-          }
-          if (!t) {
-            t = localStorage.getItem('unimart-theme');
-          }
-          if (t === 'dark' || t === 'light') {
-            document.documentElement.setAttribute('data-theme', t);
-          }
-        } catch (e) {}
-      })();
-    </script>
+    <script src="/theme-init.js"></script>
     <style>
       #unimart-boot-splash {
         min-height: 100vh;
