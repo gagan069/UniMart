@@ -457,6 +457,9 @@
 }
 
 .adm-breadcrumb-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
   background: transparent;
   border: none;
   padding: 0;

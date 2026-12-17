@@ -1753,6 +1753,7 @@ export default function LoginPage({
                     onClick={() => setShowPassword(!showPassword)}
                     title={showPassword ? 'Hide password' : 'Show password'}
                     aria-label={showPassword ? 'Hide password' : 'Show password'}
+                    aria-pressed={showPassword}
                   >
                     <span className="material-symbols-outlined">
                       {showPassword ? 'visibility_off' : 'visibility'}
@@ -1894,7 +1895,7 @@ export default function LoginPage({
               type="button"
               className="unimart-close-btn"
               onClick={closeForgotPassword}
-              aria-label="Close"
+              aria-label="Close password recovery dialog"
             >
               <span className="material-symbols-outlined" style={{ fontSize: '20px' }}>close</span>
             </button>
@@ -2089,7 +2090,9 @@ export default function LoginPage({
                       type="button"
                       className="unimart-input-toggle"
                       onClick={() => setShowNewPassword(!showNewPassword)}
-                      title={showNewPassword ? 'Hide' : 'Show'}
+                      title={showNewPassword ? 'Hide password' : 'Show password'}
+                      aria-label={showNewPassword ? 'Hide password' : 'Show password'}
+                      aria-pressed={showNewPassword}
                     >
                       <span className="material-symbols-outlined">{showNewPassword ? 'visibility_off' : 'visibility'}</span>
                     </button>

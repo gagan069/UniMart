@@ -202,7 +202,8 @@ export default function SellerReputationSection({
           {!isSelfSeller && onReportSeller && (
             <button
               type="button"
-              className="btn btn-sm btn-link text-muted text-decoration-none p-0 d-inline-flex align-items-center gap-1"
+              className="btn btn-sm btn-link text-muted text-decoration-none px-2 py-0 d-inline-flex align-items-center gap-1"
+              style={{ minHeight: '24px' }}
               onClick={onReportSeller}
             >
               <span className="material-symbols-outlined" style={{ fontSize: '15px' }}>flag</span>
@@ -266,6 +267,7 @@ export default function SellerReputationSection({
                         backgroundColor: 'var(--unimart-brand, #70182c)'
                       }}
                       role="progressbar"
+                      aria-label={`${star} star ratings`}
                       aria-valuenow={pct}
                       aria-valuemin={0}
                       aria-valuemax={100}

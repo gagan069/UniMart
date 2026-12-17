@@ -1063,8 +1063,8 @@ export default function ListingDetailsPage({ isModal = false, onClose = null } =
                               <button
                                 type="button"
                                 id="detail-report-seller-btn"
-                                className="btn btn-link btn-sm p-0 text-muted text-decoration-none d-inline-flex align-items-center gap-1"
-                                style={{ fontSize: '0.75rem' }}
+                                className="btn btn-link btn-sm px-2 py-0 text-muted text-decoration-none d-inline-flex align-items-center gap-1"
+                                style={{ fontSize: '0.75rem', minHeight: '24px' }}
                                 onClick={() => {
                                   if (!user) {
                                     redirectGuestToLogin(null, `/listing/${item.id}`);

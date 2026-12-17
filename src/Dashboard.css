@@ -3938,6 +3938,9 @@
 }
 
 .unimart-sort-select {
+  min-height: 28px;
+  display: inline-flex;
+  align-items: center;
   border: none;
   background: transparent;
   color: var(--unimart-text-dark, #181b20);
@@ -3985,8 +3988,45 @@
 
 /* Accessible Card Title Links */
 .unimart-card-title-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
   color: inherit;
   text-decoration: none;
+}
+
+.breadcrumb a,
+nav[aria-label="breadcrumb"] a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+}
+
+/* WCAG AA Contrast for Outline Danger Buttons (Light & Dark Themes) */
+.btn-outline-danger {
+  color: #b91c1c;
+  border-color: #b91c1c;
+}
+
+.btn-outline-danger:hover,
+.btn-outline-danger:focus-visible,
+.btn-outline-danger:active {
+  color: #ffffff;
+  background-color: #991b1b;
+  border-color: #991b1b;
+}
+
+[data-theme="dark"] .btn-outline-danger {
+  color: #fca5a5;
+  border-color: rgba(248, 113, 113, 0.55);
+}
+
+[data-theme="dark"] .btn-outline-danger:hover,
+[data-theme="dark"] .btn-outline-danger:focus-visible,
+[data-theme="dark"] .btn-outline-danger:active {
+  color: #ffffff;
+  background-color: #dc2626;
+  border-color: #dc2626;
 }
 
 .unimart-card-title-link:hover {
