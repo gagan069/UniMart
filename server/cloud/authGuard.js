@@ -35,8 +35,34 @@ export {
   cleanupExpiredRateLimits
 };
 
+const requestSessionCache = new WeakMap();
+
 export function hashSessionCookie(rawCookie) {
   return crypto.createHash('sha256').update(String(rawCookie), 'utf8').digest('hex');
+}
+
+/**
+ * Extracts an unverified `sub` (uid) from a JWT cookie payload purely to prefetch
+ * the matching Firestore user document in parallel with cryptographic verification.
+ * The caller MUST still run `auth.verifySessionCookie(rawCookie, true)` and verify
+ * `speculativeUid === decoded.uid` before trusting any prefetched document.
+ */
+function extractUnverifiedJwtSubject(rawCookie) {
+  try {
+    const parts = String(rawCookie).split('.');
+    if (parts.length !== 3 || !parts[1]) return null;
+    const payloadJson = Buffer.from(parts[1], 'base64url').toString('utf8');
+    const payload = JSON.parse(payloadJson);
+    const candidate = typeof payload?.sub === 'string'
+      ? payload.sub
+      : (typeof payload?.user_id === 'string' ? payload.user_id : null);
+    if (!candidate || !/^[A-Za-z0-9_-]{6,128}$/.test(candidate)) {
+      return null;
+    }
+    return candidate;
+  } catch {
+    return null;
+  }
 }
 
 export async function cleanupExpiredRevokedSessions(db, { nowMs = Date.now(), limit = 10 } = {}) {
@@ -226,6 +252,10 @@ export async function verifyIncomingIdToken(
  * Returns null if unauthenticated when `optional = true`; throws ApiError otherwise.
  */
 export async function resolveAuthenticatedSession(req, res, { optional = false, clearInvalidCookie = false } = {}) {
+  if (req && typeof req === 'object' && requestSessionCache.has(req)) {
+    return requestSessionCache.get(req);
+  }
+
   const { auth, db, config } = getCloudAdmin();
   const rawCookie = readCookie(req, config.cookieName);
 
@@ -234,9 +264,21 @@ export async function resolveAuthenticatedSession(req, res, { optional = false, 
     throw ApiError.unauthorized('UNAUTHENTICATED', 'Authentication required. Please sign in.');
   }
 
+  const cookieHash = hashSessionCookie(rawCookie);
+  const revokedRef = db.doc(`revokedSessions/${cookieHash}`);
+  const speculativeUid = extractUnverifiedJwtSubject(rawCookie);
+
   let decoded;
+  let prefetchedSnaps = null;
   try {
-    decoded = await auth.verifySessionCookie(rawCookie, true);
+    const [verifiedDecoded, snaps] = await Promise.all([
+      auth.verifySessionCookie(rawCookie, true),
+      speculativeUid
+        ? db.getAll(db.doc(`users/${speculativeUid}`), revokedRef).catch(() => null)
+        : revokedRef.get().then((revSnap) => [null, revSnap]).catch(() => null)
+    ]);
+    decoded = verifiedDecoded;
+    prefetchedSnaps = snaps;
   } catch (err) {
     if (clearInvalidCookie && res) {
       clearSessionCookie(res, config.cookieName, config.cookieSecure);
@@ -256,11 +298,20 @@ export async function resolveAuthenticatedSession(req, res, { optional = false, 
   }
 
   const uid = decoded.uid;
-  const cookieHash = hashSessionCookie(rawCookie);
   const userRef = db.doc(`users/${uid}`);
-  const revokedRef = db.doc(`revokedSessions/${cookieHash}`);
+  let userSnap;
+  let revokedSnap;
 
-  const [userSnap, revokedSnap] = await db.getAll(userRef, revokedRef);
+  if (Array.isArray(prefetchedSnaps) && prefetchedSnaps.length === 2) {
+    revokedSnap = prefetchedSnaps[1];
+    if (speculativeUid === uid && prefetchedSnaps[0]) {
+      userSnap = prefetchedSnaps[0];
+    } else {
+      userSnap = await userRef.get();
+    }
+  } else {
+    [userSnap, revokedSnap] = await db.getAll(userRef, revokedRef);
+  }
 
   if (revokedSnap.exists) {
     if (clearInvalidCookie && res) {
@@ -318,7 +369,7 @@ export async function resolveAuthenticatedSession(req, res, { optional = false, 
     throw ApiError.forbidden('INVALID_EMAIL_DOMAIN', 'Only @chitkara.edu.in accounts are permitted.');
   }
 
-  return {
+  const session = {
     uid,
     rawCookie,
     cookieHash,
@@ -326,6 +377,12 @@ export async function resolveAuthenticatedSession(req, res, { optional = false, 
     userDoc,
     user: toPublicUserMap({ ...userDoc, emailVerified: true })
   };
+
+  if (req && typeof req === 'object') {
+    requestSessionCache.set(req, session);
+  }
+
+  return session;
 }
 
 export async function requireVerified(req, res) {

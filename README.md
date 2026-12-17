@@ -62,3 +62,12 @@ npx vite build --mode demo
 ```
 
 See [tests/README.md](tests/README.md) for running Cloud Emulator and Demo CDP verification suites.
+
+---
+
+## P1 — Authenticated API Performance Optimization
+
+- **Parallelized Session Verification (`server/cloud/authGuard.js`)**: Runs `auth.verifySessionCookie(rawCookie, true)` concurrently with `db.getAll(users/{sub}, revokedSessions/{hash})` while strictly verifying `speculativeUid === decoded.uid` (discarding prefetched data on verification failure and falling back to `users/{decoded.uid}` on mismatch), plus per-request `WeakMap` reuse within a single HTTP request and zero cross-request caching.
+- **Auth Session Rate-Limit Parallelization (`server/cloud/handlers/authHandlers.js`)**: Validates request payload and rejects privileged fields before executing distributed rate-limit checks (`enforceDistributedRateLimit` + `checkDistributedRateLimit`) in parallel on `POST /api/auth/session`.
+- **Paginated & Parallel Conversation Hydration (`server/cloud/handlers/messagingHandlers.js`)**: Slices `scopedInboxDocs` to the requested page before fetching documents when no search query is active, and hydrates `conversations`, `listings`, and `users` in one parallel `Promise.all` using inbox metadata hints.
+- **Chat Poll Parallelization (`src/context/ChatContext.jsx`)**: Runs active conversation polling, unread count, and periodic inbox refresh concurrently in `runPollCycle`.

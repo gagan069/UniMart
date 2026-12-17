@@ -438,27 +438,30 @@ export function registerCloudAuthAndHealthRoutes(router) {
       );
     }
 
-    const clientIp = extractClientIp(req);
-    const loginFailKey = `cloud:login:fail:${clientIp}`;
-    await enforceDistributedRateLimit({
-      db,
-      key: `cloud:login:req:${clientIp}`,
-      maxAttempts: 120,
-      windowSeconds: 300,
-      message: 'Too many sign-in requests from this network. Please wait a few minutes.'
-    });
-    await checkDistributedRateLimit({
-      db,
-      key: loginFailKey,
-      maxAttempts: 25,
-      windowSeconds: 300,
-      message: 'Too many failed sign-in attempts from this network. Please wait a few minutes.'
-    });
-
     const body = await readJsonBody(req, MAX_AUTH_BODY_BYTES);
     assertNoPrivilegedFields(body);
 
     const rawIdToken = body.idToken || body.credential || extractBearerToken(req);
+
+    const clientIp = extractClientIp(req);
+    const loginFailKey = `cloud:login:fail:${clientIp}`;
+    await Promise.all([
+      enforceDistributedRateLimit({
+        db,
+        key: `cloud:login:req:${clientIp}`,
+        maxAttempts: 120,
+        windowSeconds: 300,
+        message: 'Too many sign-in requests from this network. Please wait a few minutes.'
+      }),
+      checkDistributedRateLimit({
+        db,
+        key: loginFailKey,
+        maxAttempts: 25,
+        windowSeconds: 300,
+        message: 'Too many failed sign-in attempts from this network. Please wait a few minutes.'
+      })
+    ]);
+
     let verifiedToken;
     try {
       verifiedToken = await verifyIncomingIdToken(rawIdToken, {

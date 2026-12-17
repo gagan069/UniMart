@@ -1251,16 +1251,17 @@ export function ChatProvider({ children }) {
       if (modalVisible && activeCid) {
         activePollCounterRef.current += 1;
         const tickCount = activePollCounterRef.current;
-        await pollActiveConversation(activeCid, {
-          signal: controller.signal,
-          includeReactionWindow: tickCount > 1 && tickCount % 2 === 0
-        });
-        if (!ownsCycle()) return;
-        await fetchUnreadCount({ signal: controller.signal });
-        if (!ownsCycle()) return;
+        const tasks = [
+          pollActiveConversation(activeCid, {
+            signal: controller.signal,
+            includeReactionWindow: tickCount > 1 && tickCount % 2 === 0
+          }),
+          fetchUnreadCount({ signal: controller.signal })
+        ];
         if (tickCount === 1 || tickCount % 3 === 0) {
-          await loadInboxPage(1, { silent: true, signal: controller.signal });
+          tasks.push(loadInboxPage(1, { silent: true, signal: controller.signal }));
         }
+        await Promise.all(tasks);
       } else if (modalVisible) {
         await Promise.all([
           loadInboxPage(1, { silent: true, signal: controller.signal }),
