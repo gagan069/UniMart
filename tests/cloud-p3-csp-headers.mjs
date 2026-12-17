@@ -37,6 +37,8 @@ function startDistServer({ enforceCsp = false } = {}) {
     for (const h of GLOBAL_HEADERS) {
       if (enforceCsp && h.key === 'Content-Security-Policy-Report-Only') {
         res.setHeader('Content-Security-Policy', h.value);
+      } else if (!enforceCsp && h.key === 'Content-Security-Policy') {
+        res.setHeader('Content-Security-Policy-Report-Only', h.value);
       } else {
         res.setHeader(h.key, h.value);
       }
