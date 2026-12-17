@@ -27,12 +27,12 @@ function dataUrlToBlob(dataUrl) {
   return new Blob([bytes], { type: mime });
 }
 
-async function uploadSingleCloudPhoto(photo) {
+async function uploadSingleCloudPhoto(photo, { signal } = {}) {
   let blob;
   if (typeof photo === 'string' && photo.startsWith('data:')) {
     blob = dataUrlToBlob(photo);
   } else if (typeof photo === 'string') {
-    const response = await fetch(photo, { credentials: 'same-origin' });
+    const response = await fetch(photo, { credentials: 'same-origin', signal });
     if (!response.ok) {
       throw new Error('Unable to load selected photo data.');
     }
@@ -48,7 +48,8 @@ async function uploadSingleCloudPhoto(photo) {
   const res = await apiRequest('/api/media/upload', {
     method: 'POST',
     headers: { 'Content-Type': contentType },
-    body: blob
+    body: blob,
+    signal
   });
   if (!res?.uploadId) {
     throw new Error('Photo upload did not return an upload identifier.');
@@ -193,6 +194,30 @@ function mergeListingsById(primary = [], secondary = []) {
 }
 
 export const listingsApi = {
+  async uploadPhoto(photo, { signal } = {}) {
+    if (!IS_CLOUD_MODE) {
+      return null;
+    }
+    return uploadSingleCloudPhoto(photo, { signal });
+  },
+
+  async deleteStagedPhoto(uploadId, { keepalive = false } = {}) {
+    if (!IS_CLOUD_MODE || !uploadId) return false;
+    try {
+      await fetch(`/api/media/upload/${encodeURIComponent(String(uploadId))}`, {
+        method: 'DELETE',
+        credentials: 'same-origin',
+        headers: {
+          'X-Requested-With': 'UniMart'
+        },
+        keepalive
+      });
+      return true;
+    } catch {
+      return false;
+    }
+  },
+
   async getPublicListings(query = {}, { signal } = {}) {
     if (IS_DEMO_MODE) {
       const res = await demoListingsApi.getListings(query);

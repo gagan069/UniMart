@@ -10,14 +10,26 @@ export default function Step2Photos({
   setCurrentStep,
   fileInputRef,
   handlePhotoFiles,
+  handleRetryPhoto,
+  photoItems = [],
   isDragging,
   setIsDragging,
   handleMovePhoto,
   handleRemovePhoto,
   handlePublishListing,
   isSubmitting = false,
+  isWaitingForUploads = false,
   submitError = ''
 }) {
+  const displayItems =
+    Array.isArray(photoItems) && photoItems.length === formData.photos.length
+      ? photoItems
+      : formData.photos.map((photo, idx) => ({
+          localId: `fallback_${idx}`,
+          previewUrl: photo,
+          status: 'existing',
+          error: ''
+        }));
   return (
     <div>
       {/* Step 2 Form */}
@@ -111,10 +123,15 @@ export default function Step2Photos({
           <div className="mb-4">
             <div className="small fw-semibold mb-2">Uploaded Photos ({formData.photos.length}/4) — click arrows to reorder</div>
             <div className="unimart-photo-previews-grid">
-              {formData.photos.map((photo, idx) => (
-                <div key={idx} className="unimart-photo-preview-item">
+              {displayItems.map((item, idx) => {
+                const isBusy =
+                  item.status === 'queued' || item.status === 'processing' || item.status === 'uploading';
+                const isFailed = item.status === 'failed';
+                const isUploaded = item.status === 'uploaded';
+                return (
+                <div key={item.localId || idx} className={`unimart-photo-preview-item ${isFailed ? 'is-failed' : ''}`}>
                   <ListingImage
-                    src={photo}
+                    src={item.previewUrl}
                     alt={`Upload ${idx + 1}`}
                     className="unimart-photo-preview-img"
                     fallbackIcon="broken_image"
@@ -122,6 +139,49 @@ export default function Step2Photos({
                   />
                   {idx === 0 && (
                     <span className="unimart-cover-badge">★ Cover</span>
+                  )}
+
+                  {isBusy && (
+                    <div className="unimart-photo-status-overlay" role="status" aria-live="polite">
+                      <span
+                        className="spinner-border spinner-border-sm text-white"
+                        aria-hidden="true"
+                      ></span>
+                      <span className="unimart-photo-status-label">
+                        {item.status === 'processing' ? 'Optimizing…' : item.status === 'queued' ? 'Queued…' : 'Uploading…'}
+                      </span>
+                    </div>
+                  )}
+
+                  {isUploaded && (
+                    <span
+                      className="unimart-photo-status-badge is-uploaded"
+                      title="Photo uploaded"
+                      aria-label="Photo uploaded"
+                    >
+                      <span className="material-symbols-outlined" style={{ fontSize: '14px' }}>check_circle</span>
+                    </span>
+                  )}
+
+                  {isFailed && (
+                    <div className="unimart-photo-status-overlay is-failed" role="alert">
+                      <span className="material-symbols-outlined text-white" style={{ fontSize: '18px' }}>error</span>
+                      <span className="unimart-photo-status-label">Upload failed</span>
+                      {handleRetryPhoto && (
+                        <button
+                          type="button"
+                          className="unimart-photo-retry-btn"
+                          disabled={isSubmitting}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleRetryPhoto(item.localId);
+                          }}
+                          aria-label={`Retry upload for photo ${idx + 1}`}
+                        >
+                          Retry
+                        </button>
+                      )}
+                    </div>
                   )}
 
                   {/* Reorder buttons: move left / move right */}
@@ -141,7 +201,7 @@ export default function Step2Photos({
                         <span className="material-symbols-outlined" style={{ fontSize: '13px' }}>arrow_back</span>
                       </button>
                     )}
-                    {idx < formData.photos.length - 1 && (
+                    {idx < displayItems.length - 1 && (
                       <button
                         type="button"
                         className="unimart-photo-move-btn"
@@ -161,7 +221,7 @@ export default function Step2Photos({
                   <button
                     type="button"
                     className="unimart-photo-remove-btn"
-                    disabled={isSubmitting}
+                    disabled={isSubmitting && !isWaitingForUploads}
                     onClick={(e) => {
                       e.stopPropagation();
                       handleRemovePhoto(idx);
@@ -172,7 +232,8 @@ export default function Step2Photos({
                     <span className="material-symbols-outlined" style={{ fontSize: '14px' }}>close</span>
                   </button>
                 </div>
-              ))}
+                );
+              })}
             </div>
           </div>
         )}
@@ -207,7 +268,13 @@ export default function Step2Photos({
             {isSubmitting ? (
               <>
                 <span className="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span>
-                <span>{isEditing ? 'Saving Changes...' : 'Publishing...'}</span>
+                <span>
+                  {isWaitingForUploads
+                    ? 'Finishing photo upload…'
+                    : isEditing
+                    ? 'Saving Changes...'
+                    : 'Publishing...'}
+                </span>
               </>
             ) : (
               <>

@@ -36,33 +36,10 @@ export {
 };
 
 const requestSessionCache = new WeakMap();
+const MAX_SESSION_COOKIE_CHARS = 8192;
 
 export function hashSessionCookie(rawCookie) {
   return crypto.createHash('sha256').update(String(rawCookie), 'utf8').digest('hex');
-}
-
-/**
- * Extracts an unverified `sub` (uid) from a JWT cookie payload purely to prefetch
- * the matching Firestore user document in parallel with cryptographic verification.
- * The caller MUST still run `auth.verifySessionCookie(rawCookie, true)` and verify
- * `speculativeUid === decoded.uid` before trusting any prefetched document.
- */
-function extractUnverifiedJwtSubject(rawCookie) {
-  try {
-    const parts = String(rawCookie).split('.');
-    if (parts.length !== 3 || !parts[1]) return null;
-    const payloadJson = Buffer.from(parts[1], 'base64url').toString('utf8');
-    const payload = JSON.parse(payloadJson);
-    const candidate = typeof payload?.sub === 'string'
-      ? payload.sub
-      : (typeof payload?.user_id === 'string' ? payload.user_id : null);
-    if (!candidate || !/^[A-Za-z0-9_-]{6,128}$/.test(candidate)) {
-      return null;
-    }
-    return candidate;
-  } catch {
-    return null;
-  }
 }
 
 export async function cleanupExpiredRevokedSessions(db, { nowMs = Date.now(), limit = 10 } = {}) {
@@ -259,22 +236,34 @@ export async function resolveAuthenticatedSession(req, res, { optional = false, 
   const { auth, db, config } = getCloudAdmin();
   const rawCookie = readCookie(req, config.cookieName);
 
-  if (!rawCookie) {
+  if (!rawCookie || rawCookie.length > MAX_SESSION_COOKIE_CHARS) {
+    if (rawCookie && clearInvalidCookie && res) {
+      clearSessionCookie(res, config.cookieName, config.cookieSecure);
+    }
     if (optional) return null;
     throw ApiError.unauthorized('UNAUTHENTICATED', 'Authentication required. Please sign in.');
   }
 
-  const cookieHash = hashSessionCookie(rawCookie);
-  const revokedRef = db.doc(`revokedSessions/${cookieHash}`);
-  const speculativeUid = extractUnverifiedJwtSubject(rawCookie);
-
   let decoded;
   let prefetchedSnaps = null;
+  let cryptoUid = null;
+  let revokedRef = null;
   try {
+    // Step 1: Cryptographic JWT signature & expiry check locally before any Firestore reads,
+    // preventing forged or malformed cookies from consuming Firestore quota.
+    const cryptoDecoded = await auth.verifySessionCookie(rawCookie, false);
+    cryptoUid = typeof cryptoDecoded?.uid === 'string' && /^[A-Za-z0-9_-]{6,128}$/.test(cryptoDecoded.uid)
+      ? cryptoDecoded.uid
+      : null;
+
+    const cookieHash = hashSessionCookie(rawCookie);
+    revokedRef = db.doc(`revokedSessions/${cookieHash}`);
+
+    // Step 2: Run live provider-side revocation check in parallel with Firestore user + revocation lookup.
     const [verifiedDecoded, snaps] = await Promise.all([
       auth.verifySessionCookie(rawCookie, true),
-      speculativeUid
-        ? db.getAll(db.doc(`users/${speculativeUid}`), revokedRef).catch(() => null)
+      cryptoUid
+        ? db.getAll(db.doc(`users/${cryptoUid}`), revokedRef).catch(() => null)
         : revokedRef.get().then((revSnap) => [null, revSnap]).catch(() => null)
     ]);
     decoded = verifiedDecoded;
@@ -298,13 +287,17 @@ export async function resolveAuthenticatedSession(req, res, { optional = false, 
   }
 
   const uid = decoded.uid;
+  const cookieHash = hashSessionCookie(rawCookie);
+  if (!revokedRef) {
+    revokedRef = db.doc(`revokedSessions/${cookieHash}`);
+  }
   const userRef = db.doc(`users/${uid}`);
   let userSnap;
   let revokedSnap;
 
   if (Array.isArray(prefetchedSnaps) && prefetchedSnaps.length === 2) {
     revokedSnap = prefetchedSnaps[1];
-    if (speculativeUid === uid && prefetchedSnaps[0]) {
+    if (cryptoUid === uid && prefetchedSnaps[0]) {
       userSnap = prefetchedSnaps[0];
     } else {
       userSnap = await userRef.get();

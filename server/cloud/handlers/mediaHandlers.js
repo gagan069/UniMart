@@ -225,6 +225,39 @@ export function registerCloudMediaRoutes(router) {
     }
   });
 
+  // ── 1b. Delete Unattached Staged Photo (Cancel / Remove / Abandon) ─────────
+  router.register('DELETE', '/api/media/upload/{uploadId}', async ({ req, res, params }) => {
+    applyNoStoreHeaders(res);
+    const { db, config } = getCloudAdmin();
+    verifyCsrf(req, config, { requireJsonContentType: false });
+    const session = await requireVerified(req, res);
+
+    const uploadId = validateCloudId(params.uploadId, 'INVALID_UPLOAD_ID', 'Upload ID');
+    const snap = await db.doc(`mediaUploads/${uploadId}`).get();
+    if (!snap.exists) {
+      sendJson(res, 200, { success: true, deleted: false, uploadId });
+      return;
+    }
+
+    const doc = snap.data();
+    if (String(doc.ownerUid || '') !== String(session.uid)) {
+      throw ApiError.forbidden('MEDIA_OWNERSHIP_FORBIDDEN', 'You cannot delete another student\'s uploaded photo.');
+    }
+    if (doc.status === 'orphan_deleted') {
+      sendJson(res, 200, { success: true, deleted: false, uploadId });
+      return;
+    }
+    if ((doc.status !== 'staging' && doc.status !== 'uploading') || doc.listingId) {
+      throw ApiError.conflict(
+        'MEDIA_ALREADY_ATTACHED',
+        'Attached listing photos cannot be deleted through staged upload cleanup.'
+      );
+    }
+
+    const deleted = await reclaimUnattachedUpload(db, config, uploadId);
+    sendJson(res, 200, { success: true, deleted: Boolean(deleted), uploadId });
+  });
+
   // ── 2. Authorized Listing Photo Delivery ───────────────────────────────────
   router.register('GET', '/api/listings/{id}/photos/{photoId}', async ({ req, res, params, searchParams }) => {
     const { db, config } = getCloudAdmin();

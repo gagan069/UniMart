@@ -71,3 +71,11 @@ See [tests/README.md](tests/README.md) for running Cloud Emulator and Demo CDP v
 - **Auth Session Rate-Limit Parallelization (`server/cloud/handlers/authHandlers.js`)**: Validates request payload and rejects privileged fields before executing distributed rate-limit checks (`enforceDistributedRateLimit` + `checkDistributedRateLimit`) in parallel on `POST /api/auth/session`.
 - **Paginated & Parallel Conversation Hydration (`server/cloud/handlers/messagingHandlers.js`)**: Slices `scopedInboxDocs` to the requested page before fetching documents when no search query is active, and hydrates `conversations`, `listings`, and `users` in one parallel `Promise.all` using inbox metadata hints.
 - **Chat Poll Parallelization (`src/context/ChatContext.jsx`)**: Runs active conversation polling, unread count, and periodic inbox refresh concurrently in `runPollCycle`.
+
+---
+
+## P2 — Background Photo Uploads & Faster Listing Publishing
+
+- **Immediate Background Uploads (`src/hooks/useListingForm.js`, `src/components/SellListingModal/Step2Photos.jsx`)**: Starts image compression and `POST /api/media/upload` immediately upon photo selection with bounded concurrency (`MAX_UPLOAD_CONCURRENCY = 2`), independent per-photo states (`queued`, `processing`, `uploading`, `uploaded`, `failed`, `existing`), single-photo retry, and zero re-upload on listing submission.
+- **Publish Workflow (`src/components/SellListingModal/SellListingModal.jsx`, `src/hooks/useListingForm.js`)**: Awaits active background uploads with `"Finishing photo upload…"` before submitting pre-uploaded `uploadId`s, blocks submission if any photo failed, and displays `"Submitted for review: your item will appear once an admin approves it."` upon authoritative confirmation.
+- **Safe Orphan Reclamation (`server/cloud/handlers/mediaHandlers.js`, `src/api/listingsApi.js`)**: Adds `DELETE /api/media/upload/{uploadId}` with strict `ownerUid` and `staging`/`uploading` unattached-only enforcement, triggered on photo removal, modal abandon, account switch, or `pagehide`, while preserving `/api/admin/media/cleanup` for abrupt tab closures.

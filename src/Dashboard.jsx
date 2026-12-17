@@ -1235,12 +1235,15 @@ export default function Dashboard({ onGoToLogin }) {
             resetForm={listingForm.resetForm}
             fileInputRef={listingForm.fileInputRef}
             handlePhotoFiles={listingForm.handlePhotoFiles}
+            handleRetryPhoto={listingForm.handleRetryPhoto}
+            photoItems={listingForm.photoItems}
             isDragging={listingForm.isDragging}
             setIsDragging={listingForm.setIsDragging}
             handleMovePhoto={listingForm.handleMovePhoto}
             handleRemovePhoto={listingForm.handleRemovePhoto}
             handlePublishListing={listingForm.handlePublishListing}
             isSubmitting={listingForm.isSubmitting}
+            isWaitingForUploads={listingForm.isWaitingForUploads}
             submitError={listingForm.submitError}
           />
         </Suspense>
