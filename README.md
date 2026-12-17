@@ -79,3 +79,13 @@ See [tests/README.md](tests/README.md) for running Cloud Emulator and Demo CDP v
 - **Immediate Background Uploads (`src/hooks/useListingForm.js`, `src/components/SellListingModal/Step2Photos.jsx`)**: Starts image compression and `POST /api/media/upload` immediately upon photo selection with bounded concurrency (`MAX_UPLOAD_CONCURRENCY = 2`), independent per-photo states (`queued`, `processing`, `uploading`, `uploaded`, `failed`, `existing`), single-photo retry, and zero re-upload on listing submission.
 - **Publish Workflow (`src/components/SellListingModal/SellListingModal.jsx`, `src/hooks/useListingForm.js`)**: Awaits active background uploads with `"Finishing photo upload…"` before submitting pre-uploaded `uploadId`s, blocks submission if any photo failed, and displays `"Submitted for review: your item will appear once an admin approves it."` upon authoritative confirmation.
 - **Safe Orphan Reclamation (`server/cloud/handlers/mediaHandlers.js`, `src/api/listingsApi.js`)**: Adds `DELETE /api/media/upload/{uploadId}` with strict `ownerUid` and `staging`/`uploading` unattached-only enforcement, triggered on photo removal, modal abandon, account switch, or `pagehide`, while preserving `/api/admin/media/cleanup` for abrupt tab closures.
+
+---
+
+## P6 — Secure Source Backups & Secret Protection
+
+- **Command**: Run `npm run backup` (or `node scripts/backup.mjs --strict-clean` to fail if the working tree has uncommitted changes).
+- **Output**: Creates `backups/UniMart-backup-YYYY-MM-DD_HHMMSS-<shortSha>.zip` from committed `HEAD` only (cross-platform Windows & WSL via `git archive`). Uncommitted edits are warned and excluded.
+- **Included vs. Excluded**: Includes source code, lockfile, `firebase/firestore.rules`, `firebase/firestore.indexes.json`, `vercel.json`, tests, and placeholder templates (`.env.cloud.example`, `.env.demo`). Excludes `.env*` secrets, `.vercel/`, `node_modules/`, `dist/`, `.git/`, private keys, service-account JSONs, logs, and production Firestore/Blob data (this is a source-code package, not a production database backup).
+- **Validation & Secret Scanning**: Scans committed `HEAD` files for private keys, service-account credentials, Blob/OAuth/GitHub tokens, and validates every ZIP entry before printing a SHA-256 summary. If a genuine secret is detected, abort sharing immediately, remove it from tracked files, and rotate the exposed credential in Firebase/Vercel/GitHub before committing.
+- **Restore**: Extract the ZIP into a clean directory, run `npm ci`, configure authorized environment variables separately for Cloud Mode (or run `npx vite build --mode demo` for Demo Mode), and run `npm run lint && npm run build`.
