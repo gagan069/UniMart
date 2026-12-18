@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useMemo, useCallback, useSyncExternalStore, lazy, Suspense } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { useSelector, useDispatch } from 'react-redux';
 import { useAuth } from '../context/authContextState.js';
 import { useTheme } from '../context/themeContextState.js';
@@ -27,6 +27,8 @@ import AdminSummaryStrip from '../components/admin/AdminSummaryStrip.jsx';
 import AdminListingInspector from '../components/admin/AdminListingInspector.jsx';
 import AdminConfirmModal from '../components/admin/AdminConfirmModal.jsx';
 import AdminEditDiffViewer from '../components/admin/AdminEditDiffViewer.jsx';
+import AdminReportsPanel from '../components/admin/AdminReportsPanel.jsx';
+import AdminFeedbackPanel from '../components/admin/AdminFeedbackPanel.jsx';
 import Pagination from '../components/Pagination.jsx';
 import { categories } from '../lib/categories.js';
 import { CATEGORY_THEME_MAP, resolveCategoryId, formatListingPrice } from '../lib/constants.js';
@@ -105,19 +107,51 @@ export default function AdminPage() {
   const reduxListingsError = useSelector(selectListingsError);
   const { theme, toggleTheme } = useTheme();
   const navigate = useNavigate();
+  const location = useLocation();
 
   const isWideDesktop = useMediaQuery('(min-width: 1200px)');
   const isTableLayout = useMediaQuery('(min-width: 992px)');
 
   const { toast, showToast, hideToast } = useToast(4200);
 
-  const [activeView, setActiveView] = useState('overview'); // 'overview' | 'pending' | 'catalog'
+  const [activeView, setActiveView] = useState(() => {
+    const p = new URLSearchParams(location.search || '').get('view');
+    return ['overview', 'pending', 'catalog', 'reports', 'feedback'].includes(p) ? p : 'overview';
+  }); // 'overview' | 'pending' | 'catalog' | 'reports' | 'feedback'
   const [searchQuery, setSearchQuery] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
-  const [statusFilter, setStatusFilter] = useState('All'); // 'All' | 'Approved' | 'Pending' | 'Rejected' | 'Sold'
+  const [statusFilter, setStatusFilter] = useState(() => {
+    const p = new URLSearchParams(location.search || '').get('view');
+    return p === 'pending' ? 'Pending' : 'All';
+  }); // 'All' | 'Approved' | 'Pending' | 'Rejected' | 'Sold'
   const [categoryFilter, setCategoryFilter] = useState('All');
   const [expandedDiffId, setExpandedDiffId] = useState(null);
-  const [selectedId, setSelectedId] = useState(null);
+  const [selectedId, setSelectedId] = useState(() => {
+    const lid = new URLSearchParams(location.search || '').get('listingId');
+    return lid ? String(lid) : null;
+  });
+  const [prevLocationSearch, setPrevLocationSearch] = useState(location.search);
+
+  if (location.search !== prevLocationSearch) {
+    setPrevLocationSearch(location.search);
+    const params = new URLSearchParams(location.search || '');
+    const viewParam = params.get('view');
+    const listingParam = params.get('listingId');
+    if (viewParam === 'pending') {
+      setActiveView('pending');
+      setStatusFilter('Pending');
+    } else if (viewParam === 'catalog') {
+      setActiveView('catalog');
+      setStatusFilter('All');
+    } else if (viewParam === 'reports' || viewParam === 'feedback') {
+      setActiveView(viewParam);
+    } else if (viewParam === 'overview') {
+      setActiveView('overview');
+    }
+    if (listingParam) {
+      setSelectedId(String(listingParam));
+    }
+  }
   const [isMobileNavOpen, setIsMobileNavOpen] = useState(false);
   const [isModerating, setIsModerating] = useState(false);
   const isModeratingRef = useRef(false);
@@ -309,12 +343,22 @@ export default function AdminPage() {
       if (Date.now() - lastAutoRefreshAtRef.current < 60_000) return;
       triggerAdminRefresh();
     };
+    const handleAdminSignal = () => {
+      if (isModeratingRef.current) return;
+      triggerAdminRefresh();
+    };
     if (typeof document !== 'undefined') {
       document.addEventListener('visibilitychange', handleVisibility);
+    }
+    if (typeof window !== 'undefined') {
+      window.addEventListener('unimart:admin-summary-signal', handleAdminSignal);
     }
     return () => {
       if (typeof document !== 'undefined') {
         document.removeEventListener('visibilitychange', handleVisibility);
+      }
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('unimart:admin-summary-signal', handleAdminSignal);
       }
     };
   }, [confirmModal.isOpen, previewModalItem, triggerAdminRefresh]);
@@ -400,6 +444,8 @@ export default function AdminPage() {
 
   const totalCount = IS_DEMO_MODE ? productList.length : Number(backendSummary?.totalListings || 0);
   const pendingCount = IS_DEMO_MODE ? pendingQueue.length : Number(backendSummary?.needsReviewCount || 0);
+  const openReportsCount = IS_DEMO_MODE ? 0 : Number(backendSummary?.totalOpenReportsCount || 0);
+  const unreviewedFeedbackCount = IS_DEMO_MODE ? 0 : Number(backendSummary?.unreviewedFeedbackCount || 0);
 
   const matchesSearchAndCategory = useCallback(
     (item) => {
@@ -792,6 +838,10 @@ export default function AdminPage() {
   const viewTitle =
     activeView === 'pending'
       ? 'Pending approvals'
+      : activeView === 'reports'
+      ? 'Trust & safety reports'
+      : activeView === 'feedback'
+      ? 'Website feedback'
       : activeView === 'catalog'
       ? statusFilter === 'All'
         ? 'All marketplace listings'
@@ -808,6 +858,10 @@ export default function AdminPage() {
   const viewSubtitle =
     activeView === 'pending'
       ? 'Evaluate new student submissions and proposed listing updates before publishing.'
+      : activeView === 'reports'
+      ? 'Investigate student-submitted listing and seller safety reports.'
+      : activeView === 'feedback'
+      ? 'Review student feature suggestions, bug reports, and usability feedback.'
       : activeView === 'catalog'
       ? 'Browse, check status, inspect, or remove campus listings.'
       : 'Campus moderation queue and listing catalog for student submissions.';
@@ -826,7 +880,9 @@ export default function AdminPage() {
           pending: pendingCount,
           approved: approvedCount,
           rejected: rejectedCount,
-          sold: soldCount
+          sold: soldCount,
+          openReports: openReportsCount,
+          unreviewedFeedback: unreviewedFeedbackCount
         }}
         onSelectView={handleSelectSidebarView}
         onReturnMarketplace={handleReturnToMarketplace}
@@ -967,10 +1023,35 @@ export default function AdminPage() {
               approvedCount={approvedCount}
               rejectedCount={rejectedCount}
               soldCount={soldCount}
+              openReportsCount={openReportsCount}
+              unreviewedFeedbackCount={unreviewedFeedbackCount}
               totalMarketValue={totalMarketValue}
               isLoading={listingsStatus === 'loading'}
               onSelectStatus={handleStatusPillSelect}
+              onSelectView={(v) => setActiveView(v)}
             />
+
+            {activeView === 'reports' && (
+              <AdminReportsPanel
+                user={user}
+                refreshNonce={adminRefreshNonce}
+                showToast={showToast}
+                onOpenListingInCatalog={(lid) => {
+                  setActiveView('catalog');
+                  setStatusFilter('All');
+                  setSelectedId(String(lid));
+                }}
+                onCountersChanged={triggerAdminRefresh}
+              />
+            )}
+
+            {activeView === 'feedback' && (
+              <AdminFeedbackPanel
+                refreshNonce={adminRefreshNonce}
+                showToast={showToast}
+                onCountersChanged={triggerAdminRefresh}
+              />
+            )}
 
             {/* Error State */}
             {listingsStatus === 'failed' && (

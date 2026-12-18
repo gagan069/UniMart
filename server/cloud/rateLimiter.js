@@ -136,7 +136,7 @@ export async function enforceDistributedRateLimit({
       { merge: true }
     );
     return { allowed: true, retryAfter: 0 };
-  });
+  }, { maxAttempts: 12 });
 
   // Opportunistic bounded cleanup every 25 distributed checks (zero paid TTL/cron required)
   distributedCallCounter += 1;

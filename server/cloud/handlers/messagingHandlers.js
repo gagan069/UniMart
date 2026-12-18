@@ -428,6 +428,12 @@ export async function sendCloudMessage({
       updatedAtMs: nowMs
     };
 
+    const prevBuyerSent = Number(conv.buyerSentCount || 0);
+    const prevSellerSent = Number(conv.sellerSentCount || 0);
+    const nextBuyerSent = isBuyer ? prevBuyerSent + 1 : prevBuyerSent;
+    const nextSellerSent = isSeller ? prevSellerSent + 1 : prevSellerSent;
+    const isFirstBuyerEnquiry = isBuyer && prevBuyerSent === 0;
+
     const updatedConv = {
       ...conv,
       lastMessageSeq: nextSeq,
@@ -443,6 +449,9 @@ export async function sendCloudMessage({
       sellerLastReadSeq: nextSellerReadSeq,
       buyerUnreadCount: nextBuyerUnread,
       sellerUnreadCount: nextSellerUnread,
+      buyerSentCount: nextBuyerSent,
+      sellerSentCount: nextSellerSent,
+      twoWayInteracted: nextBuyerSent > 0 && nextSellerSent > 0,
       updatedAt: nowIso,
       updatedAtMs: nowMs
     };
@@ -462,6 +471,15 @@ export async function sendCloudMessage({
       createdAtMs: nowMs
     });
     tx.set(convRef, updatedConv, { merge: true });
+    if (isFirstBuyerEnquiry && listingSnap.exists) {
+      tx.set(
+        listingRef,
+        {
+          enquiryCount: Number(listingDoc?.enquiryCount || 0) + 1
+        },
+        { merge: true }
+      );
+    }
 
     tx.set(
       buyerInboxRef,
@@ -535,7 +553,7 @@ export async function sendCloudMessage({
       actorInboxDoc,
       replyPreview
     };
-  });
+  }, { maxAttempts: 15 });
 
   let resolvedReplyPreview = txResult.replyPreview;
   if (txResult.idempotentReplay && txResult.msgDoc?.replyTo?.messageId) {
@@ -634,11 +652,63 @@ export function registerCloudMessagingRoutes(router) {
       return;
     }
 
-    const inboxMap = new Map(scopedInboxDocs.map((d) => [String(d.id), d]));
-    const convSnaps = await getAllChunked(
-      db,
-      scopedInboxDocs.map((d) => db.doc(`conversations/${d.id}`))
-    );
+    const offset = (page - 1) * pageSize;
+    const targetInboxDocs = qLower
+      ? scopedInboxDocs
+      : scopedInboxDocs.slice(offset, offset + pageSize);
+
+    if (targetInboxDocs.length === 0) {
+      const total = qLower ? 0 : scopedInboxDocs.length;
+      const totalPages = total === 0 ? 0 : Math.ceil(total / pageSize);
+      sendJson(res, 200, {
+        items: [],
+        pagination: { page, pageSize, total, totalPages },
+        archivedCount,
+        archivedUnreadCount,
+        searchTruncated
+      });
+      return;
+    }
+
+    const inboxMap = new Map(targetInboxDocs.map((d) => [String(d.id), d]));
+    const preknownListingIds = new Set();
+    const preknownOtherUserIds = new Set();
+    let allHaveInboxHints = true;
+    for (const d of targetInboxDocs) {
+      if (d.listingId && d.otherParticipantId) {
+        preknownListingIds.add(String(d.listingId));
+        preknownOtherUserIds.add(String(d.otherParticipantId));
+      } else {
+        allHaveInboxHints = false;
+      }
+    }
+
+    let convSnaps;
+    let listingSnaps = [];
+    let userSnaps = [];
+
+    if (allHaveInboxHints) {
+      [convSnaps, listingSnaps, userSnaps] = await Promise.all([
+        getAllChunked(
+          db,
+          targetInboxDocs.map((d) => db.doc(`conversations/${d.id}`))
+        ),
+        getAllChunked(
+          db,
+          [...preknownListingIds].map((id) => db.doc(`listings/${id}`))
+        ),
+        getAllChunked(
+          db,
+          [...preknownOtherUserIds].map((id) => db.doc(`users/${id}`))
+        )
+      ]);
+    } else {
+      convSnaps = await getAllChunked(
+        db,
+        targetInboxDocs.map((d) => db.doc(`conversations/${d.id}`))
+      );
+    }
+
     const convDocs = convSnaps.filter((s) => s.exists).map((s) => ({ id: s.id, ...s.data() }));
 
     if (convDocs.length === 0) {
@@ -652,25 +722,27 @@ export function registerCloudMessagingRoutes(router) {
       return;
     }
 
-    const listingIds = [...new Set(convDocs.map((c) => String(c.listingId)))];
-    const otherUserIds = [
-      ...new Set(
-        convDocs.map((c) =>
-          String(c.buyerId) === String(session.uid) ? String(c.sellerId) : String(c.buyerId)
+    if (!allHaveInboxHints) {
+      const listingIds = [...new Set(convDocs.map((c) => String(c.listingId)))];
+      const otherUserIds = [
+        ...new Set(
+          convDocs.map((c) =>
+            String(c.buyerId) === String(session.uid) ? String(c.sellerId) : String(c.buyerId)
+          )
         )
-      )
-    ];
+      ];
 
-    const [listingSnaps, userSnaps] = await Promise.all([
-      getAllChunked(
-        db,
-        listingIds.map((id) => db.doc(`listings/${id}`))
-      ),
-      getAllChunked(
-        db,
-        otherUserIds.map((id) => db.doc(`users/${id}`))
-      )
-    ]);
+      [listingSnaps, userSnaps] = await Promise.all([
+        getAllChunked(
+          db,
+          listingIds.map((id) => db.doc(`listings/${id}`))
+        ),
+        getAllChunked(
+          db,
+          otherUserIds.map((id) => db.doc(`users/${id}`))
+        )
+      ]);
+    }
 
     const listingMap = new Map();
     for (const s of listingSnaps) {
@@ -703,10 +775,9 @@ export function registerCloudMessagingRoutes(router) {
       });
     }
 
-    const total = mappedItems.length;
+    const total = qLower ? mappedItems.length : scopedInboxDocs.length;
     const totalPages = total === 0 ? 0 : Math.ceil(total / pageSize);
-    const offset = (page - 1) * pageSize;
-    const pageItems = mappedItems.slice(offset, offset + pageSize);
+    const pageItems = qLower ? mappedItems.slice(offset, offset + pageSize) : mappedItems;
 
     sendJson(res, 200, {
       items: pageItems,
@@ -1658,7 +1729,7 @@ export function registerCloudMessagingRoutes(router) {
           latestReactionRev: nextReactionRev,
           latestMutationRev: nextMutationRev
         };
-      });
+      }, { maxAttempts: 12 });
 
       sendJson(res, 200, {
         message: toMessageDto(

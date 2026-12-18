@@ -2,12 +2,15 @@ import { useState, useRef, useEffect, useCallback } from 'react';
 import { categories } from '../lib/categories.js';
 import { CATEGORY_THEME_MAP, MEETUP_OPTIONS, resolveCategoryId } from '../lib/constants.js';
 import { canManageListing } from '../lib/permissions.js';
-import { IS_DEMO_MODE } from '../lib/demoMode.js';
+import { IS_DEMO_MODE, IS_CLOUD_MODE } from '../lib/demoMode.js';
+import { listingsApi } from '../api/listingsApi.js';
 import {
   createListing,
   updateListing as updateListingAction,
   getActionErrorMessage
 } from '../store/slices/listingsSlice.js';
+
+const MAX_UPLOAD_CONCURRENCY = 2;
 
 const INITIAL_FORM_DATA = {
   title: '',
@@ -33,7 +36,9 @@ export function useListingForm({ user, productList = [], dispatch, setAdminAlert
   const [isDragging, setIsDragging] = useState(false);
   const [isConditionOpen, setIsConditionOpen] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isWaitingForUploads, setIsWaitingForUploads] = useState(false);
   const [submitError, setSubmitError] = useState('');
+  const [photoItems, setPhotoItems] = useState([]);
 
   const fileInputRef = useRef(null);
   const conditionDropdownRef = useRef(null);
@@ -41,6 +46,12 @@ export function useListingForm({ user, productList = [], dispatch, setAdminAlert
   const draftClientRequestIdRef = useRef(null);
   const autoCloseTimerRef = useRef(null);
   const editingItemRef = useRef(null);
+  const photoItemsRef = useRef([]);
+  const formGenerationRef = useRef(0);
+  const removedLocalIdsRef = useRef(new Set());
+  const objectUrlsRef = useRef(new Set());
+  const activeUploadCountRef = useRef(0);
+  const uploadWaitersRef = useRef([]);
 
   const [formData, setFormData] = useState({
     ...INITIAL_FORM_DATA,
@@ -49,11 +60,87 @@ export function useListingForm({ user, productList = [], dispatch, setAdminAlert
   const [formErrors, setFormErrors] = useState({});
   const [, setTouchedFields] = useState({});
 
-  const resetForm = useCallback(() => {
+  const syncPhotoItems = useCallback((updater) => {
+    const next = typeof updater === 'function' ? updater(photoItemsRef.current) : updater;
+    photoItemsRef.current = next;
+    setPhotoItems(next);
+    setFormData((fPrev) => ({
+      ...fPrev,
+      photos: next.map((p) => p.previewUrl)
+    }));
+  }, []);
+
+  const revokeTrackedUrl = useCallback((url) => {
+    if (url && typeof url === 'string' && url.startsWith('blob:')) {
+      objectUrlsRef.current.delete(url);
+      try {
+        URL.revokeObjectURL(url);
+      } catch {
+        // Ignore revoke errors
+      }
+    }
+  }, []);
+
+  const cleanupUnattachedUploads = useCallback((itemsToClean, { keepalive = false } = {}) => {
+    if (!Array.isArray(itemsToClean)) return;
+    for (const item of itemsToClean) {
+      if (item?.abortController) {
+        try {
+          item.abortController.abort();
+        } catch {
+          // Ignore abort errors
+        }
+      }
+      if (item?.objectUrl) {
+        revokeTrackedUrl(item.objectUrl);
+      }
+      if (item?.uploadId && !item?.attached) {
+        listingsApi.deleteStagedPhoto(item.uploadId, { keepalive });
+      }
+    }
+  }, [revokeTrackedUrl]);
+
+  const notifyUploadWaitersIfIdle = useCallback(() => {
+    const hasActive = photoItemsRef.current.some(
+      (p) => p.status === 'queued' || p.status === 'processing' || p.status === 'uploading'
+    );
+    if (!hasActive && uploadWaitersRef.current.length > 0) {
+      const waiters = uploadWaitersRef.current.splice(0);
+      waiters.forEach((resolve) => resolve());
+    }
+  }, []);
+
+  const waitForActiveUploads = useCallback(() => {
+    const hasActive = photoItemsRef.current.some(
+      (p) => p.status === 'queued' || p.status === 'processing' || p.status === 'uploading'
+    );
+    if (!hasActive) return Promise.resolve();
+    return new Promise((resolve) => {
+      uploadWaitersRef.current.push(resolve);
+    });
+  }, []);
+
+  const resetForm = useCallback(({ skipStagedCleanup = false } = {}) => {
     if (autoCloseTimerRef.current) {
       clearTimeout(autoCloseTimerRef.current);
       autoCloseTimerRef.current = null;
     }
+    formGenerationRef.current += 1;
+    if (!skipStagedCleanup) {
+      cleanupUnattachedUploads(photoItemsRef.current);
+    } else {
+      for (const item of photoItemsRef.current) {
+        if (item?.objectUrl) revokeTrackedUrl(item.objectUrl);
+      }
+    }
+    removedLocalIdsRef.current.clear();
+    activeUploadCountRef.current = 0;
+    photoItemsRef.current = [];
+    setPhotoItems([]);
+    setIsWaitingForUploads(false);
+    const waiters = uploadWaitersRef.current.splice(0);
+    waiters.forEach((resolve) => resolve());
+
     setCurrentStep(1);
     setIsEditing(false);
     setEditingId(null);
@@ -71,7 +158,7 @@ export function useListingForm({ user, productList = [], dispatch, setAdminAlert
     if (fileInputRef.current) {
       fileInputRef.current.value = '';
     }
-  }, [user]);
+  }, [cleanupUnattachedUploads, revokeTrackedUrl, user]);
 
   const [prevUserId, setPrevUserId] = useState(() => user?.id || null);
   const currentUserId = user?.id || null;
@@ -79,6 +166,8 @@ export function useListingForm({ user, productList = [], dispatch, setAdminAlert
   // Immediately clear modal state if user signs out or switches accounts
   if (currentUserId !== prevUserId) {
     setPrevUserId(currentUserId);
+    setPhotoItems([]);
+    setIsWaitingForUploads(false);
     if (isSellModalOpen) {
       setIsSellModalOpen(false);
     }
@@ -87,20 +176,47 @@ export function useListingForm({ user, productList = [], dispatch, setAdminAlert
     }
   }
 
+  useEffect(() => {
+    formGenerationRef.current += 1;
+    cleanupUnattachedUploads(photoItemsRef.current);
+    photoItemsRef.current = [];
+  }, [currentUserId, cleanupUnattachedUploads]);
+
   // Full reset whenever modal closes (blocked cleanly while async submission is in progress)
-  const closeSellModal = useCallback(() => {
+  const closeSellModal = useCallback(({ skipStagedCleanup = false } = {}) => {
     if (isSubmittingRef.current) return;
     setIsSellModalOpen(false);
-    resetForm();
+    resetForm({ skipStagedCleanup });
   }, [resetForm]);
 
   useEffect(() => {
+    const trackedUrls = objectUrlsRef.current;
+    const handlePageHide = () => {
+      const staged = photoItemsRef.current.filter((p) => p?.uploadId && !p?.attached);
+      if (staged.length > 0) {
+        cleanupUnattachedUploads(staged, { keepalive: true });
+      }
+    };
+    window.addEventListener('pagehide', handlePageHide);
     return () => {
+      window.removeEventListener('pagehide', handlePageHide);
       if (autoCloseTimerRef.current) {
         clearTimeout(autoCloseTimerRef.current);
       }
+      const remaining = photoItemsRef.current.filter((p) => p?.uploadId && !p?.attached);
+      if (remaining.length > 0) {
+        cleanupUnattachedUploads(remaining, { keepalive: true });
+      }
+      for (const url of trackedUrls) {
+        try {
+          URL.revokeObjectURL(url);
+        } catch {
+          // Ignore revoke errors
+        }
+      }
+      trackedUrls.clear();
     };
-  }, []);
+  }, [cleanupUnattachedUploads]);
 
   // Open modal with login check
   const openSellModal = useCallback(() => {
@@ -300,10 +416,116 @@ export function useListingForm({ user, productList = [], dispatch, setAdminAlert
     }
   };
 
+  const processUploadQueue = useCallback(() => {
+    const activeGen = formGenerationRef.current;
+
+    const startNext = () => {
+      if (formGenerationRef.current !== activeGen) return;
+      while (activeUploadCountRef.current < MAX_UPLOAD_CONCURRENCY) {
+        const nextItem = photoItemsRef.current.find((p) => p.status === 'queued');
+        if (!nextItem) break;
+
+        activeUploadCountRef.current += 1;
+        const localId = nextItem.localId;
+        const abortController = new AbortController();
+
+        syncPhotoItems((prev) =>
+          prev.map((p) =>
+            p.localId === localId
+              ? { ...p, status: p.compressedDataUrl ? 'uploading' : 'processing', error: '', abortController }
+              : p
+          )
+        );
+
+        (async () => {
+          try {
+            let dataUrl = nextItem.compressedDataUrl;
+            if (!dataUrl) {
+              const { compressImage } = await import('../lib/imageCompressor.js');
+              dataUrl = await compressImage(nextItem.sourceFile);
+              if (
+                formGenerationRef.current !== activeGen ||
+                removedLocalIdsRef.current.has(localId) ||
+                abortController.signal.aborted
+              ) {
+                return;
+              }
+              if (nextItem.objectUrl) {
+                revokeTrackedUrl(nextItem.objectUrl);
+              }
+              syncPhotoItems((prev) =>
+                prev.map((p) =>
+                  p.localId === localId
+                    ? {
+                        ...p,
+                        previewUrl: dataUrl,
+                        objectUrl: null,
+                        compressedDataUrl: dataUrl,
+                        status: IS_CLOUD_MODE ? 'uploading' : 'uploaded'
+                      }
+                    : p
+                )
+              );
+            }
+
+            if (!IS_CLOUD_MODE) {
+              return;
+            }
+
+            const uploaded = await listingsApi.uploadPhoto(dataUrl, { signal: abortController.signal });
+            const uploadId = uploaded?.uploadId ? String(uploaded.uploadId) : null;
+
+            if (
+              formGenerationRef.current !== activeGen ||
+              removedLocalIdsRef.current.has(localId) ||
+              abortController.signal.aborted
+            ) {
+              if (uploadId) {
+                listingsApi.deleteStagedPhoto(uploadId);
+              }
+              return;
+            }
+
+            syncPhotoItems((prev) =>
+              prev.map((p) =>
+                p.localId === localId
+                  ? { ...p, status: 'uploaded', uploadId, error: '', abortController: null }
+                  : p
+              )
+            );
+          } catch (err) {
+            if (
+              err?.name === 'AbortError' ||
+              formGenerationRef.current !== activeGen ||
+              removedLocalIdsRef.current.has(localId)
+            ) {
+              return;
+            }
+            const errMsg = err?.message || `Failed to upload "${nextItem.fileName || 'photo'}".`;
+            syncPhotoItems((prev) =>
+              prev.map((p) =>
+                p.localId === localId
+                  ? { ...p, status: 'failed', error: errMsg, abortController: null }
+                  : p
+              )
+            );
+          } finally {
+            activeUploadCountRef.current = Math.max(0, activeUploadCountRef.current - 1);
+            notifyUploadWaitersIfIdle();
+            startNext();
+          }
+        })();
+      }
+      notifyUploadWaitersIfIdle();
+    };
+
+    startNext();
+  }, [notifyUploadWaitersIfIdle, revokeTrackedUrl, syncPhotoItems]);
+
   const handlePhotoFiles = async (files) => {
     if (!files || files.length === 0) return;
-    const currentCount = formData.photos.length;
-    const remainingSlots = 4 - currentCount;
+    const currentItems = photoItemsRef.current;
+    const remainingSlots = 4 - currentItems.length;
 
     if (remainingSlots <= 0) {
       setFormErrors((prev) => ({
@@ -317,11 +539,12 @@ export function useListingForm({ user, productList = [], dispatch, setAdminAlert
     const totalSelected = files.length;
     const filesToLoad = Array.from(files).slice(0, remainingSlots);
     const truncatedCount = totalSelected - filesToLoad.length;
-    const { compressImage } = await import('../lib/imageCompressor.js');
-    const compressionPromises = filesToLoad.map((file) => compressImage(file));
-    const results = await Promise.allSettled(compressionPromises);
 
-    const newPhotos = [];
+    const { MAX_UPLOAD_SIZE_BYTES, createHeicUnsupportedError, isHeicOrHeifFile } = await import(
+      '../lib/imageCompressor.js'
+    );
+
+    const newEntries = [];
     const errors = [];
     let skippedDuplicate = false;
 
@@ -331,29 +554,65 @@ export function useListingForm({ user, productList = [], dispatch, setAdminAlert
       );
     }
 
-    results.forEach((res, idx) => {
-      if (res.status === 'fulfilled') {
-        const photoUrl = res.value;
-        if (formData.photos.includes(photoUrl) || newPhotos.includes(photoUrl)) {
-          skippedDuplicate = true;
-        } else {
-          newPhotos.push(photoUrl);
-        }
-      } else {
-        const errorMsg = res.reason?.message || `Failed to process "${filesToLoad[idx].name}".`;
-        errors.push(errorMsg);
+    for (const file of filesToLoad) {
+      if (!file) continue;
+      if (await isHeicOrHeifFile(file)) {
+        errors.push(createHeicUnsupportedError().message);
+        continue;
       }
-    });
+      const mime = String(file.type || '').toLowerCase();
+      if (!mime.startsWith('image/') || !['image/jpeg', 'image/jpg', 'image/png', 'image/webp', 'image/gif'].includes(mime)) {
+        errors.push(`"${file.name || 'File'}" uses an unsupported image format. Use JPG, PNG, or WebP.`);
+        continue;
+      }
+      if (typeof file.size === 'number' && file.size > MAX_UPLOAD_SIZE_BYTES) {
+        errors.push(`"${file.name}" exceeds the 15 MB size limit.`);
+        continue;
+      }
+
+      const fileSig = `${file.name}:${file.size}:${file.lastModified}`;
+      const isDup =
+        currentItems.some((p) => p.fileSig && p.fileSig === fileSig) ||
+        newEntries.some((p) => p.fileSig === fileSig);
+      if (isDup) {
+        skippedDuplicate = true;
+        continue;
+      }
+
+      const localId = `photo_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
+      let objectUrl = null;
+      try {
+        objectUrl = URL.createObjectURL(file);
+        objectUrlsRef.current.add(objectUrl);
+      } catch {
+        objectUrl = '';
+      }
+
+      newEntries.push({
+        localId,
+        fileSig,
+        fileName: file.name || 'photo.jpg',
+        fileSize: file.size || 0,
+        sourceFile: file,
+        objectUrl,
+        previewUrl: objectUrl || '',
+        compressedDataUrl: null,
+        status: 'queued',
+        uploadId: null,
+        existingPhotoId: null,
+        error: '',
+        abortController: null,
+        attached: false
+      });
+    }
 
     if (skippedDuplicate && errors.length === 0) {
       errors.push('Duplicate photo selection skipped.');
     }
 
-    if (newPhotos.length > 0) {
-      setFormData((prev) => ({
-        ...prev,
-        photos: [...prev.photos, ...newPhotos.filter((p) => !prev.photos.includes(p))].slice(0, 4)
-      }));
+    if (newEntries.length > 0) {
+      syncPhotoItems((prev) => [...prev, ...newEntries].slice(0, 4));
+      processUploadQueue();
     }
 
     if (errors.length > 0) {
@@ -362,28 +621,55 @@ export function useListingForm({ user, productList = [], dispatch, setAdminAlert
       setFormErrors((prev) => ({ ...prev, photos: '' }));
     }
 
-    // Reset file input so re-adding a removed photo triggers onChange
     if (fileInputRef.current) {
       fileInputRef.current.value = '';
     }
   };
 
+  const handleRetryPhoto = useCallback((localId) => {
+    const target = photoItemsRef.current.find((p) => p.localId === localId);
+    if (!target || target.status !== 'failed') return;
+    syncPhotoItems((prev) =>
+      prev.map((p) => (p.localId === localId ? { ...p, status: 'queued', error: '' } : p))
+    );
+    setFormErrors((prev) => ({ ...prev, photos: '' }));
+    processUploadQueue();
+  }, [processUploadQueue, syncPhotoItems]);
+
   const handleMovePhoto = (index, direction) => {
     const targetIndex = index + direction;
-    if (targetIndex < 0 || targetIndex >= formData.photos.length) return;
-    const newPhotos = [...formData.photos];
-    const temp = newPhotos[index];
-    newPhotos[index] = newPhotos[targetIndex];
-    newPhotos[targetIndex] = temp;
-    setFormData((prev) => ({ ...prev, photos: newPhotos }));
+    if (targetIndex < 0 || targetIndex >= photoItemsRef.current.length) return;
+    syncPhotoItems((prev) => {
+      if (targetIndex < 0 || targetIndex >= prev.length) return prev;
+      const next = [...prev];
+      const temp = next[index];
+      next[index] = next[targetIndex];
+      next[targetIndex] = temp;
+      return next;
+    });
   };
 
   const handleRemovePhoto = (indexToRemove) => {
-    setFormData((prev) => ({
-      ...prev,
-      photos: prev.photos.filter((_, idx) => idx !== indexToRemove)
-    }));
+    const target = photoItemsRef.current[indexToRemove];
+    if (target) {
+      removedLocalIdsRef.current.add(target.localId);
+      if (target.abortController) {
+        try {
+          target.abortController.abort();
+        } catch {
+          // Ignore abort errors
+        }
+      }
+      if (target.objectUrl) {
+        revokeTrackedUrl(target.objectUrl);
+      }
+      if (target.uploadId && !target.attached) {
+        listingsApi.deleteStagedPhoto(target.uploadId);
+      }
+    }
+    syncPhotoItems((prev) => prev.filter((_, idx) => idx !== indexToRemove));
     setFormErrors((prev) => ({ ...prev, photos: '' }));
+    notifyUploadWaitersIfIdle();
   };
 
   const handleEditListingClick = (e, item) => {
@@ -433,6 +719,40 @@ export function useListingForm({ user, productList = [], dispatch, setAdminAlert
         ? [source.image]
         : [];
 
+    const metaList = [
+      ...(Array.isArray(source.photoMeta) ? source.photoMeta : []),
+      ...(Array.isArray(item.pendingEdit?.photoMeta) ? item.pendingEdit.photoMeta : [])
+    ];
+    formGenerationRef.current += 1;
+    cleanupUnattachedUploads(photoItemsRef.current);
+    removedLocalIdsRef.current.clear();
+    activeUploadCountRef.current = 0;
+
+    const initialPhotoItems = photosList.map((url, i) => {
+      const matched = metaList.find(
+        (m) => m && (m.url === url || m.thumbUrl === url || m.thumbnailUrl === url)
+      );
+      return {
+        localId: `existing_${i}_${Date.now()}`,
+        fileSig: null,
+        fileName: `photo_${i + 1}`,
+        fileSize: 0,
+        sourceFile: null,
+        objectUrl: null,
+        previewUrl: url,
+        compressedDataUrl: null,
+        status: 'existing',
+        uploadId: null,
+        existingPhotoId: matched?.id != null ? String(matched.id) : null,
+        error: '',
+        abortController: null,
+        attached: true
+      };
+    });
+    photoItemsRef.current = initialPhotoItems;
+    setPhotoItems(initialPhotoItems);
+    setIsWaitingForUploads(false);
+
     setFormData({
       title: source.title || '',
       category_id: categoryId,
@@ -463,13 +783,52 @@ export function useListingForm({ user, productList = [], dispatch, setAdminAlert
       return;
     }
 
-    if (formData.photos.length === 0) {
+    if (formData.photos.length === 0 || photoItemsRef.current.length === 0) {
       setFormErrors((prev) => ({
         ...prev,
         photos: 'Please upload at least 1 real photo of your item.'
       }));
       return;
     }
+
+    const submitGeneration = formGenerationRef.current;
+
+    const ensurePhotosUploadedForSubmit = async () => {
+      const hasActive = photoItemsRef.current.some(
+        (p) => p.status === 'queued' || p.status === 'processing' || p.status === 'uploading'
+      );
+      if (hasActive) {
+        setIsWaitingForUploads(true);
+        await waitForActiveUploads();
+        setIsWaitingForUploads(false);
+      }
+      if (formGenerationRef.current !== submitGeneration) {
+        return null;
+      }
+      const failedItems = photoItemsRef.current.filter((p) => p.status === 'failed');
+      if (failedItems.length > 0) {
+        const msg =
+          failedItems.length === 1
+            ? failedItems[0].error || 'A photo failed to upload. Retry or remove it before publishing.'
+            : `${failedItems.length} photos failed to upload. Retry or remove failed photos before publishing.`;
+        setSubmitError(msg);
+        return null;
+      }
+      if (photoItemsRef.current.length === 0) {
+        setFormErrors((prev) => ({
+          ...prev,
+          photos: 'Please upload at least 1 real photo of your item.'
+        }));
+        return null;
+      }
+      return photoItemsRef.current.map((p) => {
+        if (IS_CLOUD_MODE) {
+          if (p.uploadId) return { uploadId: p.uploadId };
+          if (p.existingPhotoId != null) return { existingPhotoId: p.existingPhotoId };
+        }
+        return p.previewUrl;
+      });
+    };
 
     const catObj = categories.find((c) => c.id === formData.category_id);
     const categoryName = catObj ? catObj.name : 'Books & Notes';
@@ -538,6 +897,9 @@ export function useListingForm({ user, productList = [], dispatch, setAdminAlert
       setSubmitError('');
 
       try {
+        const submissionPhotos = await ensurePhotosUploadedForSubmit();
+        if (!submissionPhotos) return;
+
         const actionResult = await dispatch(
           updateListingAction({
             id: editingId,
@@ -557,7 +919,7 @@ export function useListingForm({ user, productList = [], dispatch, setAdminAlert
               notes: finalMeetup,
               hasNotes: Boolean(formData.hasNotes),
               image: formData.photos[0] || null,
-              photos: formData.photos,
+              photos: submissionPhotos,
               description: cleanedDesc,
               seller: user?.name || (existingItem?.seller ? existingItem.seller.replace(/\s*\(You\)/i, '').trim() : 'Campus Student'),
               editedAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
@@ -567,6 +929,7 @@ export function useListingForm({ user, productList = [], dispatch, setAdminAlert
         );
 
         if (updateListingAction.fulfilled.match(actionResult)) {
+          photoItemsRef.current = photoItemsRef.current.map((p) => ({ ...p, attached: true }));
           const payload = actionResult.payload;
           const editType = payload?.editType;
           if (payload?.data) {
@@ -691,34 +1054,39 @@ export function useListingForm({ user, productList = [], dispatch, setAdminAlert
           ? crypto.randomUUID()
           : `req-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
     }
-    const newListing = {
-      seller_id: user.id,
-      title: cleanedTitle,
-      category: categoryName,
-      category_id: formData.category_id,
-      subcategory: subcategoryName,
-      subcategory_id: validSubcategoryId,
-      price: newPrice,
-      origPrice: effectiveOrigPrice,
-      condition: formData.condition,
-      seller: user?.name || 'Campus Student',
-      icon: categoryIcon,
-      categoryTheme: categoryTheme,
-      badge: 'Waiting for Approval',
-      notes: finalMeetup,
-      hasNotes: Boolean(formData.hasNotes),
-      image: formData.photos[0] || null,
-      photos: formData.photos,
-      description: cleanedDesc,
-      status: 'pending',
-      pendingType: 'new',
-      clientRequestId: draftClientRequestIdRef.current,
-      submittedAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-    };
 
     try {
+      const submissionPhotos = await ensurePhotosUploadedForSubmit();
+      if (!submissionPhotos) return;
+
+      const newListing = {
+        seller_id: user.id,
+        title: cleanedTitle,
+        category: categoryName,
+        category_id: formData.category_id,
+        subcategory: subcategoryName,
+        subcategory_id: validSubcategoryId,
+        price: newPrice,
+        origPrice: effectiveOrigPrice,
+        condition: formData.condition,
+        seller: user?.name || 'Campus Student',
+        icon: categoryIcon,
+        categoryTheme: categoryTheme,
+        badge: 'Waiting for Approval',
+        notes: finalMeetup,
+        hasNotes: Boolean(formData.hasNotes),
+        image: formData.photos[0] || null,
+        photos: submissionPhotos,
+        description: cleanedDesc,
+        status: 'pending',
+        pendingType: 'new',
+        clientRequestId: draftClientRequestIdRef.current,
+        submittedAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+      };
+
       const actionResult = await dispatch(createListing({ data: newListing, currentUser: user }));
       if (createListing.fulfilled.match(actionResult)) {
+        photoItemsRef.current = photoItemsRef.current.map((p) => ({ ...p, attached: true }));
         const createdItem = actionResult.payload;
         draftClientRequestIdRef.current = null;
         onMutationSuccess?.(createdItem || null);
@@ -759,7 +1127,9 @@ export function useListingForm({ user, productList = [], dispatch, setAdminAlert
     setIsPublishedSuccess,
     editResultType,
     isSubmitting,
+    isWaitingForUploads,
     submitError,
+    photoItems,
     isDragging,
     setIsDragging,
     isConditionOpen,
@@ -777,6 +1147,7 @@ export function useListingForm({ user, productList = [], dispatch, setAdminAlert
     handleMeetupChange,
     handleNextStep,
     handlePhotoFiles,
+    handleRetryPhoto,
     handleMovePhoto,
     handleRemovePhoto,
     handleEditListingClick,

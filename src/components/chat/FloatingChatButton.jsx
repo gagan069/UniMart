@@ -1,5 +1,6 @@
 import React from 'react';
 import { useChatSummary } from '../../context/chatContextState.js';
+import { formatCount } from '../../lib/formatters.js';
 import './Chat.css';
 
 export default function FloatingChatButton() {
@@ -56,7 +57,7 @@ export default function FloatingChatButton() {
         isOpen
           ? 'Close campus marketplace chat'
           : unreadTotal > 0
-            ? `Messages ${unreadTotal} unread, open campus marketplace chat`
+            ? `Messages ${formatCount(unreadTotal, 'unread message')}, open campus marketplace chat`
             : 'Messages — Open campus marketplace chat'
       }
       title="Chat with campus sellers"

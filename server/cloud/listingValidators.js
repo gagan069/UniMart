@@ -364,6 +364,9 @@ export function validateListingSearchQuery(searchParams) {
     throw ApiError.badRequest('INVALID_SORT', 'Unsupported sort option.');
   }
 
+  const rawSellerId = getParam('sellerId') || getParam('seller_id');
+  const sellerId = rawSellerId ? validateCloudId(rawSellerId, 'INVALID_SELLER_ID', 'Seller ID') : null;
+
   const page = parsePositiveIntParam(getParam('page'), DEFAULT_PAGE, 'page');
   const requestedPageSize = parsePositiveIntParam(
     getParam('pageSize') || getParam('limit'),
@@ -373,6 +376,7 @@ export function validateListingSearchQuery(searchParams) {
   const pageSize = Math.min(requestedPageSize, MAX_PAGE_SIZE);
 
   return {
+    q: rawQ || '',
     terms,
     categoryId,
     subcategoryId,
@@ -381,6 +385,7 @@ export function validateListingSearchQuery(searchParams) {
     maxPrice,
     meetupSpot,
     meetupSpotLower: meetupSpot ? meetupSpot.toLowerCase() : null,
+    sellerId,
     sort,
     page,
     pageSize
@@ -619,15 +624,27 @@ export function toListingResponse(doc, { includePrivateFields = false, activePen
 
 export function toNotificationResponse(doc) {
   const listingId = doc.listingId != null ? String(doc.listingId) : null;
+  const reportId = doc.reportId != null ? String(doc.reportId) : null;
+  const feedbackId = doc.feedbackId != null ? String(doc.feedbackId) : null;
   const type = doc.type || 'notification';
+  const category = doc.category || (String(type).startsWith('admin_') ? 'admin_moderation' : 'moderation');
+  const computedLink =
+    doc.linkTo !== undefined
+      ? doc.linkTo
+      : (listingId && type !== 'listing_removed' ? `/listing/${encodeURIComponent(listingId)}` : null);
   return {
     id: String(doc.id),
+    category,
     type,
     title: doc.title || 'Moderation Update',
     message: doc.message || '',
     desc: doc.message || '',
     listingId,
-    linkTo: listingId && type !== 'listing_removed' ? `/listing/${encodeURIComponent(listingId)}` : null,
+    reportId,
+    feedbackId,
+    linkTo: computedLink,
+    workspaceModeRequired: doc.workspaceModeRequired || (String(category).startsWith('admin_') ? 'admin' : null),
+    meta: doc.meta && typeof doc.meta === 'object' ? doc.meta : null,
     read: Boolean(doc.read || doc.readAt),
     read_at: doc.readAt || null,
     createdAt: doc.createdAt || null,

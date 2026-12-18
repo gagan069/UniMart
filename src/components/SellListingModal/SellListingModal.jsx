@@ -48,12 +48,15 @@ export default function SellListingModal({
   resetForm,
   fileInputRef,
   handlePhotoFiles,
+  handleRetryPhoto,
+  photoItems = [],
   isDragging,
   setIsDragging,
   handleMovePhoto,
   handleRemovePhoto,
   handlePublishListing,
   isSubmitting = false,
+  isWaitingForUploads = false,
   submitError = ''
 }) {
   const modalBoxRef = useRef(null);
@@ -267,7 +270,13 @@ export default function SellListingModal({
                 <span>⏳ Waiting for Approval (Sent to Admin Panel)</span>
               </div>
               <p className="text-muted small mb-4" style={{ maxWidth: '400px', margin: '0 auto' }}>
-                Your updated details for <strong>"{formData.title}"</strong> have been sent to the Admin Panel under <em>Pending Approvals</em>. A campus admin will review and approve the changes.
+                {isEditing ? (
+                  <>
+                    Your updated details for <strong>"{formData.title}"</strong> have been sent to the Admin Panel under <em>Pending Approvals</em>. A campus admin will review and approve the changes.
+                  </>
+                ) : (
+                  <>Submitted for review: your item will appear once an admin approves it.</>
+                )}
               </p>
               <div className="d-flex justify-content-center gap-2">
                 <button
@@ -296,12 +305,15 @@ export default function SellListingModal({
             setCurrentStep={setCurrentStep}
             fileInputRef={fileInputRef}
             handlePhotoFiles={handlePhotoFiles}
+            handleRetryPhoto={handleRetryPhoto}
+            photoItems={photoItems}
             isDragging={isDragging}
             setIsDragging={setIsDragging}
             handleMovePhoto={handleMovePhoto}
             handleRemovePhoto={handleRemovePhoto}
             handlePublishListing={handlePublishListing}
             isSubmitting={isSubmitting}
+            isWaitingForUploads={isWaitingForUploads}
             submitError={submitError}
           />
         )}

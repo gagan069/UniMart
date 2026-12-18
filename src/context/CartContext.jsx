@@ -39,6 +39,7 @@ export function CartProvider({ children }) {
     ownerKey: acctKey,
     entries: IS_DEMO_MODE && acctKey ? readPersistedNotifications(user) : []
   }));
+  const toastedNotifIdsRef = useRef(new Set());
 
   // Remote cart cache keyed by listingId when an entry isn't in the current paginated catalog slice
   const [remoteCartState, setRemoteCartState] = useState({
@@ -117,9 +118,10 @@ export function CartProvider({ children }) {
     [acctKey, user]
   );
 
-  // Load notifications on sign-in + refresh gently when tab is visible in Backend Mode
+  // Load notifications on sign-in + react instantly to realtime signal + bounded visible fallback
   useEffect(() => {
     if (!acctKey || !user?.id || IS_DEMO_MODE) return undefined;
+    toastedNotifIdsRef.current.clear();
     const controller = new AbortController();
     const initTimer = setTimeout(() => {
       refreshNotifications({ signal: controller.signal });
@@ -129,15 +131,38 @@ export function CartProvider({ children }) {
       if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
         refreshNotifications();
       }
-    }, 25000);
+    }, 60000);
 
     const handleVisibility = () => {
       if (document.visibilityState === 'visible') {
         refreshNotifications();
       }
     };
+
+    const handleNotifSignal = (event) => {
+      const detail = event?.detail || {};
+      refreshNotifications();
+      const nid = detail.notifId ? String(detail.notifId) : null;
+      if (nid && !toastedNotifIdsRef.current.has(nid)) {
+        toastedNotifIdsRef.current.add(nid);
+        if (toastedNotifIdsRef.current.size > 50) {
+          toastedNotifIdsRef.current.clear();
+          toastedNotifIdsRef.current.add(nid);
+        }
+        const title = detail.title ? String(detail.title) : 'New Notification';
+        const desc = detail.desc ? `: ${String(detail.desc)}` : '';
+        setAdminAlert({
+          type: 'info',
+          text: `${title}${desc}`
+        });
+      }
+    };
+
     if (typeof document !== 'undefined') {
       document.addEventListener('visibilitychange', handleVisibility);
+    }
+    if (typeof window !== 'undefined') {
+      window.addEventListener('unimart:notif-signal', handleNotifSignal);
     }
     return () => {
       clearTimeout(initTimer);
@@ -146,8 +171,11 @@ export function CartProvider({ children }) {
       if (typeof document !== 'undefined') {
         document.removeEventListener('visibilitychange', handleVisibility);
       }
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('unimart:notif-signal', handleNotifSignal);
+      }
     };
-  }, [acctKey, user?.id, refreshNotifications]);
+  }, [acctKey, user?.id, refreshNotifications, setAdminAlert]);
 
   // Synchronize persisted cart, Demo notifications, and database resets across tabs
   useEffect(() => {

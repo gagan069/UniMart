@@ -35,6 +35,9 @@ export {
   cleanupExpiredRateLimits
 };
 
+const requestSessionCache = new WeakMap();
+const MAX_SESSION_COOKIE_CHARS = 8192;
+
 export function hashSessionCookie(rawCookie) {
   return crypto.createHash('sha256').update(String(rawCookie), 'utf8').digest('hex');
 }
@@ -226,17 +229,45 @@ export async function verifyIncomingIdToken(
  * Returns null if unauthenticated when `optional = true`; throws ApiError otherwise.
  */
 export async function resolveAuthenticatedSession(req, res, { optional = false, clearInvalidCookie = false } = {}) {
+  if (req && typeof req === 'object' && requestSessionCache.has(req)) {
+    return requestSessionCache.get(req);
+  }
+
   const { auth, db, config } = getCloudAdmin();
   const rawCookie = readCookie(req, config.cookieName);
 
-  if (!rawCookie) {
+  if (!rawCookie || rawCookie.length > MAX_SESSION_COOKIE_CHARS) {
+    if (rawCookie && clearInvalidCookie && res) {
+      clearSessionCookie(res, config.cookieName, config.cookieSecure);
+    }
     if (optional) return null;
     throw ApiError.unauthorized('UNAUTHENTICATED', 'Authentication required. Please sign in.');
   }
 
   let decoded;
+  let prefetchedSnaps = null;
+  let cryptoUid = null;
+  let revokedRef = null;
   try {
-    decoded = await auth.verifySessionCookie(rawCookie, true);
+    // Step 1: Cryptographic JWT signature & expiry check locally before any Firestore reads,
+    // preventing forged or malformed cookies from consuming Firestore quota.
+    const cryptoDecoded = await auth.verifySessionCookie(rawCookie, false);
+    cryptoUid = typeof cryptoDecoded?.uid === 'string' && /^[A-Za-z0-9_-]{6,128}$/.test(cryptoDecoded.uid)
+      ? cryptoDecoded.uid
+      : null;
+
+    const cookieHash = hashSessionCookie(rawCookie);
+    revokedRef = db.doc(`revokedSessions/${cookieHash}`);
+
+    // Step 2: Run live provider-side revocation check in parallel with Firestore user + revocation lookup.
+    const [verifiedDecoded, snaps] = await Promise.all([
+      auth.verifySessionCookie(rawCookie, true),
+      cryptoUid
+        ? db.getAll(db.doc(`users/${cryptoUid}`), revokedRef).catch(() => null)
+        : revokedRef.get().then((revSnap) => [null, revSnap]).catch(() => null)
+    ]);
+    decoded = verifiedDecoded;
+    prefetchedSnaps = snaps;
   } catch (err) {
     if (clearInvalidCookie && res) {
       clearSessionCookie(res, config.cookieName, config.cookieSecure);
@@ -257,10 +288,23 @@ export async function resolveAuthenticatedSession(req, res, { optional = false, 
 
   const uid = decoded.uid;
   const cookieHash = hashSessionCookie(rawCookie);
+  if (!revokedRef) {
+    revokedRef = db.doc(`revokedSessions/${cookieHash}`);
+  }
   const userRef = db.doc(`users/${uid}`);
-  const revokedRef = db.doc(`revokedSessions/${cookieHash}`);
+  let userSnap;
+  let revokedSnap;
 
-  const [userSnap, revokedSnap] = await db.getAll(userRef, revokedRef);
+  if (Array.isArray(prefetchedSnaps) && prefetchedSnaps.length === 2) {
+    revokedSnap = prefetchedSnaps[1];
+    if (cryptoUid === uid && prefetchedSnaps[0]) {
+      userSnap = prefetchedSnaps[0];
+    } else {
+      userSnap = await userRef.get();
+    }
+  } else {
+    [userSnap, revokedSnap] = await db.getAll(userRef, revokedRef);
+  }
 
   if (revokedSnap.exists) {
     if (clearInvalidCookie && res) {
@@ -318,7 +362,7 @@ export async function resolveAuthenticatedSession(req, res, { optional = false, 
     throw ApiError.forbidden('INVALID_EMAIL_DOMAIN', 'Only @chitkara.edu.in accounts are permitted.');
   }
 
-  return {
+  const session = {
     uid,
     rawCookie,
     cookieHash,
@@ -326,6 +370,12 @@ export async function resolveAuthenticatedSession(req, res, { optional = false, 
     userDoc,
     user: toPublicUserMap({ ...userDoc, emailVerified: true })
   };
+
+  if (req && typeof req === 'object') {
+    requestSessionCache.set(req, session);
+  }
+
+  return session;
 }
 
 export async function requireVerified(req, res) {

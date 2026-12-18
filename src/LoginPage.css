@@ -244,6 +244,7 @@ body {
 }
 
 .unimart-page-dot {
+  position: relative;
   width: 9px;
   height: 9px;
   border-radius: 50%;
@@ -252,6 +253,12 @@ body {
   padding: 0;
   cursor: pointer;
   transition: all 0.25s ease;
+}
+
+.unimart-page-dot::after {
+  content: '';
+  position: absolute;
+  inset: -8px;
 }
 
 .unimart-page-dot.active {

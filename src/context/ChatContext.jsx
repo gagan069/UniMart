@@ -165,6 +165,8 @@ export function ChatProvider({ children }) {
   const cloudReactionRevWatermarkRef = useRef(new Map());
   const cloudMutationRevWatermarkRef = useRef(new Map());
   const cloudKnownSignalRevisionRef = useRef(-1);
+  const cloudKnownNotifSeqRef = useRef(-1);
+  const cloudKnownAdminSummaryRevRef = useRef(-1);
   const inboxScopeRef = useRef(inboxScope);
   const inboxSearchQueryRef = useRef(inboxSearchQuery);
   useEffect(() => {
@@ -316,6 +318,8 @@ export function ChatProvider({ children }) {
     cloudReactionRevWatermarkRef.current.clear();
     cloudMutationRevWatermarkRef.current.clear();
     cloudKnownSignalRevisionRef.current = -1;
+    cloudKnownNotifSeqRef.current = -1;
+    cloudKnownAdminSummaryRevRef.current = -1;
     setInboxScopeState('active');
     setInboxSearchQueryState('');
     setInboxCounts({ archivedCount: 0, archivedUnreadCount: 0, searchTruncated: false });
@@ -1247,16 +1251,17 @@ export function ChatProvider({ children }) {
       if (modalVisible && activeCid) {
         activePollCounterRef.current += 1;
         const tickCount = activePollCounterRef.current;
-        await pollActiveConversation(activeCid, {
-          signal: controller.signal,
-          includeReactionWindow: tickCount > 1 && tickCount % 2 === 0
-        });
-        if (!ownsCycle()) return;
-        await fetchUnreadCount({ signal: controller.signal });
-        if (!ownsCycle()) return;
+        const tasks = [
+          pollActiveConversation(activeCid, {
+            signal: controller.signal,
+            includeReactionWindow: tickCount > 1 && tickCount % 2 === 0
+          }),
+          fetchUnreadCount({ signal: controller.signal })
+        ];
         if (tickCount === 1 || tickCount % 3 === 0) {
-          await loadInboxPage(1, { silent: true, signal: controller.signal });
+          tasks.push(loadInboxPage(1, { silent: true, signal: controller.signal }));
         }
+        await Promise.all(tasks);
       } else if (modalVisible) {
         await Promise.all([
           loadInboxPage(1, { silent: true, signal: controller.signal }),
@@ -1654,6 +1659,45 @@ export function ChatProvider({ children }) {
       const incomingRev = Number(signalData.revision ?? 0);
       const isFirstSnapshot = cloudKnownSignalRevisionRef.current < 0;
       cloudKnownSignalRevisionRef.current = Math.max(cloudKnownSignalRevisionRef.current, incomingRev);
+
+      const incomingNotifSeq = Number(signalData.notifSeq ?? 0);
+      const prevKnownNotifSeq = cloudKnownNotifSeqRef.current;
+      if (prevKnownNotifSeq < 0) {
+        cloudKnownNotifSeqRef.current = incomingNotifSeq;
+      } else if (!fromCache && incomingNotifSeq > prevKnownNotifSeq) {
+        cloudKnownNotifSeqRef.current = incomingNotifSeq;
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(
+            new CustomEvent('unimart:notif-signal', {
+              detail: {
+                notifSeq: incomingNotifSeq,
+                notifId: signalData.lastNotifId || null,
+                category: signalData.lastNotifCategory || null,
+                type: signalData.lastNotifType || null,
+                title: signalData.lastNotifTitle || 'New Alert',
+                desc: signalData.lastNotifDesc || '',
+                linkTo: signalData.lastNotifLinkTo || null,
+                workspaceModeRequired: signalData.lastNotifWorkspaceModeRequired || null
+              }
+            })
+          );
+        }
+      }
+
+      const incomingAdminRev = Number(signalData.adminSummaryRev ?? 0);
+      const prevKnownAdminRev = cloudKnownAdminSummaryRevRef.current;
+      if (prevKnownAdminRev < 0) {
+        cloudKnownAdminSummaryRevRef.current = incomingAdminRev;
+      } else if (!fromCache && incomingAdminRev > prevKnownAdminRev) {
+        cloudKnownAdminSummaryRevRef.current = incomingAdminRev;
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(
+            new CustomEvent('unimart:admin-summary-signal', {
+              detail: { rev: incomingAdminRev }
+            })
+          );
+        }
+      }
 
       const recentChanges =
         signalData.recentChanges && typeof signalData.recentChanges === 'object'

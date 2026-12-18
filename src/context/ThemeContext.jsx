@@ -27,6 +27,7 @@ export function ThemeProvider({ children }) {
   useEffect(() => {
     try {
       document.documentElement.setAttribute('data-theme', theme);
+      document.documentElement.setAttribute('data-bs-theme', theme);
     } catch {
       // Ignore DOM attribute failures cleanly
     }

@@ -1,0 +1,119 @@
+.unimart-listing-modal {
+  position: relative;
+  width: min(1060px, 100%);
+  max-height: min(90dvh, 880px);
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-surface, #ffffff);
+  color: var(--text-primary, #1e293b);
+  border-radius: 22px;
+  border: 1px solid var(--border-subtle, rgba(112, 24, 44, 0.12));
+  box-shadow: 0 24px 64px rgba(15, 23, 42, 0.28);
+  overflow: hidden;
+  animation: unimartListingModalIn 0.24s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.unimart-listing-modal.is-exiting {
+  animation: unimartListingModalOut 0.21s cubic-bezier(0.4, 0, 0.2, 1) both;
+}
+
+[data-theme="dark"] .unimart-listing-modal {
+  background: var(--unimart-bg-surface, #14171d);
+  color: var(--unimart-text-primary, #f8fafc);
+  border-color: rgba(255, 255, 255, 0.1);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.55);
+}
+
+.unimart-listing-modal-close {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  z-index: 15;
+  width: 38px;
+  height: 38px;
+  border-radius: 999px;
+  border: 1px solid var(--border-subtle, rgba(15, 23, 42, 0.12));
+  background: rgba(255, 255, 255, 0.92);
+  color: #1e293b;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: transform 0.15s ease, background-color 0.15s ease;
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.12);
+}
+
+.unimart-listing-modal-close:hover {
+  transform: scale(1.06);
+  background: #ffffff;
+}
+
+[data-theme="dark"] .unimart-listing-modal-close {
+  background: rgba(30, 41, 59, 0.92);
+  color: #f8fafc;
+  border-color: rgba(255, 255, 255, 0.14);
+}
+
+[data-theme="dark"] .unimart-listing-modal-close:hover {
+  background: rgba(51, 65, 85, 0.96);
+}
+
+.unimart-listing-modal-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.unimart-listing-modal-body .unimart-detail-page-wrap {
+  min-height: auto;
+  background: transparent;
+}
+
+.unimart-listing-modal-body .unimart-detail-main {
+  padding-top: 1.25rem !important;
+  padding-bottom: 1.5rem !important;
+}
+
+@keyframes unimartListingModalIn {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes unimartListingModalOut {
+  from {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(8px) scale(0.96);
+  }
+}
+
+@media (max-width: 767.98px) {
+  .unimart-listing-modal {
+    max-height: 92dvh;
+    border-radius: 18px;
+  }
+
+  .unimart-listing-modal-close {
+    top: 10px;
+    right: 10px;
+    width: 34px;
+    height: 34px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .unimart-listing-modal,
+  .unimart-listing-modal.is-exiting {
+    animation: none;
+  }
+}

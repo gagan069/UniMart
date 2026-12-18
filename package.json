@@ -18,6 +18,7 @@
     "dev": "vite",
     "build": "vite build",
     "build:icons": "node scripts/subset-material-symbols.mjs",
+    "backup": "node scripts/backup.mjs",
     "lint": "oxlint",
     "preview": "vite preview"
   },

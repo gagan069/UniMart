@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState, lazy, Suspense } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useDispatch, useSelector } from 'react-redux';
 import { useTheme } from '../context/themeContextState.js';
 import { useAuth } from '../context/authContextState.js';
@@ -9,6 +9,9 @@ import { categories } from '../lib/categories.js';
 import { isUserListingOwner } from '../lib/constants.js';
 import { canManageListing } from '../lib/permissions.js';
 import { canViewListingDetails } from '../lib/listingUtils.js';
+import { notificationsApi } from '../api/notificationsApi.js';
+import { savedSearchesApi } from '../api/savedSearchesApi.js';
+import { serializeBrowseParams } from '../lib/listingUtils.js';
 import { useBlockingLoadingEffect } from '../lib/loadingTracker.js';
 import { IS_DEMO_MODE } from '../lib/demoMode.js';
 import {
@@ -41,6 +44,7 @@ const ChatModal = lazy(() => import('../components/chat/ChatModal.jsx'));
 
 export default function SavedPage() {
   const navigate = useNavigate();
+  const location = useLocation();
   const dispatch = useDispatch();
   const { theme, toggleTheme } = useTheme();
   const { user, logout, isStudentModeActive = false } = useAuth() || {};
@@ -56,6 +60,12 @@ export default function SavedPage() {
   const [navSearchQuery, setNavSearchQuery] = useState('');
   const [cardPhotoIndex, setCardPhotoIndex] = useState({});
   const [hasLoadedChat, setHasLoadedChat] = useState(false);
+  const [priceDropPref, setPriceDropPref] = useState(true);
+  const [prefSaving, setPrefSaving] = useState(false);
+  const [savedSearches, setSavedSearches] = useState([]);
+  const [savedSearchesLoading, setSavedSearchesLoading] = useState(false);
+  const [renamingId, setRenamingId] = useState(null);
+  const [renameDraft, setRenameDraft] = useState('');
 
   if (isChatOpen && !isChatMinimized && !hasLoadedChat) {
     setHasLoadedChat(true);
@@ -93,7 +103,39 @@ export default function SavedPage() {
     } else if (!IS_DEMO_MODE && user?.id) {
       dispatch(fetchWishlist(user.id));
     }
+    if (user?.id) {
+      notificationsApi
+        .getPreferences(user)
+        .then((prefs) => setPriceDropPref(prefs?.priceDrops !== false))
+        .catch(() => {});
+
+      Promise.resolve().then(() => setSavedSearchesLoading(true));
+      savedSearchesApi
+        .listSavedSearches(user)
+        .then((res) => setSavedSearches(Array.isArray(res?.items) ? res.items : []))
+        .catch(() => setSavedSearches([]))
+        .finally(() => setSavedSearchesLoading(false));
+    }
   }, [dispatch, listingsStatus, user, isStudentModeActive]);
+
+  const handleTogglePriceDropPref = async () => {
+    if (!user?.id || prefSaving) return;
+    const nextVal = !priceDropPref;
+    setPrefSaving(true);
+    setPriceDropPref(nextVal);
+    try {
+      await notificationsApi.updatePreferences(user, { priceDrops: nextVal });
+      setAdminAlert({
+        type: 'info',
+        text: nextVal ? 'Wishlist price-drop alerts enabled.' : 'Wishlist price-drop alerts muted.'
+      });
+    } catch {
+      setPriceDropPref(!nextVal);
+      setAdminAlert({ type: 'error', text: 'Unable to update notification preference.' });
+    } finally {
+      setPrefSaving(false);
+    }
+  };
 
   // Separate accessible saved listings from unavailable/restricted IDs without leaking restricted data
   const { displaySavedItems, unavailableSavedIds } = useMemo(() => {
@@ -302,6 +344,23 @@ export default function SavedPage() {
                 Bookmarked campus items for {user?.name || 'your account'}. Availability and prices reflect live listing status.
               </p>
             </div>
+
+            {user?.id && (
+              <div className="form-check form-switch m-0">
+                <input
+                  className="form-check-input"
+                  type="checkbox"
+                  role="switch"
+                  id="saved-price-drop-pref-toggle"
+                  checked={priceDropPref}
+                  disabled={prefSaving}
+                  onChange={handleTogglePriceDropPref}
+                />
+                <label className="form-check-label small fw-semibold" htmlFor="saved-price-drop-pref-toggle">
+                  Price-drop alerts
+                </label>
+              </div>
+            )}
           </div>
 
           {/* Feedback banner when some previously saved listings were deleted or hidden */}
@@ -382,10 +441,146 @@ export default function SavedPage() {
                   onEditListingClick={listingForm.handleEditListingClick}
                   onDeleteListingClick={handleDeleteListingClick}
                   onToggleSoldClick={handleToggleSoldClick}
-                  onOpenListing={(target) => navigate(`/listing/${target.id}`, { state: { from: '/saved' } })}
+                  onOpenListing={(target) =>
+                    navigate(`/listing/${target.id}`, {
+                      state: { from: '/saved', backgroundLocation: location }
+                    })
+                  }
                 />
               ))}
             </div>
+          )}
+
+          {/* Saved Marketplace Searches Section */}
+          {user?.id && (
+            <section className="mt-5 pt-4 border-top" id="saved-searches-section" aria-labelledby="saved-searches-heading">
+              <div className="d-flex align-items-center justify-content-between flex-wrap gap-2 mb-3">
+                <div>
+                  <h2 id="saved-searches-heading" className="h5 fw-bold mb-1">
+                    Saved Searches ({savedSearches.length}/20)
+                  </h2>
+                  <p className="text-muted small mb-0">
+                    Reopen your saved marketplace search queries and filter configurations anytime.
+                  </p>
+                </div>
+              </div>
+
+              {savedSearchesLoading ? (
+                <div className="small text-muted py-2">Loading saved searches...</div>
+              ) : savedSearches.length === 0 ? (
+                <div className="p-4 rounded-4 border bg-body-tertiary text-center small text-muted">
+                  No saved searches yet. Apply filters or a keyword on the marketplace and click <strong>Save Search</strong>.
+                </div>
+              ) : (
+                <div className="row g-3">
+                  {savedSearches.map((ss) => {
+                    const f = ss.filters || {};
+                    const summaryParts = [];
+                    if (f.q) summaryParts.push(`"${f.q}"`);
+                    if (f.categoryId && f.categoryId !== 'All') summaryParts.push(f.categoryId);
+                    if (f.minPrice != null || f.maxPrice != null) {
+                      summaryParts.push(`₹${f.minPrice ?? 0}–₹${f.maxPrice ?? '∞'}`);
+                    }
+                    if (Array.isArray(f.conditions) && f.conditions.length > 0) {
+                      summaryParts.push(f.conditions.join(', '));
+                    }
+                    if (f.meetupSpot) summaryParts.push(f.meetupSpot);
+                    if (f.sort && f.sort !== 'default') summaryParts.push(`Sort: ${f.sort}`);
+
+                    const handleOpenSearch = () => {
+                      const params = serializeBrowseParams({
+                        q: f.q || '',
+                        category: f.categoryId || 'All',
+                        minPrice: f.minPrice != null ? String(f.minPrice) : '',
+                        maxPrice: f.maxPrice != null ? String(f.maxPrice) : '',
+                        conditions: Array.isArray(f.conditions) ? f.conditions : [],
+                        meetupSpot: f.meetupSpot || '',
+                        sort: f.sort || 'default'
+                      });
+                      const qs = params.toString();
+                      navigate(qs ? `/?${qs}` : '/');
+                    };
+
+                    return (
+                      <div key={ss.id} className="col-12 col-md-6">
+                        <div className="p-3 rounded-4 border bg-body-tertiary h-100 d-flex flex-column justify-content-between gap-2">
+                          <div>
+                            {renamingId === ss.id ? (
+                              <form
+                                className="d-flex gap-2 mb-1"
+                                onSubmit={async (e) => {
+                                  e.preventDefault();
+                                  const clean = renameDraft.trim();
+                                  if (!clean) return;
+                                  try {
+                                    const res = await savedSearchesApi.renameSavedSearch(user, ss.id, clean);
+                                    setSavedSearches((prev) =>
+                                      prev.map((x) => (x.id === ss.id ? (res.savedSearch || { ...x, name: clean }) : x))
+                                    );
+                                    setRenamingId(null);
+                                  } catch (err) {
+                                    setAdminAlert({ type: 'error', text: err?.message || 'Unable to rename search.' });
+                                  }
+                                }}
+                              >
+                                <input
+                                  type="text"
+                                  className="form-control form-control-sm rounded-pill"
+                                  maxLength={80}
+                                  value={renameDraft}
+                                  onChange={(e) => setRenameDraft(e.target.value)}
+                                />
+                                <button type="submit" className="btn btn-sm btn-danger rounded-pill px-3">Save</button>
+                                <button type="button" className="btn btn-sm btn-outline-secondary rounded-pill" onClick={() => setRenamingId(null)}>Cancel</button>
+                              </form>
+                            ) : (
+                              <div className="fw-bold small mb-1">{ss.name}</div>
+                            )}
+                            <div className="small text-muted">
+                              {summaryParts.length > 0 ? summaryParts.join(' · ') : 'Custom marketplace view'}
+                            </div>
+                          </div>
+
+                          <div className="d-flex align-items-center gap-2 flex-wrap">
+                            <button
+                              type="button"
+                              className="btn btn-sm btn-danger rounded-pill px-3 fw-semibold"
+                              onClick={handleOpenSearch}
+                            >
+                              Open Search
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-sm btn-outline-secondary rounded-pill px-3"
+                              onClick={() => {
+                                setRenamingId(ss.id);
+                                setRenameDraft(ss.name || '');
+                              }}
+                            >
+                              Rename
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-sm btn-outline-danger rounded-pill px-3"
+                              onClick={async () => {
+                                try {
+                                  await savedSearchesApi.deleteSavedSearch(user, ss.id);
+                                  setSavedSearches((prev) => prev.filter((x) => x.id !== ss.id));
+                                } catch (err) {
+                                  setAdminAlert({ type: 'error', text: err?.message || 'Unable to delete search.' });
+                                }
+                              }}
+                            >
+                              Delete
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
           )}
         </div>
       </main>

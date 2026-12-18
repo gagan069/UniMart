@@ -8,9 +8,12 @@ const AdminSummaryStrip = memo(function AdminSummaryStrip({
   approvedCount,
   rejectedCount,
   soldCount,
+  openReportsCount = 0,
+  unreviewedFeedbackCount = 0,
   totalMarketValue,
   isLoading,
-  onSelectStatus
+  onSelectStatus,
+  onSelectView
 }) {
   if (isLoading && totalCount === 0) {
     return (
@@ -85,6 +88,24 @@ const AdminSummaryStrip = memo(function AdminSummaryStrip({
           <span className="adm-metric-label">Approved value</span>
           <span className="adm-metric-value">₹{totalMarketValue.toLocaleString('en-IN')}</span>
         </div>
+
+        <button
+          type="button"
+          className={`adm-metric-cell ${openReportsCount > 0 ? 'metric-rejected' : ''}`}
+          onClick={() => onSelectView?.('reports')}
+        >
+          <span className="adm-metric-label">Open reports</span>
+          <span className="adm-metric-value">{openReportsCount}</span>
+        </button>
+
+        <button
+          type="button"
+          className={`adm-metric-cell ${unreviewedFeedbackCount > 0 ? 'metric-pending' : ''}`}
+          onClick={() => onSelectView?.('feedback')}
+        >
+          <span className="adm-metric-label">New feedback</span>
+          <span className="adm-metric-value">{unreviewedFeedbackCount}</span>
+        </button>
       </div>
 
       {totalCount > 0 && (

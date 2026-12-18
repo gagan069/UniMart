@@ -23,6 +23,14 @@ import {
   getListingSavings,
   getRelatedListings
 } from '../lib/listingUtils.js';
+import { recordRecentlyViewed } from '../lib/recentlyViewed.js';
+import {
+  canUseNativeShare,
+  copyListingLink,
+  getWhatsAppListingShareUrl,
+  isShareablePublicListing,
+  shareListingNative
+} from '../lib/shareUtils.js';
 import {
   fetchListings,
   updateListing as updateListingAction,
@@ -53,6 +61,8 @@ import Navbar from '../components/Navbar.jsx';
 import ToastAlert from '../components/ToastAlert.jsx';
 import ProductImageGallery from '../components/ProductImageGallery.jsx';
 import RelatedListings from '../components/RelatedListings.jsx';
+import ReportModal from '../components/ReportModal.jsx';
+import SellerReputationSection from '../components/SellerReputationSection.jsx';
 import FloatingChatButton from '../components/chat/FloatingChatButton.jsx';
 import '../Dashboard.css';
 import './ListingDetailsPage.css';
@@ -71,7 +81,7 @@ function formatListedDate(isoString) {
   }).format(date);
 }
 
-export default function ListingDetailsPage() {
+export default function ListingDetailsPage({ isModal = false, onClose = null } = {}) {
   const { id } = useParams();
   const navigate = useNavigate();
   const location = useLocation();
@@ -90,6 +100,9 @@ export default function ListingDetailsPage() {
 
   const [navSearchQuery, setNavSearchQuery] = useState('');
   const [hasLoadedChat, setHasLoadedChat] = useState(false);
+  const [reportModalConfig, setReportModalConfig] = useState(null); // { type: 'listing' | 'seller' }
+  const [isShareMenuOpen, setIsShareMenuOpen] = useState(false);
+  const [sellerOtherItems, setSellerOtherItems] = useState([]);
 
   if (isChatOpen && !isChatMinimized && !hasLoadedChat) {
     setHasLoadedChat(true);
@@ -133,10 +146,12 @@ export default function ListingDetailsPage() {
     }
   });
 
-  // Scroll to top when opening or switching listing details
+  // Scroll to top when opening or switching listing details (standalone page only)
   useEffect(() => {
-    window.scrollTo({ top: 0, behavior: 'auto' });
-  }, [id]);
+    if (!isModal) {
+      window.scrollTo({ top: 0, behavior: 'auto' });
+    }
+  }, [id, isModal]);
 
   const userId = user?.id || null;
   const userRole = user?.role || null;
@@ -197,6 +212,16 @@ export default function ListingDetailsPage() {
             .then((relRes) => {
               if (!controller.signal.aborted) {
                 setDetailState((prev) => ({ ...prev, relatedPool: relRes.items || [] }));
+              }
+            })
+            .catch(() => {});
+        }
+        if (fetched?.seller_id) {
+          listingsApi
+            .getSellerPublicListings(fetched.seller_id, { excludeListingId: fetched.id, limit: 6 }, { signal: controller.signal })
+            .then((sRes) => {
+              if (!controller.signal.aborted) {
+                setSellerOtherItems(sRes.items || []);
               }
             })
             .catch(() => {});
@@ -267,6 +292,17 @@ export default function ListingDetailsPage() {
     navigate('/login');
   };
 
+  const lastRecordedViewIdRef = useRef(null);
+  useEffect(() => {
+    if (!item?.id || item?.status !== 'approved') return;
+    recordRecentlyViewed(user, item.id);
+    if (isUserListingOwner(item, user)) return;
+    const viewSig = `${item.id}:${user?.id || 'guest'}`;
+    if (lastRecordedViewIdRef.current === viewSig) return;
+    lastRecordedViewIdRef.current = viewSig;
+    listingsApi.recordListingView(item.id, { user });
+  }, [item, user]);
+
   useEffect(() => {
     document.title = item ? `${item.title} | UNIMART` : 'Listing Details | UNIMART';
     return () => {
@@ -275,6 +311,10 @@ export default function ListingDetailsPage() {
   }, [item]);
 
   const handleBackToMarketplace = () => {
+    if (isModal && onClose) {
+      onClose();
+      return;
+    }
     navigate(backTarget);
   };
 
@@ -290,7 +330,10 @@ export default function ListingDetailsPage() {
   const handleOpenListing = (targetItem) => {
     if (!targetItem) return;
     navigate(`/listing/${targetItem.id}`, {
-      state: { from: backTarget }
+      state: {
+        from: backTarget,
+        ...(location.state?.backgroundLocation ? { backgroundLocation: location.state.backgroundLocation } : {})
+      }
     });
   };
 
@@ -536,8 +579,24 @@ export default function ListingDetailsPage() {
 
   const relatedListings = useMemo(() => {
     const pool = !IS_DEMO_MODE && detailState.relatedPool.length > 0 ? detailState.relatedPool : visibleListings;
-    return getRelatedListings(item, pool, 4);
+    return getRelatedListings(item, pool, 6);
   }, [item, detailState.relatedPool, visibleListings]);
+
+  const moreFromSellerListings = useMemo(() => {
+    if (!item?.seller_id) return [];
+    if (IS_DEMO_MODE) {
+      return visibleListings
+        .filter(
+          (cand) =>
+            cand &&
+            String(cand.id) !== String(item.id) &&
+            String(cand.seller_id || cand.sellerId) === String(item.seller_id) &&
+            cand.status === 'approved'
+        )
+        .slice(0, 6);
+    }
+    return sellerOtherItems.filter((cand) => String(cand.id) !== String(item.id));
+  }, [item, visibleListings, sellerOtherItems]);
 
   const selectedCategoryObj = categories.find((c) => c.id === listingForm.formData.category_id);
   const isBooksCategory = selectedCategoryObj?.name === 'Books & Notes' || selectedCategoryObj?.id === 'books-notes';
@@ -574,34 +633,36 @@ export default function ListingDetailsPage() {
 
   return (
     <div className="unimart-dashboard-wrap unimart-detail-page-wrap">
-      <Navbar
-        handleGoToLogin={handleGoToLogin}
-        searchQuery={navSearchQuery}
-        setSearchQuery={setNavSearchQuery}
-        categories={categories}
-        selectedCategory="All"
-        setSelectedCategory={(catId) => {
-          navigate(catId === 'All' ? '/' : `/?category=${encodeURIComponent(catId)}`);
-        }}
-        visibleListings={visibleListings}
-        onNavigateToListing={(target) => handleOpenListing(target)}
-        handleSellClick={handleSellClickWithAuth}
-        onSearchSubmit={handleNavSearchSubmit}
-        onSavedClick={() => {
-          if (!user) {
-            redirectGuestToLogin(null, '/saved');
-            return;
-          }
-          navigate('/saved');
-        }}
-        theme={theme}
-        toggleTheme={toggleTheme}
-        user={user}
-        logout={logout}
-        closeChat={closeChat}
-        navigate={navigate}
-        hideMobileBottomNav={isAllowed && !canOwnerManage}
-      />
+      {!isModal && (
+        <Navbar
+          handleGoToLogin={handleGoToLogin}
+          searchQuery={navSearchQuery}
+          setSearchQuery={setNavSearchQuery}
+          categories={categories}
+          selectedCategory="All"
+          setSelectedCategory={(catId) => {
+            navigate(catId === 'All' ? '/' : `/?category=${encodeURIComponent(catId)}`);
+          }}
+          visibleListings={visibleListings}
+          onNavigateToListing={(target) => handleOpenListing(target)}
+          handleSellClick={handleSellClickWithAuth}
+          onSearchSubmit={handleNavSearchSubmit}
+          onSavedClick={() => {
+            if (!user) {
+              redirectGuestToLogin(null, '/saved');
+              return;
+            }
+            navigate('/saved');
+          }}
+          theme={theme}
+          toggleTheme={toggleTheme}
+          user={user}
+          logout={logout}
+          closeChat={closeChat}
+          navigate={navigate}
+          hideMobileBottomNav={isAllowed && !canOwnerManage}
+        />
+      )}
 
       <main id="main-content" tabIndex={-1} className="container-fluid px-lg-5 py-4 unimart-detail-main">
         <div className="unimart-detail-container">
@@ -772,19 +833,117 @@ export default function ListingDetailsPage() {
                         )}
                       </div>
 
-                      <button
-                        type="button"
-                        className={`unimart-detail-wishlist-pill${isCurrentWishlisted ? ' is-wishlisted' : ''}`}
-                        onClick={(e) => handleWishlistClick(e, item)}
-                        aria-label={isCurrentWishlisted ? 'Remove item from saved wishlist' : 'Save item to wishlist'}
-                        aria-pressed={isCurrentWishlisted}
-                        title={isCurrentWishlisted ? 'Saved to wishlist' : 'Save to wishlist'}
-                      >
-                        <span className="material-symbols-outlined" style={{ fontSize: '18px' }}>
-                          {isCurrentWishlisted ? 'favorite' : 'favorite_border'}
-                        </span>
-                        <span>{isCurrentWishlisted ? 'Saved' : 'Save'}</span>
-                      </button>
+                      <div className="d-flex align-items-center gap-2">
+                        <button
+                          type="button"
+                          className={`unimart-detail-wishlist-pill${isCurrentWishlisted ? ' is-wishlisted' : ''}`}
+                          onClick={(e) => handleWishlistClick(e, item)}
+                          aria-label={isCurrentWishlisted ? 'Remove item from saved wishlist' : 'Save item to wishlist'}
+                          aria-pressed={isCurrentWishlisted}
+                          title={isCurrentWishlisted ? 'Saved to wishlist' : 'Save to wishlist'}
+                        >
+                          <span className="material-symbols-outlined" style={{ fontSize: '18px' }}>
+                            {isCurrentWishlisted ? 'favorite' : 'favorite_border'}
+                          </span>
+                          <span>{isCurrentWishlisted ? 'Saved' : 'Save'}</span>
+                        </button>
+                        {isShareablePublicListing(item) && (
+                          <div className="position-relative">
+                            <button
+                              type="button"
+                              id="detail-share-btn"
+                              className="btn btn-sm btn-outline-secondary rounded-pill d-inline-flex align-items-center gap-1"
+                              onClick={() => setIsShareMenuOpen((prev) => !prev)}
+                              aria-expanded={isShareMenuOpen}
+                              title="Share listing"
+                            >
+                              <span className="material-symbols-outlined" style={{ fontSize: '16px' }}>share</span>
+                              <span className="d-none d-sm-inline">Share</span>
+                            </button>
+                            {isShareMenuOpen && (
+                              <div
+                                className="card shadow-lg border rounded-3 p-1 position-absolute end-0 mt-1"
+                                style={{ minWidth: '185px', zIndex: 30 }}
+                                role="menu"
+                              >
+                                <button
+                                  type="button"
+                                  role="menuitem"
+                                  id="share-copy-link-btn"
+                                  className="dropdown-item rounded-2 d-flex align-items-center gap-2 small py-2"
+                                  onClick={async () => {
+                                    setIsShareMenuOpen(false);
+                                    const res = await copyListingLink(item);
+                                    if (res.ok) {
+                                      setAdminAlert({ type: 'success', text: 'Product link copied to clipboard.' });
+                                    } else {
+                                      setAdminAlert({
+                                        type: 'error',
+                                        text: 'Unable to copy link automatically. Please copy the URL from your browser address bar.'
+                                      });
+                                    }
+                                  }}
+                                >
+                                  <span className="material-symbols-outlined" style={{ fontSize: '16px' }}>content_copy</span>
+                                  <span>Copy product link</span>
+                                </button>
+                                <a
+                                  href={getWhatsAppListingShareUrl(item)}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  role="menuitem"
+                                  id="share-whatsapp-link"
+                                  className="dropdown-item rounded-2 d-flex align-items-center gap-2 small py-2"
+                                  onClick={() => setIsShareMenuOpen(false)}
+                                >
+                                  <span className="material-symbols-outlined" style={{ fontSize: '16px' }}>chat</span>
+                                  <span>Share on WhatsApp</span>
+                                </a>
+                                {canUseNativeShare() && (
+                                  <button
+                                    type="button"
+                                    role="menuitem"
+                                    id="share-native-btn"
+                                    className="dropdown-item rounded-2 d-flex align-items-center gap-2 small py-2"
+                                    onClick={async () => {
+                                      setIsShareMenuOpen(false);
+                                      const res = await shareListingNative(item);
+                                      if (!res.ok && !res.cancelled) {
+                                        setAdminAlert({
+                                          type: 'error',
+                                          text: 'Device sharing is unavailable here. Try Copy product link instead.'
+                                        });
+                                      }
+                                    }}
+                                  >
+                                    <span className="material-symbols-outlined" style={{ fontSize: '16px' }}>share</span>
+                                    <span>More share options</span>
+                                  </button>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        )}
+                        {!isOwner && !isNonPublicStatus && (
+                          <button
+                            type="button"
+                            id="detail-report-listing-btn"
+                            className="btn btn-sm btn-outline-secondary rounded-pill d-inline-flex align-items-center gap-1"
+                            onClick={() => {
+                              if (!user) {
+                                redirectGuestToLogin(null, `/listing/${item.id}`);
+                                return;
+                              }
+                              setReportModalConfig({ type: 'listing' });
+                            }}
+                            title="Report this listing"
+                            aria-label="Report this listing"
+                          >
+                            <span className="material-symbols-outlined" style={{ fontSize: '16px' }}>flag</span>
+                            <span className="d-none d-sm-inline">Report</span>
+                          </button>
+                        )}
+                      </div>
                     </div>
 
                     {/* Title */}
@@ -893,11 +1052,40 @@ export default function ListingDetailsPage() {
                         <span className="material-symbols-outlined unimart-spec-icon">person</span>
                         <div>
                           <div className="unimart-spec-label">Listed By</div>
-                          <div className="unimart-spec-val">
-                            {getDisplaySellerName(item, user)}
-                            {item.seller_department && !String(item.seller || '').includes(item.seller_department)
-                              ? ` • ${item.seller_department}`
-                              : ''}
+                          <div className="unimart-spec-val d-flex align-items-center justify-content-between gap-2 flex-wrap">
+                            <span>
+                              {getDisplaySellerName(item, user)}
+                              {item.seller_department && !String(item.seller || '').includes(item.seller_department)
+                                ? ` • ${item.seller_department}`
+                                : ''}
+                            </span>
+                            {!isOwner && item.seller_id && (
+                              <button
+                                type="button"
+                                id="detail-report-seller-btn"
+                                className="btn btn-link btn-sm px-2 py-0 text-muted text-decoration-none d-inline-flex align-items-center gap-1"
+                                style={{ fontSize: '0.75rem', minHeight: '24px' }}
+                                onClick={() => {
+                                  if (!user) {
+                                    redirectGuestToLogin(null, `/listing/${item.id}`);
+                                    return;
+                                  }
+                                  setReportModalConfig({ type: 'seller' });
+                                }}
+                              >
+                                <span className="material-symbols-outlined" style={{ fontSize: '14px' }}>flag</span>
+                                <span>Report seller</span>
+                              </button>
+                            )}
+                          </div>
+                          <div className="small text-muted mt-1">
+                            {item.sellerSummary?.ratingCount > 0 ? (
+                              <a href="#seller-reputation-section" className="text-decoration-none text-muted fw-semibold">
+                                ★ {Number(item.sellerSummary.ratingAvg).toFixed(1)} ({item.sellerSummary.ratingCount})
+                              </a>
+                            ) : (
+                              <span>Not rated yet</span>
+                            )}
                           </div>
                         </div>
                       </div>
@@ -934,8 +1122,54 @@ export default function ListingDetailsPage() {
                 </div>
               </div>
 
-              {/* Related Products Discovery */}
+              {/* Seller Reputation & Reviews */}
+              {isAllowed && item.seller_id && (
+                <SellerReputationSection
+                  sellerId={item.seller_id}
+                  sellerName={getDisplaySellerName(item, user)}
+                  sellerDepartment={item.seller_department}
+                  initialSellerSummary={item.sellerSummary || null}
+                  user={user}
+                  isStudentModeActive={isStudentModeActive}
+                  onReportSeller={
+                    !isOwner
+                      ? () => {
+                          if (!user) {
+                            redirectGuestToLogin(null, `/listing/${item.id}`);
+                            return;
+                          }
+                          setReportModalConfig({ type: 'seller' });
+                        }
+                      : null
+                  }
+                />
+              )}
+
+              {/* More Listings from Same Seller */}
+              {moreFromSellerListings.length > 0 && (
+                <RelatedListings
+                  sectionId="more-from-seller-section"
+                  title={`More from ${getDisplaySellerName(item, user)}`}
+                  subtitle="Other approved campus listings from this seller"
+                  actionLabel="View All"
+                  onActionClick={() => {
+                    onClose?.();
+                    navigate(`/?sellerId=${encodeURIComponent(item.seller_id)}`);
+                  }}
+                  items={moreFromSellerListings}
+                  user={user}
+                  onOpenListing={handleOpenListing}
+                  onWishlistClick={handleWishlistClick}
+                  onChatClick={handleChatClick}
+                  onBuyClick={handleBuyClick}
+                />
+              )}
+
+              {/* Similar Product Recommendations */}
               <RelatedListings
+                sectionId="similar-products-section"
+                title="Similar Products"
+                subtitle="More available campus items from similar categories"
                 items={relatedListings}
                 user={user}
                 onOpenListing={handleOpenListing}
@@ -1030,6 +1264,19 @@ export default function ListingDetailsPage() {
         </Suspense>
       )}
       {!listingForm.isSellModalOpen && <FloatingChatButton />}
+
+      {item && (
+        <ReportModal
+          isOpen={Boolean(reportModalConfig)}
+          onClose={() => setReportModalConfig(null)}
+          type={reportModalConfig?.type || 'listing'}
+          targetListingId={item.id}
+          targetTitle={item.title}
+          targetSellerId={item.seller_id}
+          targetSellerName={getDisplaySellerName(item, user)}
+          user={user}
+        />
+      )}
     </div>
   );
 }

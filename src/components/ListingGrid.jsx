@@ -1,9 +1,11 @@
-import React, { memo, useCallback, useMemo } from 'react';
+import React, { memo, useCallback, useMemo, useState } from 'react';
 import ListingCard from './ListingCard.jsx';
 import Pagination from './Pagination.jsx';
 import MarketplaceFilters from './MarketplaceFilters.jsx';
 import SortControl from './SortControl.jsx';
 import AppliedFilterChips from './AppliedFilterChips.jsx';
+import SellerInsightsPanel from './SellerInsightsPanel.jsx';
+import { savedSearchesApi } from '../api/savedSearchesApi.js';
 
 const PAGE_SIZE = 25;
 
@@ -24,6 +26,7 @@ const ListingGrid = memo(function ListingGrid({
   maxPrice = '',
   selectedConditions = [],
   meetupSpot = '',
+  sellerId = '',
   sortBy = 'default',
   onSortChange,
   availableConditions = [],
@@ -33,6 +36,8 @@ const ListingGrid = memo(function ListingGrid({
   onClearPriceFilter,
   onRemoveConditionFilter,
   onClearMeetupSpot,
+  onClearSeller,
+  onNotify,
   currentPage = 1,
   onPageChange,
   serverPagination = null,
@@ -78,6 +83,40 @@ const ListingGrid = memo(function ListingGrid({
 
   const hasAnyActiveQueryOrFilter =
     activeFilterCount > 0 || searchQuery.trim() !== '';
+
+  const canSaveSearch =
+    Boolean(user?.id) &&
+    catalogTab === 'all' &&
+    (hasAnyActiveQueryOrFilter || (sortBy && sortBy !== 'default' && sortBy !== 'newest'));
+
+  const [isSaveSearchOpen, setIsSaveSearchOpen] = useState(false);
+  const [saveSearchName, setSaveSearchName] = useState('');
+  const [savingSearch, setSavingSearch] = useState(false);
+
+  const handleSaveCurrentSearch = async (e) => {
+    e.preventDefault();
+    if (!user?.id || savingSearch) return;
+    setSavingSearch(true);
+    try {
+      const res = await savedSearchesApi.createSavedSearch(user, {
+        name: saveSearchName.trim(),
+        q: searchQuery.trim(),
+        categoryId: selectedCategory,
+        conditions: selectedConditions,
+        minPrice,
+        maxPrice,
+        meetupSpot,
+        sort: sortBy
+      });
+      setIsSaveSearchOpen(false);
+      setSaveSearchName('');
+      onNotify?.({ type: 'success', text: res.message || 'Search saved to your Saved Items page.' });
+    } catch (err) {
+      onNotify?.({ type: 'error', text: err?.message || 'Unable to save search.' });
+    } finally {
+      setSavingSearch(false);
+    }
+  };
 
   return (
     <>
@@ -147,8 +186,54 @@ const ListingGrid = memo(function ListingGrid({
               onResetFilters={onResetAllFilters}
             />
             <SortControl sortBy={sortBy} onChange={onSortChange} />
+            {canSaveSearch && (
+              <button
+                type="button"
+                id="save-current-search-btn"
+                className="btn btn-sm btn-outline-danger rounded-pill px-3 d-inline-flex align-items-center gap-1 fw-semibold"
+                onClick={() => setIsSaveSearchOpen((prev) => !prev)}
+                title="Save current search and filters"
+              >
+                <span className="material-symbols-outlined" style={{ fontSize: '16px' }}>bookmark_add</span>
+                <span className="d-none d-sm-inline">Save Search</span>
+              </button>
+            )}
           </div>
         </div>
+
+        {isSaveSearchOpen && canSaveSearch && (
+          <form
+            onSubmit={handleSaveCurrentSearch}
+            className="d-flex flex-wrap align-items-center gap-2 mt-2 p-2 px-3 rounded-3 border bg-body-tertiary"
+          >
+            <input
+              type="text"
+              id="save-search-name-input"
+              className="form-control form-control-sm rounded-pill flex-grow-1"
+              style={{ maxWidth: '300px' }}
+              maxLength={80}
+              placeholder="Optional search label (e.g. Budget Textbooks)"
+              value={saveSearchName}
+              onChange={(e) => setSaveSearchName(e.target.value)}
+              disabled={savingSearch}
+            />
+            <button
+              type="submit"
+              id="confirm-save-search-btn"
+              className="btn btn-sm btn-danger rounded-pill px-3 fw-semibold"
+              disabled={savingSearch}
+            >
+              {savingSearch ? 'Saving...' : 'Save'}
+            </button>
+            <button
+              type="button"
+              className="btn btn-sm btn-outline-secondary rounded-pill px-3"
+              onClick={() => setIsSaveSearchOpen(false)}
+            >
+              Cancel
+            </button>
+          </form>
+        )}
 
         {/* Dismissible Active Filter & Search Chips */}
         <AppliedFilterChips
@@ -163,6 +248,8 @@ const ListingGrid = memo(function ListingGrid({
           onRemoveCondition={onRemoveConditionFilter}
           meetupSpot={meetupSpot}
           onClearMeetupSpot={onClearMeetupSpot}
+          sellerId={sellerId}
+          onClearSeller={onClearSeller}
           categories={categories}
           onResetAll={onResetAllFilters}
         />
@@ -191,6 +278,10 @@ const ListingGrid = memo(function ListingGrid({
           </div>
         )}
       </div>
+
+      {catalogTab === 'my' && user && (
+        <SellerInsightsPanel user={user} myListings={filteredProducts} />
+      )}
 
       {/* Product Cards Grid, Loading Skeleton, Error, or Empty State */}
       {listingsStatus === 'loading' && filteredProducts.length === 0 ? (

@@ -14,6 +14,10 @@ import { registerCloudAdminModerationRoutes } from './handlers/adminModerationHa
 import { registerCloudWishlistRoutes } from './handlers/wishlistHandlers.js';
 import { registerCloudNotificationRoutes } from './handlers/notificationHandlers.js';
 import { registerCloudMessagingRoutes } from './handlers/messagingHandlers.js';
+import { registerCloudReportAndFeedbackRoutes } from './handlers/reportFeedbackHandlers.js';
+import { registerCloudSellerReviewRoutes } from './handlers/sellerReviewHandlers.js';
+import { registerCloudSavedSearchRoutes } from './handlers/savedSearchHandlers.js';
+import { registerCloudAnalyticsRoutes } from './handlers/analyticsHandlers.js';
 
 let sharedRouter = null;
 
@@ -25,6 +29,10 @@ export function createCloudRouter() {
   registerCloudWishlistRoutes(router);
   registerCloudNotificationRoutes(router);
   registerCloudMessagingRoutes(router);
+  registerCloudReportAndFeedbackRoutes(router);
+  registerCloudSellerReviewRoutes(router);
+  registerCloudSavedSearchRoutes(router);
+  registerCloudAnalyticsRoutes(router);
   return router;
 }
 

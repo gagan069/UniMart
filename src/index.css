@@ -20,6 +20,7 @@
   --unimart-text-primary: #181b20;
   --unimart-text-secondary: #475569;
   --unimart-text-muted: #646b79;
+  --unimart-star-muted: #cbd5e1;
   --unimart-focus-ring: rgba(112, 24, 44, 0.22);
 
   /* Status tokens */
@@ -44,6 +45,7 @@
 }
 
 [data-theme="dark"] {
+  color-scheme: dark;
   --unimart-brand: #e11d48;
   --unimart-brand-hover: #f43f5e;
   --unimart-brand-pressed: #be123c;
@@ -55,7 +57,33 @@
   --unimart-text-primary: #f8fafc;
   --unimart-text-secondary: #cbd5e1;
   --unimart-text-muted: #94a3b8;
+  --unimart-star-muted: rgba(148, 163, 184, 0.35);
   --unimart-focus-ring: rgba(225, 29, 72, 0.32);
+
+  /* Align Bootstrap 5.3 CSS variables with UniMart's dark slate palette */
+  --bs-body-bg: #0b0e14;
+  --bs-body-color: #f8fafc;
+  --bs-emphasis-color: #ffffff;
+  --bs-secondary-color: #94a3b8;
+  --bs-tertiary-color: #cbd5e1;
+  --bs-tertiary-bg: #151b26;
+  --bs-secondary-bg: #1b2230;
+  --bs-border-color: rgba(255, 255, 255, 0.11);
+  --bs-border-color-translucent: rgba(255, 255, 255, 0.1);
+  --bs-card-bg: #141923;
+  --bs-card-color: #f8fafc;
+  --bs-card-border-color: rgba(255, 255, 255, 0.11);
+  --bs-dropdown-bg: #161c27;
+  --bs-dropdown-color: #f8fafc;
+  --bs-dropdown-border-color: rgba(255, 255, 255, 0.12);
+  --bs-dropdown-link-color: #e2e8f0;
+  --bs-dropdown-link-hover-bg: rgba(255, 255, 255, 0.08);
+  --bs-dropdown-link-hover-color: #ffffff;
+  --bs-secondary-bg-subtle: rgba(148, 163, 184, 0.14);
+  --bs-secondary-text-emphasis: #cbd5e1;
+  --bs-warning-text-emphasis: #fcd34d;
+  --bs-danger-bg-subtle: rgba(239, 68, 68, 0.16);
+  --bs-success-bg-subtle: rgba(34, 197, 94, 0.16);
 
   --unimart-success: #4ade80;
   --unimart-success-bg: rgba(34, 197, 94, 0.16);
@@ -598,4 +626,176 @@ html, body, .unimart-dashboard-wrap, .unimart-dash-nav, .unimart-subnav, .unimar
   border-radius: 12px;
   border: 1px solid var(--unimart-border-subtle);
   background: var(--unimart-bg-surface);
+}
+
+/* ================= GLOBAL DARK MODE BOOTSTRAP SURFACE HARMONIZATION ================= */
+[data-theme="dark"] .card:not(.card-lime-yellow):not(.card-sage-mint):not(.card-sky-blue):not(.card-blush-rose) {
+  background-color: #141923 !important;
+  color: #f8fafc !important;
+  border-color: rgba(255, 255, 255, 0.11) !important;
+}
+
+[data-theme="dark"] .bg-body {
+  background-color: #1b2230 !important;
+  color: #f8fafc !important;
+}
+
+[data-theme="dark"] .bg-body-tertiary {
+  background-color: #151b26 !important;
+  color: #f8fafc !important;
+}
+
+[data-theme="dark"] .bg-light {
+  background-color: rgba(255, 255, 255, 0.07) !important;
+  color: #e2e8f0 !important;
+}
+
+[data-theme="dark"] .bg-white:not(.text-dark) {
+  background-color: #141923 !important;
+  color: #f8fafc !important;
+}
+
+[data-theme="dark"] .text-dark:not(.bg-white) {
+  color: #f8fafc !important;
+}
+
+[data-theme="dark"] .btn-light:not(.text-dark),
+[data-theme="dark"] .btn-light.border {
+  background-color: rgba(255, 255, 255, 0.08) !important;
+  border-color: rgba(255, 255, 255, 0.14) !important;
+  color: #f1f5f9 !important;
+}
+
+[data-theme="dark"] .btn-light:not(.text-dark):hover,
+[data-theme="dark"] .btn-light.border:hover {
+  background-color: rgba(255, 255, 255, 0.14) !important;
+  color: #ffffff !important;
+}
+
+/* Keep intentional white CTA pills/buttons inside dark maroon gradient banners high-contrast */
+[data-theme="dark"] .text-white .badge.bg-white.text-dark,
+[data-theme="dark"] .text-white .btn.btn-light.text-dark {
+  background-color: #ffffff !important;
+  color: #181b20 !important;
+}
+
+[data-theme="dark"] .btn-outline-secondary {
+  color: #cbd5e1;
+  border-color: rgba(255, 255, 255, 0.2);
+}
+
+[data-theme="dark"] .btn-outline-secondary:hover {
+  background-color: rgba(255, 255, 255, 0.1);
+  border-color: rgba(255, 255, 255, 0.3);
+  color: #ffffff;
+}
+
+[data-theme="dark"] .btn-outline-dark {
+  color: #e2e8f0;
+  border-color: rgba(255, 255, 255, 0.24);
+}
+
+[data-theme="dark"] .btn-outline-dark:hover {
+  background-color: rgba(255, 255, 255, 0.12);
+  color: #ffffff;
+}
+
+[data-theme="dark"] .form-control,
+[data-theme="dark"] .form-select {
+  background-color: #171f2e;
+  border-color: rgba(255, 255, 255, 0.15);
+  color: #f8fafc;
+}
+
+[data-theme="dark"] .form-control::placeholder {
+  color: #64748b;
+}
+
+[data-theme="dark"] .form-control:focus,
+[data-theme="dark"] .form-select:focus {
+  background-color: #1b2436;
+  border-color: #e11d48;
+  color: #ffffff;
+  box-shadow: 0 0 0 3px rgba(225, 29, 72, 0.25);
+}
+
+[data-theme="dark"] .form-select option {
+  background-color: #141923;
+  color: #f8fafc;
+}
+
+[data-theme="dark"] .btn-close {
+  filter: invert(1) grayscale(100%) brightness(200%);
+}
+
+[data-theme="dark"] .progress {
+  background-color: rgba(255, 255, 255, 0.1);
+}
+
+[data-theme="dark"] .border,
+[data-theme="dark"] .border-top,
+[data-theme="dark"] .border-bottom {
+  border-color: rgba(255, 255, 255, 0.11) !important;
+}
+
+[data-theme="dark"] .dropdown-menu {
+  background-color: #161c27;
+  border-color: rgba(255, 255, 255, 0.12);
+  color: #f8fafc;
+}
+
+[data-theme="dark"] .dropdown-item {
+  color: #e2e8f0;
+}
+
+[data-theme="dark"] .dropdown-item:hover,
+[data-theme="dark"] .dropdown-item:focus {
+  background-color: rgba(255, 255, 255, 0.08);
+  color: #ffffff;
+}
+
+[data-theme="dark"] .text-muted {
+  color: #94a3b8 !important;
+}
+
+/* Shared floating modal backdrop (used by FeedbackModal, ReportModal, Admin modals, and ListingDetailsModal) */
+.unimart-listing-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1055;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: rgba(15, 23, 42, 0.48);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  animation: unimartListingBackdropIn 0.22s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.unimart-listing-modal-backdrop.is-exiting {
+  animation: unimartListingBackdropOut 0.21s cubic-bezier(0.4, 0, 0.2, 1) both;
+}
+
+@keyframes unimartListingBackdropIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes unimartListingBackdropOut {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+
+@media (max-width: 767.98px) {
+  .unimart-listing-modal-backdrop {
+    padding: 10px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .unimart-listing-modal-backdrop,
+  .unimart-listing-modal-backdrop.is-exiting {
+    animation: none;
+  }
 }

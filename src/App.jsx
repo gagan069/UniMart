@@ -15,6 +15,7 @@ const LoginPage = lazyWithRetry(() => import("./LoginPage.jsx"), "login");
 const Dashboard = lazyWithRetry(() => import("./Dashboard.jsx"), "dashboard");
 const AdminPage = lazyWithRetry(() => import("./pages/AdminPage.jsx"), "admin");
 const ListingDetailsPage = lazyWithRetry(() => import("./pages/ListingDetailsPage.jsx"), "details");
+const ListingDetailsModal = lazyWithRetry(() => import("./components/ListingDetailsModal.jsx"), "detailsModal");
 const SavedPage = lazyWithRetry(() => import("./pages/SavedPage.jsx"), "saved");
 const NotFound = lazyWithRetry(() => import("./pages/NotFound.jsx"), "notfound");
 
@@ -104,7 +105,7 @@ function App() {
       )}
       <GlobalLoadingBar />
       <Suspense fallback={<RouteFallback />}>
-        <Routes>
+        <Routes location={location.state?.backgroundLocation || location}>
           <Route
             path="/login"
             element={<LoginPage onGoToDashboard={() => navigate("/")} />}
@@ -142,6 +143,11 @@ function App() {
             <Route path="*" element={<NotFound />} />
           </Route>
         </Routes>
+        {location.state?.backgroundLocation && (
+          <Routes>
+            <Route path="/listing/:id" element={<ListingDetailsModal />} />
+          </Routes>
+        )}
       </Suspense>
     </ErrorBoundary>
   );

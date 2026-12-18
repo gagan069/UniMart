@@ -52,6 +52,8 @@ import {
   validateTitle
 } from '../listingValidators.js';
 import { cleanupUnreferencedUploadsPostCommit } from '../mediaCleanup.js';
+import { dispatchNotificationsToRecipients, notifyActiveAdmins } from '../notificationsHelper.js';
+import { buildSellerProfileSummary } from './sellerReviewHandlers.js';
 import { MAX_LISTING_JSON_BODY_BYTES } from '../config.js';
 
 export const MAX_SEARCH_CANDIDATE_SCAN = 500;
@@ -93,6 +95,7 @@ export function sortListingDocs(docs, sortMode) {
 
 export function filterListingDocs(docs, query) {
   return docs.filter((doc) => {
+    if (query.sellerId && String(doc.sellerId) !== String(query.sellerId)) return false;
     if (query.categoryId && doc.categoryId !== query.categoryId) return false;
     if (query.subcategoryId && String(doc.subcategoryId || '').toLowerCase() !== query.subcategoryId) return false;
     if (query.conditions.length > 0 && !query.conditions.includes(doc.condition)) return false;
@@ -183,14 +186,50 @@ function parseStagedPhotoInputs(rawPhotos, { allowExistingPhotoId = false } = {}
 }
 
 export function registerCloudListingRoutes(router) {
-  // ── 1. Public Approved Catalog (Zero Firestore writes; indexed fast path + bounded search) ──
+  // ── 1. Public Approved Catalog (Zero Firestore writes; indexed fast path + bounded search + batch ids) ──
   router.register('GET', '/api/listings', async ({ res, searchParams }) => {
     const { db } = getCloudAdmin();
+
+    // Batch lookup by IDs (up to 20) for Recently Viewed hydration in 1 request
+    const rawIdsParam = searchParams.get('ids');
+    if (rawIdsParam && String(rawIdsParam).trim()) {
+      const requestedIds = [
+        ...new Set(
+          String(rawIdsParam)
+            .split(',')
+            .map((s) => s.trim())
+            .filter(Boolean)
+        )
+      ].slice(0, 20);
+
+      if (requestedIds.length === 0) {
+        sendJson(res, 200, { items: [], pagination: { page: 1, pageSize: 0, total: 0, totalPages: 0 } });
+        return;
+      }
+
+      const validIds = requestedIds.map((id) => validateCloudId(id, 'INVALID_LISTING_ID', 'Listing ID'));
+      const snaps = await db.getAll(...validIds.map((id) => db.doc(`listings/${id}`)));
+      const items = [];
+      for (const s of snaps) {
+        if (!s.exists) continue;
+        const d = { id: s.id, ...s.data() };
+        if (!d.isDeleted && d.status === 'approved') {
+          items.push(toListingResponse(d, { includePrivateFields: false }));
+        }
+      }
+      sendJson(res, 200, {
+        items,
+        pagination: { page: 1, pageSize: items.length, total: items.length, totalPages: items.length > 0 ? 1 : 0 }
+      });
+      return;
+    }
+
     const query = validateListingSearchQuery(searchParams);
 
     const canUseIndexedFastPath =
       query.terms.length === 0 &&
       !query.subcategoryId &&
+      !query.sellerId &&
       query.conditions.length === 0 &&
       query.minPrice === null &&
       query.maxPrice === null &&
@@ -249,6 +288,9 @@ export function registerCloudListingRoutes(router) {
       .where('isDeleted', '==', false)
       .where('status', '==', 'approved');
 
+    if (query.sellerId) {
+      candidateRef = candidateRef.where('sellerId', '==', query.sellerId);
+    }
     if (query.categoryId) {
       candidateRef = candidateRef.where('categoryId', '==', query.categoryId);
     }
@@ -282,6 +324,34 @@ export function registerCloudListingRoutes(router) {
         ...(truncated ? { candidateCap: MAX_SEARCH_CANDIDATE_SCAN } : {})
       }
     });
+  });
+
+  // ── 1b. More Public Listings From Same Seller ─────────────────────────────
+  router.register('GET', '/api/sellers/{id}/listings', async ({ res, params, searchParams }) => {
+    const { db } = getCloudAdmin();
+    const sellerUid = validateCloudId(params.id, 'INVALID_SELLER_ID', 'Seller ID');
+    const rawExclude = searchParams.get('excludeListingId');
+    const excludeId = rawExclude ? validateCloudId(rawExclude, 'INVALID_LISTING_ID', 'Listing ID') : null;
+    const rawLimit = Number.parseInt(String(searchParams.get('limit') || '6'), 10);
+    const limit = Number.isFinite(rawLimit) && rawLimit >= 1 ? Math.min(rawLimit, 12) : 6;
+
+    const snap = await db
+      .collection('listings')
+      .where('sellerId', '==', sellerUid)
+      .where('isDeleted', '==', false)
+      .where('status', '==', 'approved')
+      .orderBy('createdAtMs', 'desc')
+      .limit(limit + (excludeId ? 1 : 0))
+      .get();
+
+    const items = [];
+    for (const doc of snap.docs) {
+      if (excludeId && String(doc.id) === String(excludeId)) continue;
+      items.push(toListingResponse({ id: doc.id, ...doc.data() }, { includePrivateFields: false }));
+      if (items.length >= limit) break;
+    }
+
+    sendJson(res, 200, { items });
   });
 
   // ── 2. Authenticated Owner's Own Listings ──────────────────────────────────
@@ -337,19 +407,30 @@ export function registerCloudListingRoutes(router) {
       applyNoStoreHeaders(res);
     }
 
-    let activePendingEdit = null;
-    if (isOwnerOrAdmin && doc.hasPendingEdit) {
-      const peSnap = await db.doc(`listings/${listingId}/pendingEdits/active`).get();
-      if (peSnap.exists && peSnap.data()?.reviewStatus === 'pending') {
-        activePendingEdit = { id: peSnap.id, ...peSnap.data() };
-      }
-    }
+    const [peSnap, sellerSnap] = await Promise.all([
+      isOwnerOrAdmin && doc.hasPendingEdit
+        ? db.doc(`listings/${listingId}/pendingEdits/active`).get()
+        : Promise.resolve(null),
+      doc.sellerId ? db.doc(`users/${doc.sellerId}`).get() : Promise.resolve(null)
+    ]);
+
+    const activePendingEdit =
+      peSnap?.exists && peSnap.data()?.reviewStatus === 'pending'
+        ? { id: peSnap.id, ...peSnap.data() }
+        : null;
+    const sellerSummary =
+      doc.sellerId && sellerSnap?.exists
+        ? buildSellerProfileSummary(doc.sellerId, sellerSnap.data())
+        : null;
 
     sendJson(res, 200, {
-      listing: toListingResponse(doc, {
-        includePrivateFields: isOwnerOrAdmin,
-        activePendingEdit
-      })
+      listing: {
+        ...toListingResponse(doc, {
+          includePrivateFields: isOwnerOrAdmin,
+          activePendingEdit
+        }),
+        ...(sellerSummary ? { sellerSummary } : {})
+      }
     });
   });
 
@@ -563,6 +644,20 @@ export function registerCloudListingRoutes(router) {
       return { created: true, listing: listingDoc };
     });
 
+    if (txOutcome.created && txOutcome.listing?.status === 'pending') {
+      await notifyActiveAdmins(db, {
+        eventId: `admin_new_listing_${txOutcome.listing.id}_v${txOutcome.listing.version || 1}`,
+        category: 'admin_moderation',
+        type: 'admin_new_listing',
+        title: 'New Listing Awaiting Review',
+        message: `"${txOutcome.listing.title}" by ${txOutcome.listing.sellerName || 'Student'} needs approval.`,
+        listingId: txOutcome.listing.id,
+        linkTo: `/admin?view=pending&listingId=${encodeURIComponent(txOutcome.listing.id)}`,
+        nowIso,
+        nowMs
+      }).catch(() => {});
+    }
+
     sendJson(res, txOutcome.created ? 201 : 200, {
       listing: toListingResponse(txOutcome.listing, { includePrivateFields: true }),
       message: 'Listing submitted for campus admin review.'
@@ -642,12 +737,33 @@ export function registerCloudListingRoutes(router) {
         }
 
         const nextPrice = body.price !== undefined ? validateSellPrice(body.price) : Number(existing.price);
+        const prevPrice = Number(existing.price);
         const rawOrig = clearOriginalPrice ? null : (reqOrig !== null ? reqOrig : existing.originalPrice);
         const nextOrig = validateOriginalPrice(rawOrig, nextPrice);
         const nextSavings = nextOrig !== null && nextOrig > nextPrice ? nextOrig - nextPrice : 0;
 
+        const isPublicPriceDrop = existing.status === 'approved' && !existing.isDeleted && nextPrice < prevPrice;
+        const isPriceIncrease = nextPrice > prevPrice;
+        const nextPriceRevision =
+          nextPrice !== prevPrice ? Number(existing.priceRevision || 0) + 1 : Number(existing.priceRevision || 0);
+
+        const priceDropFields = isPublicPriceDrop
+          ? {
+              priceRevision: nextPriceRevision,
+              previousPublicPrice: prevPrice,
+              priceDroppedAtMs: nowMs
+            }
+          : isPriceIncrease
+          ? {
+              priceRevision: nextPriceRevision,
+              previousPublicPrice: null,
+              priceDroppedAtMs: null
+            }
+          : {};
+
         const nextDoc = {
           ...existing,
+          ...priceDropFields,
           price: nextPrice,
           originalPrice: nextOrig,
           savings: nextSavings,
@@ -659,6 +775,7 @@ export function registerCloudListingRoutes(router) {
         tx.set(
           listingRef,
           {
+            ...priceDropFields,
             price: nextPrice,
             originalPrice: nextOrig,
             savings: nextSavings,
@@ -668,7 +785,21 @@ export function registerCloudListingRoutes(router) {
           },
           { merge: true }
         );
-        return nextDoc;
+        return {
+          listing: nextDoc,
+          priceDropEvent: isPublicPriceDrop
+            ? {
+                listingId,
+                title: existing.title,
+                sellerId: existing.sellerId,
+                prevPrice,
+                nextPrice,
+                priceRevision: nextPriceRevision,
+                nowIso,
+                nowMs
+              }
+            : null
+        };
       }
 
       // Pending (or rejected) listing editable in place
@@ -725,11 +856,71 @@ export function registerCloudListingRoutes(router) {
         },
         { merge: true }
       );
-      return nextDoc;
+      return { listing: nextDoc, priceDropEvent: null };
     });
 
+    const updatedListing = updated.listing;
+
+    if (updated.priceDropEvent) {
+      const ev = updated.priceDropEvent;
+      try {
+        const amountSaved = ev.prevPrice - ev.nextPrice;
+        const pctSaved = Math.round((amountSaved * 100) / ev.prevPrice);
+        const subsCol = db.collection(`listingWishlistSubscribers/${ev.listingId}/users`);
+        let cursor = null;
+        const PAGE = 100;
+        for (let pageIdx = 0; pageIdx < 20; pageIdx += 1) {
+          let q = subsCol.where('savedAtMs', '<=', ev.nowMs).orderBy('savedAtMs', 'asc').limit(PAGE);
+          if (cursor) q = q.startAfter(cursor);
+          const subSnap = await q.get();
+          if (subSnap.empty) break;
+
+          const candidateUids = subSnap.docs
+            .map((d) => String(d.id))
+            .filter((uid) => uid && uid !== String(ev.sellerId));
+
+          if (candidateUids.length > 0) {
+            const userSnaps = await db.getAll(...candidateUids.map((uid) => db.doc(`users/${uid}`)));
+            const eligibleUids = [];
+            for (const uSnap of userSnaps) {
+              if (!uSnap.exists) continue;
+              const ud = uSnap.data() || {};
+              if (ud.accountStatus !== 'active' || ud.emailVerified !== true) continue;
+              if (ud.notificationPrefs?.priceDrops === false) continue;
+              eligibleUids.push(String(uSnap.id));
+            }
+            if (eligibleUids.length > 0) {
+              await dispatchNotificationsToRecipients(db, {
+                recipientUids: eligibleUids,
+                eventId: `price_drop_${ev.listingId}_rev${ev.priceRevision}`,
+                category: 'price_drop',
+                type: 'price_drop',
+                title: 'Wishlist Price Drop!',
+                message: `"${ev.title}" dropped from ₹${ev.prevPrice.toLocaleString('en-IN')} to ₹${ev.nextPrice.toLocaleString('en-IN')} (save ₹${amountSaved.toLocaleString('en-IN')} / ${pctSaved}%).`,
+                listingId: ev.listingId,
+                linkTo: `/listing/${encodeURIComponent(ev.listingId)}`,
+                meta: {
+                  previousPrice: ev.prevPrice,
+                  newPrice: ev.nextPrice,
+                  amountSaved,
+                  pctSaved,
+                  priceRevision: ev.priceRevision
+                },
+                nowIso: ev.nowIso,
+                nowMs: ev.nowMs
+              });
+            }
+          }
+          if (subSnap.size < PAGE) break;
+          cursor = subSnap.docs[subSnap.docs.length - 1];
+        }
+      } catch (err) {
+        console.error('[price-drop] fan-out warning:', err?.message || err);
+      }
+    }
+
     let activePendingEdit = null;
-    if (updated.hasPendingEdit) {
+    if (updatedListing.hasPendingEdit) {
       const peSnap = await db.doc(`listings/${listingId}/pendingEdits/active`).get();
       if (peSnap.exists && peSnap.data()?.reviewStatus === 'pending') {
         activePendingEdit = { id: peSnap.id, ...peSnap.data() };
@@ -737,7 +928,7 @@ export function registerCloudListingRoutes(router) {
     }
 
     sendJson(res, 200, {
-      listing: toListingResponse(updated, { includePrivateFields: true, activePendingEdit }),
+      listing: toListingResponse(updatedListing, { includePrivateFields: true, activePendingEdit }),
       message: 'Listing updated.'
     });
   });
@@ -1090,6 +1281,20 @@ export function registerCloudListingRoutes(router) {
     // External Blob cleanup ALWAYS occurs post-commit (never inside transaction callbacks)
     await cleanupUnreferencedUploadsPostCommit(db, config, txResult.obsoleteUploads);
 
+    if (txResult.listing?.status === 'pending') {
+      await notifyActiveAdmins(db, {
+        eventId: `admin_resubmit_${listingId}_v${txResult.listing.version}`,
+        category: 'admin_moderation',
+        type: 'admin_listing_resubmitted',
+        title: 'Listing Resubmitted for Review',
+        message: `"${txResult.listing.title}" was revised and resubmitted for approval.`,
+        listingId,
+        linkTo: `/admin?view=pending&listingId=${encodeURIComponent(listingId)}`,
+        nowIso,
+        nowMs
+      }).catch(() => {});
+    }
+
     sendJson(res, 200, {
       listing: toListingResponse(txResult.listing, { includePrivateFields: true }),
       message: 'Listing resubmitted for campus admin review.'
@@ -1418,6 +1623,20 @@ export function registerCloudListingRoutes(router) {
 
     await cleanupUnreferencedUploadsPostCommit(db, config, txResult.obsoletePendingUploads);
 
+    if (txResult.activePendingEdit?.proposalId) {
+      await notifyActiveAdmins(db, {
+        eventId: `admin_pending_edit_${listingId}_${txResult.activePendingEdit.proposalId}`,
+        category: 'admin_moderation',
+        type: 'admin_pending_edit',
+        title: 'Listing Edit Awaiting Review',
+        message: `"${txResult.listing.title}" has proposed edits awaiting review.`,
+        listingId,
+        linkTo: `/admin?view=pending&listingId=${encodeURIComponent(listingId)}`,
+        nowIso,
+        nowMs
+      }).catch(() => {});
+    }
+
     sendJson(res, 200, {
       listing: toListingResponse(txResult.listing, {
         includePrivateFields: true,
@@ -1523,6 +1742,20 @@ export function registerCloudListingRoutes(router) {
     });
 
     await cleanupUnreferencedUploadsPostCommit(db, config, txResult.obsoletePendingUploads);
+
+    if (txResult.activePendingEdit?.proposalId) {
+      await notifyActiveAdmins(db, {
+        eventId: `admin_pending_edit_${listingId}_${txResult.activePendingEdit.proposalId}`,
+        category: 'admin_moderation',
+        type: 'admin_pending_edit',
+        title: 'Listing Edit Awaiting Review',
+        message: `"${txResult.listing.title}" has proposed edits awaiting review.`,
+        listingId,
+        linkTo: `/admin?view=pending&listingId=${encodeURIComponent(listingId)}`,
+        nowIso,
+        nowMs
+      }).catch(() => {});
+    }
 
     sendJson(res, 200, {
       deleted: true,

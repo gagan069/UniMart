@@ -53,6 +53,10 @@ import {
   sortListingDocs
 } from './listingHandlers.js';
 import { cleanupUnreferencedUploadsPostCommit } from '../mediaCleanup.js';
+import {
+  bumpAdminSummarySignals,
+  bumpRecipientNotificationSignal
+} from '../notificationsHelper.js';
 import { MAX_AUTH_BODY_BYTES } from '../config.js';
 
 const ADMIN_CATALOG_CAP = 500;
@@ -60,19 +64,32 @@ const ADMIN_CATALOG_CAP = 500;
 function writeDeterministicNotification(tx, db, { recipientUid, listingId, nextVersion, type, title, message, nowIso, nowMs }) {
   const notifId = `notif_${listingId}_v${nextVersion}_${type}`;
   const notifRef = db.doc(`users/${recipientUid}/notifications/${notifId}`);
+  const linkTo = listingId && type !== 'listing_removed' ? `/listing/${encodeURIComponent(listingId)}` : null;
   tx.set(notifRef, {
     id: notifId,
     recipientUid,
+    category: 'moderation',
     listingId,
     type,
     title,
     message,
+    linkTo,
+    workspaceModeRequired: null,
     read: false,
     readAt: null,
     createdAt: nowIso,
     createdAtMs: nowMs
   });
-  return notifId;
+  return {
+    notifId,
+    recipientUid,
+    category: 'moderation',
+    type,
+    title,
+    message,
+    linkTo,
+    nowMs
+  };
 }
 
 export function registerCloudAdminModerationRoutes(router) {
@@ -82,12 +99,22 @@ export function registerCloudAdminModerationRoutes(router) {
     const { db } = getCloudAdmin();
     await requireAdmin(req, res);
 
-    const snap = await db
-      .collection('listings')
-      .where('isDeleted', '==', false)
-      .select('status', 'price', 'hasPendingEdit')
-      .limit(2000)
-      .get();
+    const [snap, openReportsAgg, underReviewReportsAgg, newFeedbackAgg] = await Promise.all([
+      db
+        .collection('listings')
+        .where('isDeleted', '==', false)
+        .select('status', 'price', 'hasPendingEdit')
+        .limit(2000)
+        .get(),
+      db.collection('reports').where('status', '==', 'open').count().get(),
+      db.collection('reports').where('status', '==', 'under_review').count().get(),
+      db.collection('feedback').where('status', '==', 'new').count().get()
+    ]);
+
+    const openReportsCount = Number(openReportsAgg.data()?.count || 0);
+    const underReviewReportsCount = Number(underReviewReportsAgg.data()?.count || 0);
+    const totalOpenReportsCount = openReportsCount + underReviewReportsCount;
+    const unreviewedFeedbackCount = Number(newFeedbackAgg.data()?.count || 0);
 
     let totalListings = 0;
     let pendingListings = 0;
@@ -125,7 +152,11 @@ export function registerCloudAdminModerationRoutes(router) {
         soldListings,
         pendingEditsCount,
         needsReviewCount,
-        approvedListingsValue
+        approvedListingsValue,
+        openReportsCount,
+        underReviewReportsCount,
+        totalOpenReportsCount,
+        unreviewedFeedbackCount
       }
     });
   });
@@ -328,7 +359,7 @@ export function registerCloudAdminModerationRoutes(router) {
         { merge: true }
       );
 
-      writeDeterministicNotification(tx, db, {
+      const notifMeta = writeDeterministicNotification(tx, db, {
         recipientUid: live.sellerId,
         listingId,
         nextVersion,
@@ -339,11 +370,16 @@ export function registerCloudAdminModerationRoutes(router) {
         nowMs
       });
 
-      return nextDoc;
+      return { listing: nextDoc, notifMeta };
     });
 
+    await Promise.allSettled([
+      bumpRecipientNotificationSignal(db, updated.notifMeta),
+      bumpAdminSummarySignals(db, { nowMs })
+    ]);
+
     sendJson(res, 200, {
-      listing: toListingResponse(updated, { includePrivateFields: true }),
+      listing: toListingResponse(updated.listing, { includePrivateFields: true }),
       message: 'Listing approved and published.'
     });
   });
@@ -422,7 +458,7 @@ export function registerCloudAdminModerationRoutes(router) {
         { merge: true }
       );
 
-      writeDeterministicNotification(tx, db, {
+      const notifMeta = writeDeterministicNotification(tx, db, {
         recipientUid: live.sellerId,
         listingId,
         nextVersion,
@@ -433,11 +469,16 @@ export function registerCloudAdminModerationRoutes(router) {
         nowMs
       });
 
-      return nextDoc;
+      return { listing: nextDoc, notifMeta };
     });
 
+    await Promise.allSettled([
+      bumpRecipientNotificationSignal(db, updated.notifMeta),
+      bumpAdminSummarySignals(db, { nowMs })
+    ]);
+
     sendJson(res, 200, {
-      listing: toListingResponse(updated, { includePrivateFields: true }),
+      listing: toListingResponse(updated.listing, { includePrivateFields: true }),
       message: 'Listing rejected with feedback.'
     });
   });
@@ -533,7 +574,7 @@ export function registerCloudAdminModerationRoutes(router) {
         { merge: true }
       );
 
-      writeDeterministicNotification(tx, db, {
+      const notifMeta = writeDeterministicNotification(tx, db, {
         recipientUid: live.sellerId,
         listingId,
         nextVersion,
@@ -544,10 +585,14 @@ export function registerCloudAdminModerationRoutes(router) {
         nowMs
       });
 
-      return pendingToClean;
+      return { pendingToClean, notifMeta };
     });
 
-    await cleanupUnreferencedUploadsPostCommit(db, config, obsoletePendingUploads);
+    await cleanupUnreferencedUploadsPostCommit(db, config, obsoletePendingUploads.pendingToClean);
+    await Promise.allSettled([
+      bumpRecipientNotificationSignal(db, obsoletePendingUploads.notifMeta),
+      bumpAdminSummarySignals(db, { nowMs })
+    ]);
 
     sendJson(res, 200, {
       removed: true,
@@ -761,7 +806,7 @@ export function registerCloudAdminModerationRoutes(router) {
         );
       }
 
-      writeDeterministicNotification(tx, db, {
+      const notifMeta = writeDeterministicNotification(tx, db, {
         recipientUid: live.sellerId,
         listingId,
         nextVersion,
@@ -772,11 +817,15 @@ export function registerCloudAdminModerationRoutes(router) {
         nowMs
       });
 
-      return { listing: nextDoc, obsoleteLiveUploads };
+      return { listing: nextDoc, obsoleteLiveUploads, notifMeta };
     });
 
     // External Blob deletion ALWAYS post-commit!
     await cleanupUnreferencedUploadsPostCommit(db, config, txResult.obsoleteLiveUploads);
+    await Promise.allSettled([
+      bumpRecipientNotificationSignal(db, txResult.notifMeta),
+      bumpAdminSummarySignals(db, { nowMs })
+    ]);
 
     sendJson(res, 200, {
       listing: toListingResponse(txResult.listing, { includePrivateFields: true }),
@@ -891,7 +940,7 @@ export function registerCloudAdminModerationRoutes(router) {
         { merge: true }
       );
 
-      writeDeterministicNotification(tx, db, {
+      const notifMeta = writeDeterministicNotification(tx, db, {
         recipientUid: live.sellerId,
         listingId,
         nextVersion,
@@ -902,10 +951,14 @@ export function registerCloudAdminModerationRoutes(router) {
         nowMs
       });
 
-      return { listing: nextDoc, obsoletePendingUploads };
+      return { listing: nextDoc, obsoletePendingUploads, notifMeta };
     });
 
     await cleanupUnreferencedUploadsPostCommit(db, config, txResult.obsoletePendingUploads);
+    await Promise.allSettled([
+      bumpRecipientNotificationSignal(db, txResult.notifMeta),
+      bumpAdminSummarySignals(db, { nowMs })
+    ]);
 
     sendJson(res, 200, {
       listing: toListingResponse(txResult.listing, { includePrivateFields: true }),
